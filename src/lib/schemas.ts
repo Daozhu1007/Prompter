@@ -1,0 +1,376 @@
+import { z } from "zod";
+import { ARTIFACT_SCHEMA_VERSION, INTENT_SCHEMA_VERSION } from "./constants";
+
+/*
+ * Two schema layers:
+ *
+ * - wire* schemas describe what the LLM is asked to return. They are plain
+ *   (no transforms/refinements) so they convert cleanly to JSON Schema for
+ *   structured-output generation, and tolerate omitted/null fields.
+ * - app schemas describe validated application state. Derived TS types live
+ *   here too, so the rest of the codebase has a single source of truth.
+ *
+ * normalize* functions turn validated wire objects into app objects,
+ * filling defaults. Unknown information stays null/[] — never invented.
+ */
+
+// ---------------------------------------------------------------------------
+// Intent state
+// ---------------------------------------------------------------------------
+
+export const intentSchema = z.object({
+  schemaVersion: z.string(),
+  goal: z.string().nullable(),
+  context: z.string().nullable(),
+  requirements: z.array(z.string()),
+  constraints: z.array(z.string()),
+  preferences: z.array(z.string()),
+  environment: z.string().nullable(),
+  integrations: z.array(z.string()),
+  acceptanceCriteria: z.array(z.string()),
+  decisions: z.array(z.string()),
+  unresolvedQuestions: z.array(z.string()),
+});
+
+export type IntentState = z.infer<typeof intentSchema>;
+
+export const wireIntentSchema = z.object({
+  schemaVersion: z.string().nullish(),
+  goal: z.string().nullish(),
+  context: z.string().nullish(),
+  requirements: z.array(z.string()).nullish(),
+  constraints: z.array(z.string()).nullish(),
+  preferences: z.array(z.string()).nullish(),
+  environment: z.string().nullish(),
+  integrations: z.array(z.string()).nullish(),
+  acceptanceCriteria: z.array(z.string()).nullish(),
+  decisions: z.array(z.string()).nullish(),
+  unresolvedQuestions: z.array(z.string()).nullish(),
+});
+
+export function emptyIntent(): IntentState {
+  return {
+    schemaVersion: INTENT_SCHEMA_VERSION,
+    goal: null,
+    context: null,
+    requirements: [],
+    constraints: [],
+    preferences: [],
+    environment: null,
+    integrations: [],
+    acceptanceCriteria: [],
+    decisions: [],
+    unresolvedQuestions: [],
+  };
+}
+
+export function normalizeIntent(raw: z.infer<typeof wireIntentSchema>): IntentState {
+  return {
+    schemaVersion: raw.schemaVersion ?? INTENT_SCHEMA_VERSION,
+    goal: raw.goal ?? null,
+    context: raw.context ?? null,
+    requirements: raw.requirements ?? [],
+    constraints: raw.constraints ?? [],
+    preferences: raw.preferences ?? [],
+    environment: raw.environment ?? null,
+    integrations: raw.integrations ?? [],
+    acceptanceCriteria: raw.acceptanceCriteria ?? [],
+    decisions: raw.decisions ?? [],
+    unresolvedQuestions: raw.unresolvedQuestions ?? [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Gap assessment (result of analyzing / updating)
+// ---------------------------------------------------------------------------
+
+export const gapAssessmentSchema = z.object({
+  sufficientlyClear: z.boolean(),
+  remainingGaps: z.array(z.string()),
+  rationale: z.string().optional(),
+});
+
+export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
+
+export const wireGapAssessmentSchema = z.object({
+  sufficientlyClear: z.boolean(),
+  remainingGaps: z.array(z.string()).nullish(),
+  rationale: z.string().nullish(),
+});
+
+export function normalizeGapAssessment(
+  raw: z.infer<typeof wireGapAssessmentSchema>,
+): GapAssessment {
+  return {
+    sufficientlyClear: raw.sufficientlyClear,
+    remainingGaps: raw.remainingGaps ?? [],
+    rationale: raw.rationale ?? undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Clarification question
+// ---------------------------------------------------------------------------
+
+export const clarificationOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+});
+
+export type ClarificationOption = z.infer<typeof clarificationOptionSchema>;
+
+export const clarificationQuestionSchema = z
+  .object({
+    id: z.string(),
+    question: z.string(),
+    options: z.array(clarificationOptionSchema),
+    recommendedOptionId: z.string().optional(),
+    addressesGap: z.string().optional(),
+  })
+  .refine(
+    (q) => q.recommendedOptionId == null || q.options.some((o) => o.id === q.recommendedOptionId),
+    { message: "recommendedOptionId must reference one of the options" },
+  );
+
+export type ClarificationQuestion = z.infer<typeof clarificationQuestionSchema>;
+
+export const wireClarificationOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().nullish(),
+});
+
+export const wireClarificationQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1),
+  // 2–5 meaningful options; fewer means the choice interaction is not useful.
+  options: z.array(wireClarificationOptionSchema).min(2).max(5),
+  recommendedOptionId: z.string().nullish(),
+  addressesGap: z.string().nullish(),
+});
+
+export function normalizeClarificationQuestion(
+  raw: z.infer<typeof wireClarificationQuestionSchema>,
+): ClarificationQuestion {
+  return {
+    id: raw.id,
+    question: raw.question,
+    options: raw.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      description: o.description?.trim() ? o.description : undefined,
+    })),
+    // Drop an invalid recommendation instead of failing the whole question.
+    recommendedOptionId:
+      raw.recommendedOptionId && raw.options.some((o) => o.id === raw.recommendedOptionId)
+        ? raw.recommendedOptionId
+        : undefined,
+    addressesGap: raw.addressesGap?.trim() ? raw.addressesGap : undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Agent-ready artifact
+// ---------------------------------------------------------------------------
+
+export const agentReadyArtifactSchema = z.object({
+  schemaVersion: z.string(),
+  objective: z.string(),
+  context: z.string(),
+  requirements: z.array(z.string()),
+  constraints: z.array(z.string()),
+  acceptanceCriteria: z.array(z.string()),
+  deliverables: z.array(z.string()),
+  decisions: z.array(z.string()),
+  assumptions: z.array(z.string()),
+  unresolvedItems: z.array(z.string()),
+});
+
+export type AgentReadyArtifact = z.infer<typeof agentReadyArtifactSchema>;
+
+export const wireAgentReadyArtifactSchema = z.object({
+  schemaVersion: z.string().nullish(),
+  objective: z.string().min(1),
+  context: z.string().nullish(),
+  requirements: z.array(z.string()).nullish(),
+  constraints: z.array(z.string()).nullish(),
+  acceptanceCriteria: z.array(z.string()).nullish(),
+  deliverables: z.array(z.string()).nullish(),
+  decisions: z.array(z.string()).nullish(),
+  assumptions: z.array(z.string()).nullish(),
+  unresolvedItems: z.array(z.string()).nullish(),
+});
+
+export function normalizeAgentReadyArtifact(
+  raw: z.infer<typeof wireAgentReadyArtifactSchema>,
+): AgentReadyArtifact {
+  return {
+    schemaVersion: raw.schemaVersion ?? ARTIFACT_SCHEMA_VERSION,
+    objective: raw.objective.trim(),
+    context: raw.context ?? "",
+    requirements: raw.requirements ?? [],
+    constraints: raw.constraints ?? [],
+    acceptanceCriteria: raw.acceptanceCriteria ?? [],
+    deliverables: raw.deliverables ?? [],
+    decisions: raw.decisions ?? [],
+    assumptions: raw.assumptions ?? [],
+    unresolvedItems: raw.unresolvedItems ?? [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Operation result envelopes (what /api/llm returns per operation)
+// ---------------------------------------------------------------------------
+
+export const wireAnalysisResultSchema = z.object({
+  intent: wireIntentSchema,
+  gaps: wireGapAssessmentSchema,
+});
+
+export const wireQuestionResultSchema = z.object({
+  question: wireClarificationQuestionSchema,
+});
+
+export const wireArtifactResultSchema = z.object({
+  artifact: wireAgentReadyArtifactSchema,
+});
+
+export function normalizeAnalysisResult(raw: unknown): { intent: IntentState; gaps: GapAssessment } {
+  const parsed = wireAnalysisResultSchema.parse(raw);
+  return {
+    intent: normalizeIntent(parsed.intent),
+    gaps: normalizeGapAssessment(parsed.gaps),
+  };
+}
+
+export function normalizeQuestionResult(raw: unknown): ClarificationQuestion {
+  const parsed = wireQuestionResultSchema.parse(raw);
+  return normalizeClarificationQuestion(parsed.question);
+}
+
+export function normalizeArtifactResult(raw: unknown): AgentReadyArtifact {
+  const parsed = wireArtifactResultSchema.parse(raw);
+  return normalizeAgentReadyArtifact(parsed.artifact);
+}
+
+// ---------------------------------------------------------------------------
+// Session / persistence
+// ---------------------------------------------------------------------------
+
+export const userAnswerSchema = z.object({
+  kind: z.enum(["option", "custom"]),
+  text: z.string(),
+  optionLabel: z.string().optional(),
+  optionDescription: z.string().optional(),
+});
+
+export type UserAnswer = z.infer<typeof userAnswerSchema>;
+
+export const answerRecordSchema = z.object({
+  questionId: z.string(),
+  questionText: z.string(),
+  answer: userAnswerSchema,
+  answeredAt: z.string(),
+});
+
+export type AnswerRecord = z.infer<typeof answerRecordSchema>;
+
+export const phaseSchema = z.enum([
+  "idle",
+  "analyzing",
+  "questionGenerating",
+  "waitingForUser",
+  "updatingIntent",
+  "compiling",
+  "done",
+  "error",
+]);
+
+export type Phase = z.infer<typeof phaseSchema>;
+
+export const operationKindSchema = z.enum([
+  "analyzeIdea",
+  "generateQuestion",
+  "updateIntent",
+  "compileArtifact",
+  "testConnection",
+]);
+
+export type OperationKind = z.infer<typeof operationKindSchema>;
+
+export const errorInfoSchema = z.object({
+  operation: z.union([operationKindSchema, z.literal("none")]),
+  phaseToRetry: phaseSchema,
+  code: z.string(),
+  message: z.string(),
+  retryable: z.boolean(),
+});
+
+export type LlmErrorInfo = z.infer<typeof errorInfoSchema>;
+
+export const sessionSchema = z.object({
+  phase: phaseSchema,
+  attempt: z.number(),
+  originalIdea: z.string().nullable(),
+  intent: intentSchema.nullable(),
+  currentQuestion: clarificationQuestionSchema.nullable(),
+  pendingAnswer: userAnswerSchema.nullable(),
+  history: z.array(answerRecordSchema),
+  gapAssessment: gapAssessmentSchema.nullable(),
+  artifact: agentReadyArtifactSchema.nullable(),
+  artifactMarkdown: z.string().nullable(),
+  reshuffleCount: z.number(),
+  error: errorInfoSchema.nullable(),
+});
+
+export type SessionState = z.infer<typeof sessionSchema>;
+
+// ---------------------------------------------------------------------------
+// LLM provider configuration (BYOK)
+// ---------------------------------------------------------------------------
+
+export const llmConfigSchema = z.object({
+  provider: z.enum(["openai", "anthropic", "openai-compatible", "mock"]),
+  model: z.string().min(1),
+  apiKey: z.string(),
+  baseURL: z.string().optional(),
+});
+
+export type LlmConfig = z.infer<typeof llmConfigSchema>;
+
+// ---------------------------------------------------------------------------
+// API request payloads
+// ---------------------------------------------------------------------------
+
+export const analyzeIdeaPayloadSchema = z.object({
+  idea: z.string().min(1).max(8000),
+});
+
+export const generateQuestionPayloadSchema = z.object({
+  intent: intentSchema,
+  gaps: gapAssessmentSchema,
+  askedQuestions: z.array(z.string()),
+  reshuffle: z.boolean(),
+});
+
+export const updateIntentPayloadSchema = z.object({
+  intent: intentSchema,
+  question: clarificationQuestionSchema,
+  answer: userAnswerSchema,
+});
+
+export const compileArtifactPayloadSchema = z.object({
+  intent: intentSchema,
+});
+
+export const testConnectionPayloadSchema = z.object({}).optional();
+
+/** Payload validators for each operation, applied on the API route. */
+export const operationPayloadSchemas: Record<OperationKind, z.ZodTypeAny> = {
+  analyzeIdea: analyzeIdeaPayloadSchema,
+  generateQuestion: generateQuestionPayloadSchema,
+  updateIntent: updateIntentPayloadSchema,
+  compileArtifact: compileArtifactPayloadSchema,
+  testConnection: testConnectionPayloadSchema,
+};

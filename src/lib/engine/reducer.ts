@@ -1,0 +1,204 @@
+import { MAX_QUESTIONS } from "../constants";
+import { emptySession } from "../types";
+import type {
+  AgentReadyArtifact,
+  ClarificationQuestion,
+  GapAssessment,
+  IntentState,
+  LlmErrorInfo,
+  OperationKind,
+  Phase,
+  SessionState,
+  UserAnswer,
+} from "../schemas";
+
+/*
+ * Clarification state machine.
+ *
+ *   idle → analyzing → (gap decision) → questionGenerating → waitingForUser
+ *     → updatingIntent → (gap decision) → … loop … → compiling → done
+ *   error is recoverable from any async phase via `retry`.
+ *
+ * `attempt` increases every time the machine ENTERS an async phase, so the
+ * effect layer can key side effects on `${phase}:${attempt}` without re-running
+ * or skipping work (also safe under React StrictMode double-invocation).
+ *
+ * Invalid/failed LLM output never overwrites existing state: intent, history
+ * and the current question survive an `error` transition untouched.
+ */
+
+export type SessionAction =
+  | { type: "rehydrate"; state: SessionState }
+  | { type: "start"; idea: string }
+  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment }
+  | { type: "questionOk"; question: ClarificationQuestion }
+  | { type: "answer"; answer: UserAnswer }
+  | { type: "updateOk"; intent: IntentState; gaps: GapAssessment }
+  | { type: "reshuffle" }
+  | { type: "finish" }
+  | { type: "compileOk"; artifact: AgentReadyArtifact; markdown: string }
+  | { type: "artifactEdited"; markdown: string }
+  | { type: "llmFailed"; operation: OperationKind | "none"; phaseToRetry: Phase; code: string; message: string; retryable: boolean }
+  | { type: "retry" }
+  | { type: "reset" };
+
+const ASYNC_PHASES: ReadonlySet<Phase> = new Set([
+  "analyzing",
+  "questionGenerating",
+  "updatingIntent",
+  "compiling",
+]);
+
+/**
+ * GAP_DETECTION: after analysis or an intent update, decide whether another
+ * question would materially improve the downstream artifact. Compile when
+ * clear, when no gaps remain, or when the hard question ceiling is reached.
+ */
+export function decideNextAfterGaps(
+  gaps: GapAssessment | null,
+  answeredCount: number,
+): "ask" | "compile" {
+  if (answeredCount >= MAX_QUESTIONS) return "compile";
+  if (!gaps) return "compile";
+  if (gaps.sufficientlyClear) return "compile";
+  if (gaps.remainingGaps.length === 0) return "compile";
+  return "ask";
+}
+
+function enterAsync(state: SessionState, phase: Phase): SessionState {
+  return { ...state, phase, attempt: state.attempt + 1, error: null };
+}
+
+function makeError(
+  action: Extract<SessionAction, { type: "llmFailed" }>,
+): LlmErrorInfo {
+  return {
+    operation: action.operation,
+    phaseToRetry: action.phaseToRetry,
+    code: action.code,
+    message: action.message,
+    retryable: action.retryable,
+  };
+}
+
+export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
+  switch (action.type) {
+    case "rehydrate":
+      return action.state;
+
+    case "start": {
+      const next = emptySession();
+      next.originalIdea = action.idea.trim();
+      return enterAsync(next, "analyzing");
+    }
+
+    case "analysisOk": {
+      if (state.phase !== "analyzing") return state;
+      const withIntent: SessionState = {
+        ...state,
+        intent: action.intent,
+        gapAssessment: action.gaps,
+      };
+      return decideNextAfterGaps(action.gaps, state.history.length) === "ask"
+        ? enterAsync(withIntent, "questionGenerating")
+        : enterAsync(withIntent, "compiling");
+    }
+
+    case "questionOk": {
+      if (state.phase !== "questionGenerating") return state;
+      const q = action.question;
+      // Never render a broken question UI (§31): reject structurally invalid ones.
+      if (!q || q.options.length < 2 || q.options.length > 5) {
+        return {
+          ...state,
+          phase: "error",
+          error: {
+            operation: "generateQuestion",
+            phaseToRetry: "questionGenerating",
+            code: "invalid_question",
+            message: "The model returned an invalid clarification question.",
+            retryable: true,
+          },
+        };
+      }
+      return { ...state, currentQuestion: q, phase: "waitingForUser", error: null };
+    }
+
+    case "answer": {
+      if (state.phase !== "waitingForUser" || !state.currentQuestion) return state;
+      return enterAsync({ ...state, pendingAnswer: action.answer }, "updatingIntent");
+    }
+
+    case "updateOk": {
+      if (state.phase !== "updatingIntent" || !state.currentQuestion || !state.pendingAnswer) {
+        return state;
+      }
+      const record = {
+        questionId: state.currentQuestion.id,
+        questionText: state.currentQuestion.question,
+        answer: state.pendingAnswer,
+        answeredAt: new Date().toISOString(),
+      };
+      const next: SessionState = {
+        ...state,
+        intent: action.intent,
+        gapAssessment: action.gaps,
+        history: [...state.history, record],
+        currentQuestion: null,
+        pendingAnswer: null,
+      };
+      return decideNextAfterGaps(action.gaps, next.history.length) === "ask"
+        ? enterAsync(next, "questionGenerating")
+        : enterAsync(next, "compiling");
+    }
+
+    case "reshuffle": {
+      if (state.phase !== "waitingForUser") return state;
+      // Reshuffle only changes the proposed interaction; the accumulated
+      // intent and history stay exactly as they are.
+      return enterAsync({ ...state, reshuffleCount: state.reshuffleCount + 1 }, "questionGenerating");
+    }
+
+    case "finish": {
+      if (state.phase !== "waitingForUser") return state;
+      return enterAsync(state, "compiling");
+    }
+
+    case "compileOk": {
+      if (state.phase !== "compiling") return state;
+      return {
+        ...state,
+        artifact: action.artifact,
+        artifactMarkdown: action.markdown,
+        currentQuestion: null,
+        pendingAnswer: null,
+        phase: "done",
+      };
+    }
+
+    case "artifactEdited": {
+      if (state.phase !== "done") return state;
+      return { ...state, artifactMarkdown: action.markdown };
+    }
+
+    case "llmFailed": {
+      // Preserve everything the user has accumulated; only the phase changes.
+      return { ...state, phase: "error", error: makeError(action) };
+    }
+
+    case "retry": {
+      if (state.phase !== "error" || !state.error) return state;
+      const target = state.error.phaseToRetry;
+      if (target && ASYNC_PHASES.has(target)) {
+        return enterAsync({ ...state, error: null }, target);
+      }
+      return { ...state, error: null, phase: "waitingForUser" };
+    }
+
+    case "reset":
+      return emptySession();
+
+    default:
+      return state;
+  }
+}

@@ -1,0 +1,51 @@
+import type { Phase } from "@/lib/schemas";
+
+const LABELS: Partial<Record<Phase, { title: string; sub: string }>> = {
+  analyzing: {
+    title: "Analyzing your idea",
+    sub: "Identifying what you want and what is still unclear.",
+  },
+  questionGenerating: {
+    title: "Deciding what to ask",
+    sub: "Looking for the highest-value uncertainty.",
+  },
+  updatingIntent: {
+    title: "Updating your intent",
+    sub: "Folding your answer into the structured intent.",
+  },
+  compiling: {
+    title: "Compiling the artifact",
+    sub: "Turning your intent into an Agent-ready task.",
+  },
+};
+
+export function ProgressCard({
+  phase,
+  idea,
+  reshuffling,
+}: {
+  phase: Phase;
+  idea: string | null;
+  reshuffling?: boolean;
+}) {
+  const labels = LABELS[phase];
+  const title =
+    phase === "questionGenerating" && reshuffling ? "Generating alternative options" : labels?.title;
+  const sub =
+    phase === "questionGenerating" && reshuffling
+      ? "Proposing a different set of choices for the same intent."
+      : labels?.sub;
+
+  return (
+    <section className="panel progress-panel" aria-busy="true">
+      <div className="dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <h2>{title}</h2>
+      <p>{sub}</p>
+      {idea && <p className="idea-quote">“{idea}”</p>}
+    </section>
+  );
+}

@@ -1,0 +1,60 @@
+import type { z } from "zod";
+import type {
+  analyzeIdeaPayloadSchema,
+  compileArtifactPayloadSchema,
+  generateQuestionPayloadSchema,
+  gapAssessmentSchema,
+  intentSchema,
+  operationKindSchema,
+  phaseSchema,
+  testConnectionPayloadSchema,
+  updateIntentPayloadSchema,
+  llmConfigSchema,
+  agentReadyArtifactSchema,
+} from "./schemas";
+import { MAX_QUESTIONS } from "./constants";
+
+export { MAX_QUESTIONS };
+
+export type Phase = z.infer<typeof phaseSchema>;
+export type OperationKind = z.infer<typeof operationKindSchema>;
+export type IntentState = z.infer<typeof intentSchema>;
+export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
+export type AgentReadyArtifact = z.infer<typeof agentReadyArtifactSchema>;
+export type LlmConfig = z.infer<typeof llmConfigSchema>;
+
+/** Operations of the LLM layer. The mock provider implements the same contract. */
+export type OperationPayload = {
+  analyzeIdea: z.output<typeof analyzeIdeaPayloadSchema>;
+  generateQuestion: z.output<typeof generateQuestionPayloadSchema>;
+  updateIntent: z.output<typeof updateIntentPayloadSchema>;
+  compileArtifact: z.output<typeof compileArtifactPayloadSchema>;
+  testConnection: z.output<typeof testConnectionPayloadSchema>;
+};
+
+export type OperationResultMap = {
+  analyzeIdea: { intent: IntentState; gaps: GapAssessment };
+  generateQuestion: { question: import("./schemas").ClarificationQuestion };
+  updateIntent: { intent: IntentState; gaps: GapAssessment };
+  compileArtifact: { artifact: AgentReadyArtifact };
+  testConnection: { message: string };
+};
+
+export function emptySession(): SessionState {
+  return {
+    phase: "idle",
+    attempt: 0,
+    originalIdea: null,
+    intent: null,
+    currentQuestion: null,
+    pendingAnswer: null,
+    history: [],
+    gapAssessment: null,
+    artifact: null,
+    artifactMarkdown: null,
+    reshuffleCount: 0,
+    error: null,
+  };
+}
+
+export type SessionState = import("./schemas").SessionState;
