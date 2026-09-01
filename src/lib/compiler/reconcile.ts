@@ -137,6 +137,20 @@ export function isContradictedByConfirmed(item: string, confirmedTokens: Set<str
 const DEMOTION_RATIONALE =
   "Not established by you — Prompter suggestion, verify before treating it as a requirement.";
 
+const OBJECTIVE_FALLBACK_MAX_CHARS = 200;
+
+/**
+ * D3-consistent objective fallback (C4 follow-up): when neither the compiled
+ * objective nor the intent goal exists, use the user's original idea verbatim
+ * (truncated) — never a "Not specified"-style blank.
+ */
+export function fallbackObjective(originalIdea: string | null | undefined): string {
+  const text = (originalIdea ?? "").trim();
+  if (!text) return "Agent task specification";
+  if (text.length <= OBJECTIVE_FALLBACK_MAX_CHARS) return text;
+  return `${text.slice(0, OBJECTIVE_FALLBACK_MAX_CHARS).trimEnd()}…`;
+}
+
 function mergeTraceable(
   candidateItems: string[],
   authoritativeItems: string[],
@@ -157,6 +171,7 @@ function mergeTraceable(
 export function reconcileArtifact(
   candidate: AgentReadyArtifact,
   intent: IntentState,
+  originalIdea?: string | null,
 ): AgentReadyArtifact {
   const userContent = [
     intent.goal ?? "",
@@ -193,7 +208,7 @@ export function reconcileArtifact(
 
   return {
     schemaVersion: candidate.schemaVersion,
-    objective: candidate.objective.trim() || intent.goal || "Unspecified objective",
+    objective: candidate.objective.trim() || intent.goal || fallbackObjective(originalIdea),
     context: candidate.context,
     requirements,
     constraints,

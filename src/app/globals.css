@@ -131,6 +131,17 @@ button {
   box-shadow: var(--shadow-card);
 }
 
+/* Visible one-line notice when the engine forces a stop (stall breaker / thermal ceiling). */
+.session-notice {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-ink);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 13.5px;
+  margin: 0;
+}
+
 /* ------------------------------------------------------------------- pills */
 
 .pill {

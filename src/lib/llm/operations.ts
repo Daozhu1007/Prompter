@@ -116,8 +116,8 @@ async function runRealOperation(
       );
       // Traceability guard (G2): demote invented "requirements" into marked
       // Expert Recommendations and restore everything the user actually
-      // established (§25).
-      return { artifact: reconcileArtifact(artifact, input.intent) };
+      // established (§25). The original idea backs the objective fallback.
+      return { artifact: reconcileArtifact(artifact, input.intent, input.originalIdea) };
     }
 
     case "testConnection": {

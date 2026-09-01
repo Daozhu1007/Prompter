@@ -57,6 +57,12 @@ export default function App() {
       </header>
 
       <main className="app-main">
+        {state.notice && (
+          <p className="session-notice" role="status">
+            {state.notice}
+          </p>
+        )}
+
         {state.phase === "idle" && (
           <IdeaInput
             disabled={needsConfig}

@@ -372,6 +372,10 @@ export const sessionSchema = z.object({
   artifactMarkdown: z.string().nullable(),
   reshuffleCount: z.number(),
   error: errorInfoSchema.nullable(),
+  // Stall breaker state (C3) + the visible notice a breaker leaves. Defaults
+  // keep sessions persisted before v0.2.5 loading unchanged.
+  noDeltaStreak: z.number().default(0),
+  notice: z.string().nullable().default(null),
 });
 
 export type SessionState = z.infer<typeof sessionSchema>;
@@ -385,6 +389,13 @@ export const llmConfigSchema = z.object({
   model: z.string().min(1),
   apiKey: z.string(),
   baseURL: z.string().optional(),
+  /**
+   * User-configurable clarification cap (C1): a preset count or "unlimited".
+   * Deliberately lenient (unknown) so a missing or corrupt value can never
+   * invalidate the whole stored config — resolveQuestionCap() maps anything
+   * unrecognized to DEFAULT_QUESTION_CAP. BYOK fields are untouched.
+   */
+  maxQuestions: z.unknown().optional(),
 });
 
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
@@ -410,8 +421,16 @@ export const updateIntentPayloadSchema = z.object({
   answer: userAnswerSchema,
 });
 
+/**
+ * compileArtifact payload (C5): carries the current gap assessment so Expert
+ * Defaults target the dimensions the loop judged uncovered, and the original
+ * idea verbatim so the reconcile guard has a D3-consistent objective
+ * fallback. Both extra fields are optional — older payloads still validate.
+ */
 export const compileArtifactPayloadSchema = z.object({
   intent: intentSchema,
+  gaps: gapAssessmentSchema.nullish(),
+  originalIdea: z.string().nullish(),
 });
 
 export const testConnectionPayloadSchema = z.object({}).optional();

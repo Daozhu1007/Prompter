@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { resolveQuestionCap } from "@/lib/config";
+import { QUESTION_CAP_PRESETS } from "@/lib/constants";
 import { callLlm, LlmError } from "@/lib/llm/client";
 import type { LlmConfig } from "@/lib/types";
 
@@ -40,14 +42,20 @@ export function SettingsDialog({
   const [model, setModel] = useState(config?.model ?? "");
   const [apiKey, setApiKey] = useState(config?.apiKey ?? "");
   const [baseURL, setBaseURL] = useState(config?.baseURL ?? "");
+  const [maxQuestions, setMaxQuestions] = useState<string>(() =>
+    String(resolveQuestionCap(config)),
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const resolvedCap = maxQuestions === "unlimited" ? ("unlimited" as const) : Number(maxQuestions);
 
   const draft: LlmConfig = {
     provider,
     model: model.trim(),
     apiKey: apiKey.trim(),
     baseURL: baseURL.trim() ? baseURL.trim() : undefined,
+    maxQuestions: resolvedCap,
   };
 
   const validationError =
@@ -158,6 +166,26 @@ export function SettingsDialog({
           </label>
         )}
 
+        <label className="field">
+          <span>Max clarification questions</span>
+          <select
+            value={maxQuestions}
+            onChange={(event) => setMaxQuestions(event.target.value)}
+          >
+            {QUESTION_CAP_PRESETS.map((preset) => (
+              <option key={preset} value={String(preset)}>
+                {preset}
+                {preset === 12 ? " (default)" : ""}
+              </option>
+            ))}
+            <option value="unlimited">Unlimited</option>
+          </select>
+        </label>
+        <p className="field-hint">
+          Safety cap — completeness-driven termination still applies. Unlimited removes the cap
+          but keeps the stall breaker.
+        </p>
+
         <div className="dialog-actions">
           <button
             type="button"
@@ -178,7 +206,7 @@ export function SettingsDialog({
               onClick={() =>
                 onSave(
                   provider === "mock"
-                    ? { provider, model: model.trim() || "mock", apiKey: "", baseURL: undefined }
+                    ? { provider, model: model.trim() || "mock", apiKey: "", baseURL: undefined, maxQuestions: resolvedCap }
                     : draft,
                 )
               }

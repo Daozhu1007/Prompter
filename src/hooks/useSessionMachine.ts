@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
+import { resolveQuestionCap } from "@/lib/config";
 import { renderArtifact } from "@/lib/compiler/render";
 import { sessionReducer, type SessionAction } from "@/lib/engine/reducer";
 import { callLlm, LlmError } from "@/lib/llm/client";
@@ -86,7 +87,16 @@ export function useSessionMachine(config: LlmConfig | null) {
             if (!state.originalIdea) throw new Error("Missing original idea.");
             const result = await callLlm("analyzeIdea", { idea: state.originalIdea }, config);
             const normalized = normalizeAnalysisResult(result);
-            if (!cancelled) dispatch({ type: "analysisOk", intent: normalized.intent, gaps: normalized.gaps });
+            if (!cancelled) {
+              dispatch({
+                type: "analysisOk",
+                intent: normalized.intent,
+                gaps: normalized.gaps,
+                // Cap resolution at decision time (C1): the currently
+                // configured cap rides with the result into the reducer.
+                cap: resolveQuestionCap(config),
+              });
+            }
             break;
           }
 
@@ -124,13 +134,31 @@ export function useSessionMachine(config: LlmConfig | null) {
               config,
             );
             const normalized = normalizeAnalysisResult(result);
-            if (!cancelled) dispatch({ type: "updateOk", intent: normalized.intent, gaps: normalized.gaps });
+            if (!cancelled) {
+              dispatch({
+                type: "updateOk",
+                intent: normalized.intent,
+                gaps: normalized.gaps,
+                cap: resolveQuestionCap(config),
+              });
+            }
             break;
           }
 
           case "compiling": {
             if (!state.intent) throw new Error("Missing intent state.");
-            const result = await callLlm("compileArtifact", { intent: state.intent }, config);
+            // C5: the compile payload carries the current gap assessment (so
+            // Expert Defaults target judged-uncovered dimensions) and the
+            // original idea (D3-consistent objective fallback in reconcile).
+            const result = await callLlm(
+              "compileArtifact",
+              {
+                intent: state.intent,
+                gaps: state.gapAssessment,
+                originalIdea: state.originalIdea,
+              },
+              config,
+            );
             const artifact = normalizeArtifactResult(result);
             const markdown = renderArtifact(artifact);
             if (!cancelled) dispatch({ type: "compileOk", artifact, markdown });

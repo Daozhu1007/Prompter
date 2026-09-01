@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  fallbackObjective,
   isContradictedByConfirmed,
   isNearParaphrase,
   isTraceable,
   reconcileArtifact,
   tokenize,
 } from "@/lib/compiler/reconcile";
-import { renderArtifact } from "@/lib/compiler/render";
+import { AUTHORITY_PROTOCOL_LINE, renderArtifact } from "@/lib/compiler/render";
 import { emptyIntent } from "@/lib/schemas";
 import type { AgentReadyArtifact, ExpertDefault } from "@/lib/schemas";
 
@@ -35,7 +36,7 @@ function expertDefault(partial: Partial<ExpertDefault>): ExpertDefault {
   };
 }
 
-describe("renderArtifact — provenance marking (G2)", () => {
+describe("renderArtifact — provenance marking (G2, section-level per C4)", () => {
   it("contains every populated section with its provenance header", () => {
     const markdown = renderArtifact(
       artifact({
@@ -52,7 +53,7 @@ describe("renderArtifact — provenance marking (G2)", () => {
       "## Requirements (user-confirmed)",
       "## Constraints (user-confirmed)",
       "## Decisions (user-confirmed)",
-      "## Expert Recommendations (Prompter-recommended)",
+      "## Expert Recommendations (binding defaults)",
       "## Remaining Uncertainty",
     ]) {
       expect(markdown).toContain(section);
@@ -60,6 +61,15 @@ describe("renderArtifact — provenance marking (G2)", () => {
     expect(markdown).toContain("- Organize materials by course");
     expect(markdown).toContain("- Persistence: local files");
     expect(markdown).toContain("- Authentication: not specified");
+  });
+
+  it("opens with the one-line authority protocol (C4)", () => {
+    const markdown = renderArtifact(artifact({}));
+    expect(markdown).toContain(`**Authority protocol:** ${AUTHORITY_PROTOCOL_LINE}`);
+    // The protocol sits directly under the title, before any section body.
+    const lines = markdown.split("\n");
+    expect(lines[0]).toBe("# Build a study-material manager");
+    expect(lines[2].startsWith("**Authority protocol:**")).toBe(true);
   });
 
   it("never emits a 'Not specified' blank — empty sections are omitted (D3)", () => {
@@ -73,7 +83,7 @@ describe("renderArtifact — provenance marking (G2)", () => {
     expect(markdown).toContain("None identified");
   });
 
-  it("renders recommendations with an explicit Prompter-recommended tag and rationale", () => {
+  it("renders recommendations as binding defaults WITHOUT per-item tags, rationale kept", () => {
     const markdown = renderArtifact(
       artifact({
         expertDefaults: [
@@ -85,10 +95,12 @@ describe("renderArtifact — provenance marking (G2)", () => {
         ],
       }),
     );
-    expect(markdown).toContain("## Expert Recommendations (Prompter-recommended)");
+    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    // The per-item tag is gone; the rationale survives as a subordinate clause.
     expect(markdown).toContain(
-      "- [Prompter-recommended] (constraints) Assume offline-first usage. — Students often work without reliable internet.",
+      "- Assume offline-first usage. (constraints) — Students often work without reliable internet.",
     );
+    expect(markdown).not.toContain("[Prompter-recommended]");
   });
 
   it("keeps the exactly-two-provenance-classes invariant: no unmarked suggestion section", () => {
@@ -295,11 +307,12 @@ describe("provenance end-to-end (G2/D3) — incomplete intent → complete artif
     unresolvedItems: ["Reminder behavior: undecided"],
   });
 
-  it("renders every recommendation marked with a rationale and zero blanks", () => {
+  it("renders recommendations section-marked with rationale and zero blanks (C4)", () => {
     const markdown = renderArtifact(reconcileArtifact(candidate, sparseIntent));
 
-    expect(markdown).toContain("## Expert Recommendations (Prompter-recommended)");
-    expect((markdown.match(/\[Prompter-recommended\]/g) ?? []).length).toBe(3);
+    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    // Section-level provenance: ZERO per-item tags remain.
+    expect((markdown.match(/\[Prompter-recommended\]/g) ?? []).length).toBe(0);
     for (const statement of [
       "Target a mobile web app usable on a phone.",
       "Store habit data locally so it survives restarts.",
@@ -307,10 +320,21 @@ describe("provenance end-to-end (G2/D3) — incomplete intent → complete artif
     ]) {
       expect(markdown).toContain(statement);
     }
-    // Every recommendation line carries a rationale (text after " — ").
-    for (const line of markdown.split("\n").filter((l) => l.startsWith("- [Prompter-recommended]"))) {
+    // Every recommendation line (between the section header and the next
+    // section) carries a rationale (text after " — ").
+    const sectionStart = markdown.indexOf("## Expert Recommendations");
+    const sectionEnd = markdown.indexOf("## Remaining Uncertainty");
+    const recommendationLines = markdown
+      .slice(sectionStart, sectionEnd)
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    expect(recommendationLines.length).toBe(3);
+    for (const line of recommendationLines) {
       expect(line).toContain(" — ");
     }
+
+    // The authority protocol opens the artifact.
+    expect(markdown).toContain(`**Authority protocol:** ${AUTHORITY_PROTOCOL_LINE}`);
 
     expect(markdown).not.toContain("Not specified");
     expect(markdown).not.toContain("Not provided");
@@ -318,6 +342,40 @@ describe("provenance end-to-end (G2/D3) — incomplete intent → complete artif
     // The user-confirmed sections are clearly labeled as such.
     expect(markdown).toContain("## Requirements (user-confirmed)");
     expect(markdown).toContain("## Decisions (user-confirmed)");
+  });
+});
+
+describe("objective fallback (D3, C4 follow-up)", () => {
+  const blankGoalIntent = { ...emptyIntent(), goal: null };
+
+  it("falls back to the original idea verbatim when objective and goal are blank", () => {
+    const reconciled = reconcileArtifact(
+      artifact({ objective: "  " }),
+      blankGoalIntent,
+      "Build something for my students, quickly",
+    );
+    expect(reconciled.objective).toBe("Build something for my students, quickly");
+  });
+
+  it("truncates a long original idea deterministically", () => {
+    const longIdea = "x".repeat(500);
+    const reconciled = reconcileArtifact(artifact({ objective: " " }), blankGoalIntent, longIdea);
+    expect(reconciled.objective).toHaveLength(201); // 200 chars + ellipsis
+    expect(reconciled.objective.endsWith("…")).toBe(true);
+    expect(fallbackObjective(longIdea)).toBe(`${"x".repeat(200)}…`);
+  });
+
+  it("never emits the old 'Unspecified objective' blank (D3)", () => {
+    const reconciled = reconcileArtifact(artifact({ objective: "" }), blankGoalIntent, null);
+    expect(reconciled.objective).not.toContain("Unspecified");
+    expect(reconciled.objective.length).toBeGreaterThan(0);
+    expect(fallbackObjective("   ")).not.toContain("Unspecified");
+  });
+
+  it("prefers the compiled objective, then the intent goal, then the original idea", () => {
+    const intent = { ...emptyIntent(), goal: "Intent goal" };
+    expect(reconcileArtifact(artifact({ objective: "Compiled" }), intent, "Original").objective).toBe("Compiled");
+    expect(reconcileArtifact(artifact({ objective: "  " }), intent, "Original").objective).toBe("Intent goal");
   });
 });
 

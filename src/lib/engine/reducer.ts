@@ -1,4 +1,10 @@
-import { MAX_QUESTIONS } from "../constants";
+import {
+  DEFAULT_QUESTION_CAP,
+  STALL_BREAKER_ROUNDS,
+  STALL_NOTICE,
+  UNLIMITED_THERMAL_CEILING,
+  type QuestionCap,
+} from "../constants";
 import { emptySession } from "../types";
 import type {
   AgentReadyArtifact,
@@ -30,10 +36,10 @@ import type {
 export type SessionAction =
   | { type: "rehydrate"; state: SessionState }
   | { type: "start"; idea: string }
-  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment }
+  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap }
   | { type: "questionOk"; question: ClarificationQuestion }
   | { type: "answer"; answer: UserAnswer }
-  | { type: "updateOk"; intent: IntentState; gaps: GapAssessment }
+  | { type: "updateOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap }
   | { type: "reshuffle" }
   | { type: "finish" }
   | { type: "compileOk"; artifact: AgentReadyArtifact; markdown: string }
@@ -54,15 +60,16 @@ const ASYNC_PHASES: ReadonlySet<Phase> = new Set([
  * question would materially improve the downstream artifact. Compile when the
  * intent is complete (D2: sufficientlyClear, no gaps, or no CRITICAL dimension
  * left — non-critical unknowns are covered by Expert Defaults at compile
- * time), or when the G1 safety cap is reached. An absent
+ * time), or when the user-configured cap (C1) is reached. An absent
  * remainingCriticalDimensions (model did not emit the field) falls back to the
  * remainingGaps-only behavior instead of being misread as "nothing critical".
  */
 export function decideNextAfterGaps(
   gaps: GapAssessment | null,
   answeredCount: number,
+  cap: QuestionCap = DEFAULT_QUESTION_CAP,
 ): "ask" | "compile" {
-  if (answeredCount >= MAX_QUESTIONS) return "compile";
+  if (cap !== "unlimited" && answeredCount >= cap) return "compile";
   if (!gaps) return "compile";
   if (gaps.sufficientlyClear) return "compile";
   if (gaps.remainingGaps.length === 0) return "compile";
@@ -70,6 +77,85 @@ export function decideNextAfterGaps(
     return gaps.remainingCriticalDimensions.length === 0 ? "compile" : "ask";
   }
   return "ask";
+}
+
+const SCALAR_INTENT_FIELDS = ["goal", "context", "environment"] as const;
+const LIST_INTENT_FIELDS = [
+  "requirements",
+  "constraints",
+  "preferences",
+  "integrations",
+  "acceptanceCriteria",
+  "decisions",
+  "unresolvedQuestions",
+] as const;
+
+/**
+ * Meaningful-delta rule (C3): an update changed the understood intent when a
+ * scalar field (goal/context/environment) changed after trimming, or a list
+ * field gained, lost, or changed an entry (multiset comparison — an order-only
+ * reorder and whitespace-only edits do not count). schemaVersion is ignored.
+ * A null "before" (first intent appearing) always counts as a delta.
+ */
+export function intentHasDelta(before: IntentState | null, after: IntentState): boolean {
+  if (!before) return true;
+  for (const field of SCALAR_INTENT_FIELDS) {
+    if ((before[field] ?? "").trim() !== (after[field] ?? "").trim()) return true;
+  }
+  for (const field of LIST_INTENT_FIELDS) {
+    const beforeSorted = before[field].map((entry) => entry.trim()).sort();
+    const afterSorted = after[field].map((entry) => entry.trim()).sort();
+    if (beforeSorted.length !== afterSorted.length) return true;
+    if (beforeSorted.some((entry, index) => entry !== afterSorted[index])) return true;
+  }
+  return false;
+}
+
+export type UpdateOutcome = {
+  decision: "ask" | "compile";
+  /** Streak of consecutive no-delta update rounds AFTER this round. */
+  noDeltaStreak: number;
+  /** Non-null when a breaker forced the compile — must be shown to the user. */
+  notice: string | null;
+};
+
+/**
+ * STALL_BREAKER (C3), evaluated after every UpdateIntent round:
+ * 1. Two consecutive rounds without a meaningful intent delta while the
+ *    assessment still claims remaining critical dimensions → force compile
+ *    with a visible notice (asking is no longer productive).
+ * 2. Cap modes enforce the configured count cap; Unlimited mode enforces the
+ *    absolute thermal ceiling with the same visible notice.
+ * 3. Otherwise the completeness rules decide.
+ * Deterministic and pure — every forced termination sets a visible notice.
+ */
+export function decideNextAfterUpdate(options: {
+  intentBefore: IntentState | null;
+  intentAfter: IntentState;
+  gaps: GapAssessment;
+  answeredCount: number;
+  cap: QuestionCap;
+  noDeltaStreak: number;
+}): UpdateOutcome {
+  const delta = intentHasDelta(options.intentBefore, options.intentAfter);
+  const noDeltaStreak = delta ? 0 : options.noDeltaStreak + 1;
+  const claimsCriticalDimensions = (options.gaps.remainingCriticalDimensions?.length ?? 0) > 0;
+
+  if (noDeltaStreak >= STALL_BREAKER_ROUNDS && claimsCriticalDimensions) {
+    return { decision: "compile", noDeltaStreak, notice: STALL_NOTICE };
+  }
+  if (options.cap === "unlimited") {
+    if (options.answeredCount >= UNLIMITED_THERMAL_CEILING) {
+      return { decision: "compile", noDeltaStreak, notice: STALL_NOTICE };
+    }
+  } else if (options.answeredCount >= options.cap) {
+    return { decision: "compile", noDeltaStreak, notice: null };
+  }
+  return {
+    decision: decideNextAfterGaps(options.gaps, options.answeredCount, options.cap),
+    noDeltaStreak,
+    notice: null,
+  };
 }
 
 function enterAsync(state: SessionState, phase: Phase): SessionState {
@@ -106,7 +192,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         intent: action.intent,
         gapAssessment: action.gaps,
       };
-      return decideNextAfterGaps(action.gaps, state.history.length) === "ask"
+      const cap = action.cap ?? DEFAULT_QUESTION_CAP;
+      return decideNextAfterGaps(action.gaps, state.history.length, cap) === "ask"
         ? enterAsync(withIntent, "questionGenerating")
         : enterAsync(withIntent, "compiling");
     }
@@ -146,6 +233,17 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         answer: state.pendingAnswer,
         answeredAt: new Date().toISOString(),
       };
+      // Stall breaker + cap resolution at decision time (C1/C3): the hook
+      // passes the currently configured cap with every dispatched result, so
+      // restored sessions pick up the user's latest setting immediately.
+      const outcome = decideNextAfterUpdate({
+        intentBefore: state.intent,
+        intentAfter: action.intent,
+        gaps: action.gaps,
+        answeredCount: state.history.length + 1,
+        cap: action.cap ?? DEFAULT_QUESTION_CAP,
+        noDeltaStreak: state.noDeltaStreak,
+      });
       const next: SessionState = {
         ...state,
         intent: action.intent,
@@ -153,8 +251,10 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         history: [...state.history, record],
         currentQuestion: null,
         pendingAnswer: null,
+        noDeltaStreak: outcome.noDeltaStreak,
+        notice: outcome.notice ?? state.notice,
       };
-      return decideNextAfterGaps(action.gaps, next.history.length) === "ask"
+      return outcome.decision === "ask"
         ? enterAsync(next, "questionGenerating")
         : enterAsync(next, "compiling");
     }

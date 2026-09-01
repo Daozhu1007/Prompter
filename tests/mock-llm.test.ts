@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runMockOperation } from "@/lib/llm/mock";
-import { MAX_QUESTIONS } from "@/lib/constants";
+import { DEFAULT_QUESTION_CAP } from "@/lib/constants";
 import {
   normalizeAgentReadyArtifact,
   normalizeAnalysisResult,
@@ -124,7 +124,7 @@ describe("mock full loop", () => {
 
       while (!gaps.sufficientlyClear) {
         // Sanity: the completeness-driven loop must stay under the safety cap.
-        expect(asked.length).toBeLessThan(MAX_QUESTIONS);
+        expect(asked.length).toBeLessThan(DEFAULT_QUESTION_CAP);
         const question = await ask(intent, gaps, asked);
         asked.push(question.question);
         const updated = await answer(intent, question, {

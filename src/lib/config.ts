@@ -1,3 +1,4 @@
+import { DEFAULT_QUESTION_CAP, QUESTION_CAP_PRESETS, type QuestionCap } from "./constants";
 import { llmConfigSchema } from "./schemas";
 import type { LlmConfig } from "./types";
 
@@ -22,4 +23,21 @@ export function saveConfig(config: LlmConfig): void {
   } catch {
     // Storage unavailable (private mode etc.) — the app still works per-session.
   }
+}
+
+/**
+ * Resolve the user-configured clarification cap (C1) at decision time.
+ * Missing or unknown values fall back to DEFAULT_QUESTION_CAP — never to an
+ * error, and never by invalidating the rest of the stored config.
+ */
+export function resolveQuestionCap(config: LlmConfig | null): QuestionCap {
+  const raw = config?.maxQuestions;
+  if (raw === "unlimited") return "unlimited";
+  if (
+    typeof raw === "number" &&
+    (QUESTION_CAP_PRESETS as readonly number[]).includes(raw)
+  ) {
+    return raw as QuestionCap;
+  }
+  return DEFAULT_QUESTION_CAP;
 }

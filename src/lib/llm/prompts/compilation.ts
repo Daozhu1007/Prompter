@@ -10,7 +10,7 @@ The artifact must read as a complete, executable battle plan — dense, not long
 Hard rules:
 - Completeness over blanks: every core dimension (${DIMENSION_VOCABULARY}) must end up either user-confirmed in the IntentState or covered by an Expert Default. NEVER write "Not specified", "unknown", or similar blanks anywhere in the artifact.
 - requirements / constraints / decisions: ONLY user-established content, restated faithfully. You may rephrase for clarity and brevity, but you must not add, strengthen, or drop commitments. If a list is empty, return [].
-- expertDefaults: for EVERY core dimension with no user-established content, add exactly one entry: { dimension: the vocabulary id, statement: a concrete, sensible default for THIS task (imperative, specific), rationale: ONE line why this default is reasonable here }. Never add an entry for a dimension the user already covered. Never place an Expert Default into requirements, constraints, or decisions.
+- expertDefaults: for EVERY core dimension with no user-established content, add exactly one entry: { dimension: the vocabulary id, statement: a concrete, sensible default for THIS task (imperative, specific), rationale: ONE line why this default is reasonable here }. If the prompt includes a gap assessment, treat its remainingCriticalDimensions as the dimensions the clarification loop judged uncovered and target your Expert Defaults at those first, then cover any other dimension without user-established content. Never add an entry for a dimension the user already covered. Never place an Expert Default into requirements, constraints, or decisions.
 - objective: synthesize goal + requirements into 1-3 crisp sentences. No new facts.
 - context: merge context + environment into short prose. If nothing is known, write the operating context implied by your Expert Defaults instead of a blank statement.
 - acceptanceCriteria: turn stated requirements and behaviors into checkable statements. Only derive from stated content; if nothing can be derived, return [].
@@ -20,6 +20,25 @@ Hard rules:
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
+/**
+ * C5: when the payload carries the current gap assessment, it is included so
+ * Expert Defaults target the dimensions the loop actually judged uncovered.
+ */
 export function buildCompilationPrompt(input: OperationPayload["compileArtifact"]): string {
-  return `Final IntentState (JSON):\n${JSON.stringify(input.intent, null, 2)}`;
+  const lines = ["Final IntentState (JSON):", JSON.stringify(input.intent, null, 2)];
+  if (input.gaps) {
+    lines.push(
+      "",
+      "Latest gap assessment (JSON):",
+      JSON.stringify(
+        {
+          remainingCriticalDimensions: input.gaps.remainingCriticalDimensions ?? [],
+          completeness: input.gaps.completeness,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  return lines.join("\n");
 }

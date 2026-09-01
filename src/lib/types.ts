@@ -12,9 +12,10 @@ import type {
   llmConfigSchema,
   agentReadyArtifactSchema,
 } from "./schemas";
-import { MAX_QUESTIONS } from "./constants";
+import { DEFAULT_QUESTION_CAP, UNLIMITED_THERMAL_CEILING } from "./constants";
 
-export { MAX_QUESTIONS };
+export { DEFAULT_QUESTION_CAP, UNLIMITED_THERMAL_CEILING };
+export type { QuestionCap } from "./constants";
 
 export type Phase = z.infer<typeof phaseSchema>;
 export type OperationKind = z.infer<typeof operationKindSchema>;
@@ -54,6 +55,8 @@ export function emptySession(): SessionState {
     artifactMarkdown: null,
     reshuffleCount: 0,
     error: null,
+    noDeltaStreak: 0,
+    notice: null,
   };
 }
 

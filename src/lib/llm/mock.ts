@@ -1,4 +1,5 @@
 import { ARTIFACT_SCHEMA_VERSION } from "../constants";
+import { fallbackObjective } from "../compiler/reconcile";
 import { emptyIntent } from "../schemas";
 import type { OperationKind, OperationPayload, OperationResultMap } from "../types";
 
@@ -222,11 +223,12 @@ export async function runMockOperation<K extends OperationKind>(
     }
 
     case "compileArtifact": {
-      const { intent } = payload as OperationPayload["compileArtifact"];
+      const { intent, originalIdea } = payload as OperationPayload["compileArtifact"];
       const context = [intent.context, intent.environment].filter(Boolean).join(" — ");
       const artifact = {
         schemaVersion: ARTIFACT_SCHEMA_VERSION,
-        objective: intent.goal ?? "Unspecified objective",
+        // D3: fall back to the user's original idea, never a blank placeholder.
+        objective: intent.goal ?? fallbackObjective(originalIdea),
         context: context || "No dedicated context was given — the Expert Recommendations below define the operating assumptions.",
         requirements: [...intent.requirements, ...intent.preferences],
         constraints: intent.constraints,

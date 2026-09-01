@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { decideNextAfterGaps, sessionReducer } from "@/lib/engine/reducer";
-import { MAX_QUESTIONS } from "@/lib/constants";
+import {
+  decideNextAfterGaps,
+  decideNextAfterUpdate,
+  intentHasDelta,
+  sessionReducer,
+} from "@/lib/engine/reducer";
+import {
+  DEFAULT_QUESTION_CAP,
+  STALL_BREAKER_ROUNDS,
+  STALL_NOTICE,
+  UNLIMITED_THERMAL_CEILING,
+  type QuestionCap,
+} from "@/lib/constants";
 import { emptyIntent } from "@/lib/schemas";
 import { emptySession } from "@/lib/types";
 import type { AgentReadyArtifact, ClarificationQuestion, GapAssessment, SessionState } from "@/lib/schemas";
@@ -89,10 +100,19 @@ describe("gap decision (completeness-driven termination, D2)", () => {
     ).toBe("ask");
   });
 
-  it("enforces the hard safety cap of MAX_QUESTIONS regardless of gaps (G1)", () => {
-    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS)).toBe("compile");
-    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS + 1)).toBe("compile");
-    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS - 1)).toBe("ask");
+  it("enforces the configured cap regardless of gaps (G1/C1)", () => {
+    expect(decideNextAfterGaps(gapsOpen, DEFAULT_QUESTION_CAP, DEFAULT_QUESTION_CAP)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOpen, DEFAULT_QUESTION_CAP + 1, DEFAULT_QUESTION_CAP)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOpen, DEFAULT_QUESTION_CAP - 1, DEFAULT_QUESTION_CAP)).toBe("ask");
+    expect(decideNextAfterGaps(gapsOpen, 5, 5)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOpen, 4, 5)).toBe("ask");
+  });
+
+  it("skips the count cap entirely in Unlimited mode (C2)", () => {
+    expect(decideNextAfterGaps(gapsOpen, 100, "unlimited")).toBe("ask");
+    // Completeness rules still terminate in Unlimited mode.
+    expect(decideNextAfterGaps(gapsClear, 100, "unlimited")).toBe("compile");
+    expect(decideNextAfterGaps(gapsOnlyNonCritical, 100, "unlimited")).toBe("compile");
   });
 });
 
@@ -181,29 +201,284 @@ describe("happy path", () => {
 });
 
 describe("hard safety cap (G1, D2)", () => {
-  it("cannot exceed MAX_QUESTIONS questions even when the model keeps finding critical gaps", () => {
+  it("cannot exceed the default cap of 12 questions even when the model keeps finding critical gaps", () => {
     let state = run(startedSession(), [
       { type: "analysisOk", intent: { ...emptyIntent() } as never, gaps: gapsOpen },
     ]);
 
-    for (let i = 0; i < MAX_QUESTIONS; i++) {
+    for (let i = 0; i < DEFAULT_QUESTION_CAP; i++) {
       state = run(state, [{ type: "questionOk", question: { ...question, id: `q-${i}` } }]);
       expect(state.phase).toBe("waitingForUser");
       state = run(state, [{ type: "answer", answer: { kind: "custom", text: `answer ${i}` } }]);
       expect(state.phase).toBe("updatingIntent");
+      // Distinct intents each round: this test exercises the CAP, not the
+      // stall breaker (identical intents would trigger it after two rounds).
       state = run(state, [
         {
           type: "updateOk",
-          intent: state.intent ?? ({ ...emptyIntent() } as never),
+          intent: { ...emptyIntent(), goal: `Goal after round ${i}` } as never,
           gaps: gapsOpen,
         },
       ]);
       // The engine may only ask another question while under the safety cap.
-      if (i < MAX_QUESTIONS - 1) expect(state.phase).toBe("questionGenerating");
+      if (i < DEFAULT_QUESTION_CAP - 1) expect(state.phase).toBe("questionGenerating");
     }
 
-    expect(state.history).toHaveLength(MAX_QUESTIONS);
+    expect(state.history).toHaveLength(DEFAULT_QUESTION_CAP);
     expect(state.phase).toBe("compiling");
+  });
+
+  it("enforces a user-chosen lower cap (C1): compiles at 5 with cap 5", () => {
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent() } as never, gaps: gapsOpen, cap: 5 },
+    ]);
+
+    for (let i = 0; i < 5; i++) {
+      state = run(state, [{ type: "questionOk", question: { ...question, id: `q-${i}` } }]);
+      state = run(state, [{ type: "answer", answer: { kind: "custom", text: `answer ${i}` } }]);
+      // Distinct intents each round so the stall breaker stays out of the way.
+      state = run(state, [
+        {
+          type: "updateOk",
+          intent: { ...emptyIntent(), goal: `Goal after round ${i}` } as never,
+          gaps: gapsOpen,
+          cap: 5,
+        },
+      ]);
+      if (i < 4) expect(state.phase).toBe("questionGenerating");
+    }
+
+    expect(state.history).toHaveLength(5);
+    expect(state.phase).toBe("compiling");
+    expect(state.notice).toBeNull(); // cap compiles are silent; only breakers notify
+  });
+
+  it("the configured cap applies to restored (rehydrated) sessions", () => {
+    const persisted: SessionState = {
+      ...emptySession(),
+      phase: "waitingForUser",
+      attempt: 9,
+      originalIdea: "Restored idea",
+      intent: { ...emptyIntent(), goal: "Goal" } as never,
+      currentQuestion: question,
+      history: [
+        {
+          questionId: "q0",
+          questionText: "Earlier?",
+          answer: { kind: "custom", text: "a" },
+          answeredAt: "2026-09-01T00:00:00.000Z",
+        },
+      ],
+      gapAssessment: gapsOpen,
+    };
+    // 4 more answers bring the restored session to 5 answered questions.
+    let state = run(emptySession(), [{ type: "rehydrate", state: persisted }]);
+    for (let i = 0; i < 4; i++) {
+      state = run(state, [{ type: "questionOk", question: { ...question, id: `q-r${i}` } }]);
+      state = run(state, [{ type: "answer", answer: { kind: "custom", text: `answer ${i}` } }]);
+      state = run(state, [
+        {
+          type: "updateOk",
+          intent: { ...emptyIntent(), goal: `Goal ${i}` } as never,
+          gaps: gapsOpen,
+          cap: 5,
+        },
+      ]);
+    }
+    expect(state.history).toHaveLength(5);
+    expect(state.phase).toBe("compiling");
+  });
+});
+
+describe("stall breaker (C3)", () => {
+  function updateAction(
+    intentGoal: string,
+    gaps: GapAssessment = gapsOpen,
+    cap: QuestionCap = DEFAULT_QUESTION_CAP,
+  ) {
+    return {
+      type: "updateOk" as const,
+      intent: { ...emptyIntent(), goal: intentGoal } as never,
+      gaps,
+      cap,
+    };
+  }
+
+  it("compiles with a visible notice after two consecutive no-delta rounds", () => {
+    // Every round re-states the same goal → no meaningful intent delta.
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "answer 1" } },
+      updateAction("Same goal"),
+    ]);
+    expect(state.phase).toBe("questionGenerating"); // one no-delta round only warns via the streak
+    expect(state.notice).toBeNull();
+    expect(state.noDeltaStreak).toBe(1);
+
+    state = run(state, [
+      { type: "questionOk", question: { ...question, id: "q2" } },
+      { type: "answer", answer: { kind: "custom", text: "answer 2" } },
+      updateAction("Same goal"),
+    ]);
+    expect(state.phase).toBe("compiling");
+    expect(state.notice).toBe(STALL_NOTICE);
+  });
+
+  it("a delta round resets the streak", () => {
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "answer 1" } },
+      updateAction("Same goal"), // no delta vs the analysis intent → streak 1
+      { type: "questionOk", question: { ...question, id: "q2" } },
+      { type: "answer", answer: { kind: "custom", text: "answer 2" } },
+      updateAction("A different goal"), // delta → streak reset to 0
+      { type: "questionOk", question: { ...question, id: "q3" } },
+      { type: "answer", answer: { kind: "custom", text: "answer 3" } },
+      updateAction("A different goal"), // no delta vs round 2 → streak 1 again, not 2
+    ]);
+    expect(state.phase).toBe("questionGenerating");
+    expect(state.noDeltaStreak).toBe(1);
+    expect(state.notice).toBeNull();
+  });
+
+  it("never fires when no critical dimensions are claimed", () => {
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOnlyNonCritical },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "answer 1" } },
+      updateAction("Same goal", gapsOnlyNonCritical),
+      { type: "questionOk", question: { ...question, id: "q2" } },
+      { type: "answer", answer: { kind: "custom", text: "answer 2" } },
+      updateAction("Same goal", gapsOnlyNonCritical),
+    ]);
+    // Compiles via the completeness rules (no critical dims), not the breaker.
+    expect(state.phase).toBe("compiling");
+    expect(state.notice).toBeNull();
+  });
+
+  it("never fires when the model does not emit remainingCriticalDimensions", () => {
+    const gapsNoField: GapAssessment = { sufficientlyClear: false, remainingGaps: ["Objective?"] };
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsNoField },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "a1" } },
+      updateAction("Same goal", gapsNoField),
+      { type: "questionOk", question: { ...question, id: "q2" } },
+      { type: "answer", answer: { kind: "custom", text: "a2" } },
+      updateAction("Same goal", gapsNoField),
+    ]);
+    expect(state.phase).toBe("questionGenerating");
+    expect(state.notice).toBeNull();
+    void state;
+  });
+
+  it("decideNextAfterUpdate is directly unit-testable and deterministic", () => {
+    const options = {
+      intentBefore: { ...emptyIntent(), goal: "G" } as never,
+      intentAfter: { ...emptyIntent(), goal: "G" } as never,
+      gaps: gapsOpen,
+      answeredCount: 3,
+      cap: DEFAULT_QUESTION_CAP as QuestionCap,
+      noDeltaStreak: STALL_BREAKER_ROUNDS - 1,
+    };
+    expect(decideNextAfterUpdate(options)).toEqual({
+      decision: "compile",
+      noDeltaStreak: STALL_BREAKER_ROUNDS,
+      notice: STALL_NOTICE,
+    });
+    // A delta at the same streak asks again — the breaker needs both conditions.
+    expect(
+      decideNextAfterUpdate({
+        ...options,
+        intentAfter: { ...emptyIntent(), goal: "G2" } as never,
+      }),
+    ).toEqual({ decision: "ask", noDeltaStreak: 0, notice: null });
+  });
+});
+
+describe("unlimited thermal ceiling (C3)", () => {
+  function deltaUpdateAction(index: number) {
+    return {
+      type: "updateOk" as const,
+      intent: { ...emptyIntent(), goal: `Goal ${index}` } as never,
+      gaps: gapsOpen,
+      cap: "unlimited" as const,
+    };
+  }
+
+  it("compiles with a visible notice at 30 answered questions in Unlimited mode", () => {
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "G" } as never, gaps: gapsOpen },
+    ]);
+    for (let i = 0; i < UNLIMITED_THERMAL_CEILING; i++) {
+      state = run(state, [{ type: "questionOk", question: { ...question, id: `q-${i}` } }]);
+      state = run(state, [{ type: "answer", answer: { kind: "custom", text: `answer ${i}` } }]);
+      state = run(state, [deltaUpdateAction(i)]);
+      if (i < UNLIMITED_THERMAL_CEILING - 1) {
+        expect(state.phase).toBe("questionGenerating");
+        expect(state.notice).toBeNull();
+      }
+    }
+    expect(state.history).toHaveLength(UNLIMITED_THERMAL_CEILING);
+    expect(state.phase).toBe("compiling");
+    expect(state.notice).toBe(STALL_NOTICE);
+  });
+
+  it("Unlimited mode without the ceiling keeps asking via completeness rules", () => {
+    const state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "G" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "a" } },
+      { type: "updateOk", intent: { ...emptyIntent(), goal: "G2" } as never, gaps: gapsOpen, cap: "unlimited" },
+    ]);
+    expect(state.phase).toBe("questionGenerating");
+    expect(state.notice).toBeNull();
+  });
+});
+
+describe("meaningful intent delta (C3 rule)", () => {
+  const base = { ...emptyIntent(), goal: "G" } as never;
+
+  it("counts added, removed, and changed list entries as delta", () => {
+    expect(intentHasDelta(base, { ...emptyIntent(), goal: "G", requirements: ["New req"] } as never)).toBe(true);
+    expect(
+      intentHasDelta(
+        { ...emptyIntent(), goal: "G", requirements: ["A", "B"] } as never,
+        { ...emptyIntent(), goal: "G", requirements: ["A"] } as never,
+      ),
+    ).toBe(true);
+    expect(
+      intentHasDelta(
+        { ...emptyIntent(), goal: "G", requirements: ["A"] } as never,
+        { ...emptyIntent(), goal: "G", requirements: ["B"] } as never,
+      ),
+    ).toBe(true);
+  });
+
+  it("counts scalar changes (goal/context/environment) as delta", () => {
+    expect(intentHasDelta(base, { ...emptyIntent(), goal: "G2" } as never)).toBe(true);
+    expect(intentHasDelta(base, { ...emptyIntent(), goal: "G", context: "New context" } as never)).toBe(true);
+  });
+
+  it("does not count order-only reordering or whitespace-only edits", () => {
+    expect(
+      intentHasDelta(
+        { ...emptyIntent(), goal: "G", requirements: ["A", "B"] } as never,
+        { ...emptyIntent(), goal: "G", requirements: ["B", "A"] } as never,
+      ),
+    ).toBe(false);
+    expect(
+      intentHasDelta(
+        { ...emptyIntent(), goal: "  G  " } as never,
+        { ...emptyIntent(), goal: "G" } as never,
+      ),
+    ).toBe(false);
+  });
+
+  it("treats a null before-state (first intent) as a delta", () => {
+    expect(intentHasDelta(null, base)).toBe(true);
   });
 });
 
