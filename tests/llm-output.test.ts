@@ -1,6 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isTimeoutAbort } from "@/lib/llm/abort";
 import { extractJsonObject, runLlmOperation } from "@/lib/llm/operations";
 import {
   clarificationQuestionSchema,
@@ -218,5 +219,58 @@ describe("real generateQuestion keeps the { question } result envelope", () => {
     // The envelope nests the whole question object under `question`.
     expect(userMessage).toContain('"question"');
     expect(userMessage).toContain('"recommendedOptionId"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Upstream timeout budget: a stalled provider must be aborted server-side
+// (fast, structured 504 via isTimeoutAbort in the route) instead of hanging
+// until the browser's 180s fetch timeout.
+// ---------------------------------------------------------------------------
+
+describe("isTimeoutAbort", () => {
+  it("recognizes a bare TimeoutError DOMException", () => {
+    expect(isTimeoutAbort(new DOMException("The operation timed out.", "TimeoutError"))).toBe(true);
+  });
+
+  it("recognizes a TimeoutError wrapped as an SDK error cause", () => {
+    const inner = new DOMException("The operation timed out.", "TimeoutError");
+    const outer = new Error("APICallError", { cause: inner });
+    expect(isTimeoutAbort(outer)).toBe(true);
+  });
+
+  it("does not classify client aborts or regular errors as timeouts", () => {
+    expect(isTimeoutAbort(new DOMException("Aborted.", "AbortError"))).toBe(false);
+    expect(isTimeoutAbort(new Error("boom"))).toBe(false);
+    expect(isTimeoutAbort(null)).toBe(false);
+  });
+});
+
+describe("upstream timeout budget", () => {
+  it("aborts a stalled provider with a TimeoutError", async () => {
+    const stalled = http.createServer(() => {
+      // Never respond — simulate a hung upstream gateway.
+    });
+    await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+    const stalledBaseUrl = `http://127.0.0.1:${(stalled.address() as AddressInfo).port}/v1`;
+
+    try {
+      const result = await runLlmOperation(
+        "testConnection",
+        {},
+        { provider: "openai-compatible", model: "test-model", apiKey: "k", baseURL: stalledBaseUrl },
+        undefined,
+        { upstreamTimeoutMs: 500 },
+      );
+      // Unreachable — the call must reject.
+      expect(result).toBeUndefined();
+    } catch (error) {
+      // The route maps this rejection to a retryable 504 upstream_timeout.
+      expect(isTimeoutAbort(error)).toBe(true);
+    } finally {
+      // The stalled request never completes, so force-destroy its socket.
+      stalled.closeAllConnections();
+      await new Promise<void>((resolve) => stalled.close(() => resolve()));
+    }
   });
 });

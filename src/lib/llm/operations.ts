@@ -21,27 +21,40 @@ import {
 } from "./prompts/question-generation";
 
 /**
- * The four logical LLM operations (analyze / generateQuestion / update /
- * compile) plus a tiny connection test. Structured output is validated twice:
- * once by generateObject against the wire schema, once by an explicit parse
- * before normalization. If the model returns unparseable output, one repair
- * attempt is made; failures surface as retryable errors — existing state is
- * never overwritten with invalid data.
+ * Server-side upstream budgets. The browser gives up at 180s with only a
+ * vague timeout message, so the server must abort a stalled provider first
+ * and surface a structured, retryable error. The connection test is a single
+ * tiny completion; the structured operations may spend the budget on an
+ * original call plus a repair retry.
  */
+const OPERATION_TIMEOUT_MS = 150_000;
+const TEST_CONNECTION_TIMEOUT_MS = 30_000;
+
+/** Overrides for tests; production callers use the defaults. */
+export interface LlmOperationOptions {
+  upstreamTimeoutMs?: number;
+}
+
 export async function runLlmOperation<K extends OperationKind>(
   operation: K,
   payload: OperationPayload[K],
   config: LlmConfig,
   signal?: AbortSignal,
+  options?: LlmOperationOptions,
 ): Promise<OperationResultMap[K]> {
   if (config.provider === "mock") {
     return runMockOperation(operation, payload) as Promise<OperationResultMap[K]>;
   }
+  const timeoutMs =
+    options?.upstreamTimeoutMs ??
+    (operation === "testConnection" ? TEST_CONNECTION_TIMEOUT_MS : OPERATION_TIMEOUT_MS);
+  const budget = AbortSignal.timeout(timeoutMs);
+  const upstream = signal ? AbortSignal.any([signal, budget]) : budget;
   const result = await runRealOperation(
     operation,
     payload as OperationPayload[OperationKind],
     config,
-    signal,
+    upstream,
   );
   return result as OperationResultMap[K];
 }

@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { operationPayloadSchemas, llmConfigSchema } from "@/lib/schemas";
 import { runLlmOperation } from "@/lib/llm/operations";
+import { isTimeoutAbort } from "@/lib/llm/abort";
 import { ConfigError } from "@/lib/llm/provider";
 
 export const runtime = "nodejs";
@@ -52,6 +53,14 @@ export async function POST(request: NextRequest) {
     // Log only the operation and provider id — never keys or full config.
     const message = error instanceof Error ? error.message : "Unknown error.";
     console.error(`[llm] ${body.data.operation} via ${body.data.llmConfig.provider} failed: ${message}`);
+    if (isTimeoutAbort(error)) {
+      return errorResponse(
+        504,
+        "upstream_timeout",
+        "The model provider did not respond in time. You can retry.",
+        true,
+      );
+    }
     if (NoObjectGeneratedError.isInstance(error)) {
       // Diagnostics: the underlying parse/validation failure plus a truncated
       // slice of the raw model output. Never contains keys or full config.
