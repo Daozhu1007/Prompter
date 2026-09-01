@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useSessionMachine } from "@/hooks/useSessionMachine";
 import { loadConfig, saveConfig } from "@/lib/config";
-import { MAX_QUESTIONS } from "@/lib/constants";
 import type { LlmConfig } from "@/lib/types";
 import { ArtifactView } from "./ArtifactView";
 import { ClarificationView } from "./ClarificationView";
@@ -79,7 +78,7 @@ export default function App() {
             question={state.currentQuestion}
             intent={state.intent}
             history={state.history}
-            questionNumber={Math.min(state.history.length + 1, MAX_QUESTIONS)}
+            questionNumber={state.history.length + 1}
             reshuffleCount={state.reshuffleCount}
             onSelectOption={actions.selectOption}
             onSubmitCustom={actions.submitCustom}

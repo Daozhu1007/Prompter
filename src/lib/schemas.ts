@@ -84,9 +84,18 @@ export function normalizeIntent(raw: z.infer<typeof wireIntentSchema>): IntentSt
 // Gap assessment (result of analyzing / updating)
 // ---------------------------------------------------------------------------
 
+/**
+ * remainingCriticalDimensions/completeness are OPTIONAL on purpose: a model
+ * that does not emit them must not be misread as "no critical dimensions
+ * remain" (which would compile too early). Absence = fall back to the old
+ * remainingGaps-only behavior; an explicit [] means only non-critical gaps
+ * are left.
+ */
 export const gapAssessmentSchema = z.object({
   sufficientlyClear: z.boolean(),
   remainingGaps: z.array(z.string()),
+  remainingCriticalDimensions: z.array(z.string()).optional(),
+  completeness: z.number().min(0).max(1).optional(),
   rationale: z.string().optional(),
 });
 
@@ -95,8 +104,14 @@ export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
 export const wireGapAssessmentSchema = z.object({
   sufficientlyClear: z.boolean(),
   remainingGaps: z.array(z.string()).nullish(),
+  remainingCriticalDimensions: z.array(z.string()).nullish(),
+  completeness: z.number().nullish(),
   rationale: z.string().nullish(),
 });
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
 
 export function normalizeGapAssessment(
   raw: z.infer<typeof wireGapAssessmentSchema>,
@@ -104,6 +119,9 @@ export function normalizeGapAssessment(
   return {
     sufficientlyClear: raw.sufficientlyClear,
     remainingGaps: raw.remainingGaps ?? [],
+    remainingCriticalDimensions:
+      raw.remainingCriticalDimensions?.filter((d) => d.trim().length > 0) ?? undefined,
+    completeness: typeof raw.completeness === "number" ? clamp01(raw.completeness) : undefined,
     rationale: raw.rationale ?? undefined,
   };
 }
@@ -174,6 +192,36 @@ export function normalizeClarificationQuestion(
 // Agent-ready artifact
 // ---------------------------------------------------------------------------
 
+/**
+ * An Expert Default is a Prompter-proposed answer for a core dimension the
+ * user never confirmed (D3): a concrete default plus a one-line rationale.
+ * Provenance is exactly two-valued across the artifact (G2): user-confirmed
+ * sections (requirements/constraints/decisions) vs. expertDefaults.
+ */
+export const expertDefaultSchema = z.object({
+  dimension: z.string().optional(),
+  statement: z.string().min(1),
+  rationale: z.string().min(1),
+});
+
+export type ExpertDefault = z.infer<typeof expertDefaultSchema>;
+
+export const wireExpertDefaultSchema = z.object({
+  dimension: z.string().nullish(),
+  statement: z.string().min(1),
+  rationale: z.string().min(1),
+});
+
+export function normalizeExpertDefault(
+  raw: z.infer<typeof wireExpertDefaultSchema>,
+): ExpertDefault {
+  return {
+    dimension: raw.dimension?.trim() ? raw.dimension.trim() : undefined,
+    statement: raw.statement.trim(),
+    rationale: raw.rationale.trim(),
+  };
+}
+
 export const agentReadyArtifactSchema = z.object({
   schemaVersion: z.string(),
   objective: z.string(),
@@ -183,7 +231,7 @@ export const agentReadyArtifactSchema = z.object({
   acceptanceCriteria: z.array(z.string()),
   deliverables: z.array(z.string()),
   decisions: z.array(z.string()),
-  assumptions: z.array(z.string()),
+  expertDefaults: z.array(expertDefaultSchema),
   unresolvedItems: z.array(z.string()),
 });
 
@@ -198,7 +246,7 @@ export const wireAgentReadyArtifactSchema = z.object({
   acceptanceCriteria: z.array(z.string()).nullish(),
   deliverables: z.array(z.string()).nullish(),
   decisions: z.array(z.string()).nullish(),
-  assumptions: z.array(z.string()).nullish(),
+  expertDefaults: z.array(wireExpertDefaultSchema).nullish(),
   unresolvedItems: z.array(z.string()).nullish(),
 });
 
@@ -214,7 +262,9 @@ export function normalizeAgentReadyArtifact(
     acceptanceCriteria: raw.acceptanceCriteria ?? [],
     deliverables: raw.deliverables ?? [],
     decisions: raw.decisions ?? [],
-    assumptions: raw.assumptions ?? [],
+    expertDefaults: (raw.expertDefaults ?? [])
+      .map(normalizeExpertDefault)
+      .filter((d) => d.statement.length > 0),
     unresolvedItems: raw.unresolvedItems ?? [],
   };
 }

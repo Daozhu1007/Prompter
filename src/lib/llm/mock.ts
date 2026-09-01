@@ -9,10 +9,15 @@ import type { OperationKind, OperationPayload, OperationResultMap } from "../typ
  * the UI, and the end-to-end flow can be exercised and tested without an API
  * key. It is clearly labeled "Mock (offline)" in the provider settings —
  * it is a development/testing aid, not a product feature.
+ *
+ * The gap library covers 7 critical dimensions so a full mock loop can
+ * legitimately exceed the old 5-question habit and exercise the new
+ * completeness-driven termination (D2) end to end.
  */
 
 const GAP_LIBRARY = [
   {
+    dimension: "goal",
     gap: "Primary objective orientation",
     question: "What is the main thing this should help you accomplish?",
     options: [
@@ -27,6 +32,7 @@ const GAP_LIBRARY = [
     ],
   },
   {
+    dimension: "audience-environment",
     gap: "Target platform",
     question: "Where should this primarily live and run?",
     options: [
@@ -41,6 +47,7 @@ const GAP_LIBRARY = [
     ],
   },
   {
+    dimension: "key-behaviors",
     gap: "Data persistence",
     question: "Should the data survive across sessions and restarts?",
     options: [
@@ -55,6 +62,7 @@ const GAP_LIBRARY = [
     ],
   },
   {
+    dimension: "integrations",
     gap: "Integrations with existing tools",
     question: "Which existing tools or files must this work with?",
     options: [
@@ -68,6 +76,51 @@ const GAP_LIBRARY = [
       { label: "Decide later", description: "Leave integrations unspecified for now." },
     ],
   },
+  {
+    dimension: "scope",
+    gap: "Scope of the first version",
+    question: "How much should the first version cover?",
+    options: [
+      { label: "Minimal core", description: "One focused workflow, polished end to end." },
+      { label: "Full feature set", description: "Everything described, even if rougher around the edges." },
+      { label: "Core plus one extra", description: "The main workflow plus the single most-wanted extra." },
+    ],
+    alt: [
+      { label: "Prototype only", description: "A throwaway sketch to validate the idea first." },
+      { label: "Foundation first", description: "Infrastructure and structure before visible features." },
+      { label: "You decide", description: "Let the executing agent pick a sensible scope." },
+    ],
+  },
+  {
+    dimension: "constraints",
+    gap: "Hard constraints and boundaries",
+    question: "Are there hard constraints the result must respect?",
+    options: [
+      { label: "Offline and local", description: "No network access, no external accounts." },
+      { label: "Free of paid services", description: "Only free tools and services may be used." },
+      { label: "No hard constraints", description: "Anything goes as long as it works." },
+    ],
+    alt: [
+      { label: "Privacy first", description: "No data ever leaves the user's device." },
+      { label: "Must stay simple", description: "No configuration, no setup steps for the user." },
+      { label: "Team-ready", description: "Several people must be able to use it together." },
+    ],
+  },
+  {
+    dimension: "acceptance-criteria",
+    gap: "How success is measured",
+    question: "What outcome would make this a success for you?",
+    options: [
+      { label: "It just works", description: "The main workflow completes without errors." },
+      { label: "Saves real time", description: "The old way took minutes; the new way takes seconds." },
+      { label: "Enjoyable to use", description: "It feels clean and pleasant, not just functional." },
+    ],
+    alt: [
+      { label: "Nothing breaks", description: "Edge cases handled, no data ever lost." },
+      { label: "Others can use it", description: "A stranger succeeds without explanation." },
+      { label: "You decide", description: "Let the executing agent define reasonable criteria." },
+    ],
+  },
 ] as const;
 
 function sleep(ms: number): Promise<void> {
@@ -77,6 +130,17 @@ function sleep(ms: number): Promise<void> {
 function firstSentence(idea: string): string {
   const match = idea.match(/^[^.!?]*[.!?]/);
   return (match ? match[0] : idea).trim();
+}
+
+function dimensionsFor(gaps: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const gap of gaps) {
+    const dimension = (GAP_LIBRARY as readonly { dimension: string; gap: string }[]).find(
+      (entry) => entry.gap === gap,
+    )?.dimension;
+    if (typeof dimension === "string") out.push(dimension);
+  }
+  return out;
 }
 
 export async function runMockOperation<K extends OperationKind>(
@@ -93,11 +157,15 @@ export async function runMockOperation<K extends OperationKind>(
       intent.goal = firstSentence(idea.trim()) || idea.trim();
       intent.unresolvedQuestions = GAP_LIBRARY.map((entry) => entry.gap);
       const sufficientlyClear = idea.trim().split(/\s+/).length >= 50;
+      if (sufficientlyClear) intent.unresolvedQuestions = [];
+      const remainingGaps = sufficientlyClear ? [] : intent.unresolvedQuestions.slice();
       return {
         intent,
         gaps: {
           sufficientlyClear,
-          remainingGaps: sufficientlyClear ? [] : intent.unresolvedQuestions.slice(),
+          remainingGaps,
+          remainingCriticalDimensions: dimensionsFor(remainingGaps),
+          completeness: sufficientlyClear ? 1 : 0.15,
           rationale: sufficientlyClear
             ? "Mock: the idea is detailed enough to compile."
             : "Mock: several high-impact unknowns remain.",
@@ -139,11 +207,15 @@ export async function runMockOperation<K extends OperationKind>(
         );
       }
       const remainingGaps = intent.unresolvedQuestions.slice();
+      const remainingCriticalDimensions = dimensionsFor(remainingGaps);
+      const total = GAP_LIBRARY.length;
       return {
         intent,
         gaps: {
-          sufficientlyClear: remainingGaps.length === 0,
+          sufficientlyClear: remainingCriticalDimensions.length === 0,
           remainingGaps,
+          remainingCriticalDimensions,
+          completeness: (total - remainingGaps.length) / total,
           rationale: "Mock: recomputed from remaining unresolved questions.",
         },
       } as OperationResultMap[K];
@@ -155,7 +227,7 @@ export async function runMockOperation<K extends OperationKind>(
       const artifact = {
         schemaVersion: ARTIFACT_SCHEMA_VERSION,
         objective: intent.goal ?? "Unspecified objective",
-        context: context || "Not provided.",
+        context: context || "No dedicated context was given — the Expert Recommendations below define the operating assumptions.",
         requirements: [...intent.requirements, ...intent.preferences],
         constraints: intent.constraints,
         acceptanceCriteria:
@@ -164,7 +236,13 @@ export async function runMockOperation<K extends OperationKind>(
             : ["The delivered result satisfies every stated requirement and decision."],
         deliverables: ["A working implementation addressing the objective"],
         decisions: intent.decisions,
-        assumptions: ["Mock compile: implementation details are left to the executing agent."],
+        expertDefaults: [
+          {
+            dimension: "key-behaviors",
+            statement: "Leave implementation details (framework, libraries, internal structure) to the executing agent.",
+            rationale: "Mock compile: no expert knowledge is available offline — WHAT-not-HOW only.",
+          },
+        ],
         unresolvedItems: [...intent.unresolvedQuestions],
       };
       return { artifact } as OperationResultMap[K];

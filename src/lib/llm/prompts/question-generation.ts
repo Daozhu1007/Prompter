@@ -2,11 +2,11 @@ import type { OperationPayload } from "../../types";
 
 export const QUESTION_GENERATION_SYSTEM = `You are the question-generation module of an Intent Compiler.
 
-Your job: generate exactly ONE clarification question that targets the most important unresolved gap in the user's intent.
+Your job: generate exactly ONE clarification question that resolves the most valuable remaining unknown in the user's intent.
 
 Hard rules:
 - Exactly one primary question. Never ask several unrelated questions at once.
-- Target the first remaining gap (highest priority) unless it cannot form a useful question; then take the next.
+- Prioritize CRITICAL dimensions: remainingCriticalDimensions lists the core dimensions that still block a complete artifact (a wrong guess there changes the outcome). Ask about one of those first. remainingGaps gives the matching gap statements, highest priority first. Only if no critical dimension can form a useful question, fall back to the next gap.
 - 2-5 options. Each option must be a meaningfully different interpretation or decision — never rewordings of the same answer.
 - Each option: a short imperative label (max ~8 words) plus a one-line description of what choosing it means for the task.
 - recommendedOptionId: mark at most one option, and only when you have a reasonable basis. Otherwise omit it. A recommendation is a suggestion, never a requirement.
@@ -20,9 +20,18 @@ Output a single JSON object matching the required schema. No markdown, no commen
 export function buildQuestionGenerationPrompt(
   input: OperationPayload["generateQuestion"],
 ): string {
+  const critical =
+    input.gaps.remainingCriticalDimensions && input.gaps.remainingCriticalDimensions.length > 0
+      ? input.gaps.remainingCriticalDimensions.join(", ")
+      : undefined;
+
   return [
     `Current IntentState (JSON):`,
     JSON.stringify(input.intent, null, 2),
+    ``,
+    critical
+      ? `CRITICAL dimensions still blocking a complete artifact (target these first):\n${critical}`
+      : `No critical dimensions remain — pick the highest-value remaining gap.`,
     ``,
     `Remaining gaps, highest priority first (JSON):`,
     JSON.stringify(input.gaps.remainingGaps, null, 2),

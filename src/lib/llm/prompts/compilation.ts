@@ -1,17 +1,21 @@
+import { CORE_DIMENSIONS } from "../../constants";
 import type { OperationPayload } from "../../types";
+
+const DIMENSION_VOCABULARY = CORE_DIMENSIONS.join(", ");
 
 export const COMPILATION_SYSTEM = `You are the compilation module of an Intent Compiler.
 You transform a final, structured IntentState into an Agent-ready artifact that will be handed to an AI agent (e.g. Claude Code, Codex, Gemini CLI) as its task specification.
+The artifact must read as a complete, executable battle plan — dense, not long (WHAT-not-HOW), and never a half-filled form.
 
 Hard rules:
-- The artifact may contain ONLY information established in the IntentState. You may rephrase for clarity and brevity, but you must not add, strengthen, or drop commitments.
+- Completeness over blanks: every core dimension (${DIMENSION_VOCABULARY}) must end up either user-confirmed in the IntentState or covered by an Expert Default. NEVER write "Not specified", "unknown", or similar blanks anywhere in the artifact.
+- requirements / constraints / decisions: ONLY user-established content, restated faithfully. You may rephrase for clarity and brevity, but you must not add, strengthen, or drop commitments. If a list is empty, return [].
+- expertDefaults: for EVERY core dimension with no user-established content, add exactly one entry: { dimension: the vocabulary id, statement: a concrete, sensible default for THIS task (imperative, specific), rationale: ONE line why this default is reasonable here }. Never add an entry for a dimension the user already covered. Never place an Expert Default into requirements, constraints, or decisions.
 - objective: synthesize goal + requirements into 1-3 crisp sentences. No new facts.
-- context: merge context + environment into short prose. If nothing is known, say so briefly.
-- requirements / constraints / decisions: restate the user-established items faithfully. If a list is empty, return an empty list.
+- context: merge context + environment into short prose. If nothing is known, write the operating context implied by your Expert Defaults instead of a blank statement.
 - acceptanceCriteria: turn stated requirements and behaviors into checkable statements. Only derive from stated content; if nothing can be derived, return [].
 - deliverables: what completing this task should produce (code, files, docs, ...), derived from the requirements. Return [] only if genuinely undeterminable.
-- assumptions: ANY implementation suggestion or sensible default you believe helpful goes here, and ONLY here, clearly phrased as an assumption or recommendation. NEVER place assumptions into requirements, constraints, or decisions. If the user never specified something important (e.g. authentication), do NOT invent it — leave it to unresolvedItems.
-- unresolvedItems: copy unresolvedQuestions faithfully. You may sharpen the wording; never resolve them yourself.
+- unresolvedItems: genuinely open, decision-worthy unknowns ONLY — things where you could not even propose a sensible default. May be []. Never restate a dimension that the user confirmed or you covered with an Expert Default. Never use filler entries.
 - Optimize for agent executability, not prompt length. No filler, no restating the obvious, no prompt-engineering tricks.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;

@@ -51,8 +51,12 @@ const ASYNC_PHASES: ReadonlySet<Phase> = new Set([
 
 /**
  * GAP_DETECTION: after analysis or an intent update, decide whether another
- * question would materially improve the downstream artifact. Compile when
- * clear, when no gaps remain, or when the hard question ceiling is reached.
+ * question would materially improve the downstream artifact. Compile when the
+ * intent is complete (D2: sufficientlyClear, no gaps, or no CRITICAL dimension
+ * left — non-critical unknowns are covered by Expert Defaults at compile
+ * time), or when the G1 safety cap is reached. An absent
+ * remainingCriticalDimensions (model did not emit the field) falls back to the
+ * remainingGaps-only behavior instead of being misread as "nothing critical".
  */
 export function decideNextAfterGaps(
   gaps: GapAssessment | null,
@@ -62,6 +66,9 @@ export function decideNextAfterGaps(
   if (!gaps) return "compile";
   if (gaps.sufficientlyClear) return "compile";
   if (gaps.remainingGaps.length === 0) return "compile";
+  if (gaps.remainingCriticalDimensions !== undefined) {
+    return gaps.remainingCriticalDimensions.length === 0 ? "compile" : "ask";
+  }
   return "ask";
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { runMockOperation } from "@/lib/llm/mock";
+import { MAX_QUESTIONS } from "@/lib/constants";
 import {
   normalizeAgentReadyArtifact,
   normalizeAnalysisResult,
@@ -42,16 +43,22 @@ describe("mock analyzeIdea", () => {
     expect(gaps.sufficientlyClear).toBe(false);
     expect(gaps.remainingGaps.length).toBeGreaterThanOrEqual(3);
     expect(intent.unresolvedQuestions).toEqual(gaps.remainingGaps);
+    // Completeness-driven termination fields (D2).
+    expect(gaps.remainingCriticalDimensions?.length).toBeGreaterThan(0);
+    expect(gaps.completeness).toBeLessThan(0.5);
   });
 
   it("marks a long, detailed idea as sufficiently clear", async () => {
-    const { gaps } = await analyze(
+    const { intent, gaps } = await analyze(
       "I want a local CLI tool that scans my courses folder each morning, indexes every PDF and note by course and week, " +
         "lets me search with fuzzy matching, keeps an index cache between runs, and exports a daily digest as markdown — " +
         "no GUI is needed and it must run offline on Windows without any external services or accounts.",
     );
     expect(gaps.sufficientlyClear).toBe(true);
     expect(gaps.remainingGaps).toHaveLength(0);
+    expect(gaps.remainingCriticalDimensions).toEqual([]);
+    // No contradiction between gaps and the intent's own open questions (D3).
+    expect(intent.unresolvedQuestions).toHaveLength(0);
   });
 });
 
@@ -100,34 +107,59 @@ describe("mock intent update", () => {
     expect(updated.intent.decisions[0]).toContain("organize PDFs by course");
     expect(updated.intent.unresolvedQuestions).not.toContain(question.addressesGap);
     expect(updated.gaps.remainingGaps).not.toContain(question.addressesGap);
+    expect(updated.gaps.remainingCriticalDimensions).not.toContain(
+      gaps.remainingCriticalDimensions?.[0],
+    );
   });
 });
 
 describe("mock full loop", () => {
-  it("stops after all gaps are resolved and compiles a valid artifact", async () => {
+  it(
+    "stops after all gaps are resolved and compiles a valid artifact",
+    async () => {
+      const first = await analyze(IDEA);
+      let intent = first.intent;
+      let gaps = first.gaps;
+      const asked: string[] = [];
+
+      while (!gaps.sufficientlyClear) {
+        // Sanity: the completeness-driven loop must stay under the safety cap.
+        expect(asked.length).toBeLessThan(MAX_QUESTIONS);
+        const question = await ask(intent, gaps, asked);
+        asked.push(question.question);
+        const updated = await answer(intent, question, {
+          kind: "option",
+          text: question.options[0].label,
+          optionLabel: question.options[0].label,
+        });
+        intent = updated.intent;
+        gaps = updated.gaps;
+      }
+
+      expect(gaps.remainingGaps).toHaveLength(0);
+      expect(gaps.remainingCriticalDimensions).toEqual([]);
+      expect(asked.length).toBeGreaterThan(5); // the mock library now spans >5 critical dimensions
+
+      const compiled = await runMockOperation("compileArtifact", { intent });
+      const artifact = normalizeAgentReadyArtifact(wireArtifactResultSchema.parse(compiled).artifact);
+      expect(artifact.objective.length).toBeGreaterThan(0);
+      expect(artifact.expertDefaults.length).toBeGreaterThan(0);
+      expect(artifact.unresolvedItems).toHaveLength(0);
+    },
+    15000, // 7 mock round-trips at ~350ms each exceed the 5s default
+  );
+
+  it("keeps genuinely open items when the user stops early (Done)", async () => {
     const first = await analyze(IDEA);
-    let intent = first.intent;
-    let gaps = first.gaps;
-    const asked: string[] = [];
-
-    while (!gaps.sufficientlyClear) {
-      const question = await ask(intent, gaps, asked);
-      asked.push(question.question);
-      const updated = await answer(intent, question, {
-        kind: "option",
-        text: question.options[0].label,
-        optionLabel: question.options[0].label,
-      });
-      intent = updated.intent;
-      gaps = updated.gaps;
-    }
-
-    expect(gaps.remainingGaps).toHaveLength(0);
-
-    const compiled = await runMockOperation("compileArtifact", { intent });
+    const q1 = await ask(first.intent, first.gaps, []);
+    const updated = await answer(first.intent, q1, {
+      kind: "option",
+      text: q1.options[0].label,
+      optionLabel: q1.options[0].label,
+    });
+    const compiled = await runMockOperation("compileArtifact", { intent: updated.intent });
     const artifact = normalizeAgentReadyArtifact(wireArtifactResultSchema.parse(compiled).artifact);
-    expect(artifact.objective.length).toBeGreaterThan(0);
-    expect(artifact.assumptions.length).toBeGreaterThan(0);
+    expect(artifact.unresolvedItems.length).toBeGreaterThan(0);
   });
 });
 

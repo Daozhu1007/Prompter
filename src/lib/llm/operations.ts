@@ -114,8 +114,9 @@ async function runRealOperation(
       const artifact = normalizeAgentReadyArtifact(
         wireArtifactResultSchema.parse(object).artifact,
       );
-      // Traceability guard: demote invented "requirements" to assumptions and
-      // restore everything the user actually established (§25).
+      // Traceability guard (G2): demote invented "requirements" into marked
+      // Expert Recommendations and restore everything the user actually
+      // established (§25).
       return { artifact: reconcileArtifact(artifact, input.intent) };
     }
 

@@ -3,14 +3,16 @@ import type { AgentReadyArtifact } from "../schemas";
 /*
  * Artifact rendering: internal AgentReadyArtifact → readable Markdown.
  * Rendering is kept separate from the artifact representation (§26).
+ *
+ * Provenance contract (G2): every statement is either user-confirmed (section
+ * header says so) or Prompter-recommended (explicit [Prompter-recommended]
+ * tag + rationale). Empty sections are omitted — never filled with "Not
+ * specified" placeholders (D3).
  */
 
-function bulletSection(out: string[], title: string, items: string[], emptyText: string): void {
+function bulletSection(out: string[], title: string, items: string[]): void {
+  if (items.length === 0) return;
   out.push(`## ${title}`, "");
-  if (items.length === 0) {
-    out.push(emptyText, "");
-    return;
-  }
   for (const item of items) out.push(`- ${item}`);
   out.push("");
 }
@@ -19,31 +21,38 @@ export function renderArtifact(artifact: AgentReadyArtifact): string {
   const out: string[] = [];
   out.push(`# ${artifact.objective}`, "");
 
-  out.push("## Context", "", artifact.context.trim() || "Not specified.", "");
+  const context = artifact.context.trim();
+  if (context) out.push("## Context", "", context, "");
 
-  bulletSection(out, "Requirements", artifact.requirements, "Not specified.");
-  bulletSection(out, "Constraints", artifact.constraints, "Not specified.");
-  bulletSection(out, "Acceptance Criteria", artifact.acceptanceCriteria, "Not specified.");
-  bulletSection(out, "Deliverables", artifact.deliverables, "Not specified.");
+  bulletSection(out, "Requirements (user-confirmed)", artifact.requirements);
+  bulletSection(out, "Constraints (user-confirmed)", artifact.constraints);
   bulletSection(
     out,
-    "Decisions",
-    artifact.decisions,
-    "No explicit decisions were established during clarification.",
+    "Acceptance Criteria (derived from confirmed requirements)",
+    artifact.acceptanceCriteria,
   );
+  bulletSection(out, "Deliverables (derived by Prompter)", artifact.deliverables);
+  bulletSection(out, "Decisions (user-confirmed)", artifact.decisions);
 
-  if (artifact.assumptions.length > 0) {
-    out.push("## Assumptions (AI-generated — not user-confirmed)", "");
-    for (const item of artifact.assumptions) out.push(`- ${item}`);
+  if (artifact.expertDefaults.length > 0) {
+    out.push("## Expert Recommendations (Prompter-recommended)", "");
+    for (const entry of artifact.expertDefaults) {
+      const dimension = entry.dimension ? ` (${entry.dimension})` : "";
+      out.push(`- [Prompter-recommended]${dimension} ${entry.statement} — ${entry.rationale}`);
+    }
     out.push("");
   }
 
-  bulletSection(
-    out,
-    "Remaining Uncertainty",
-    artifact.unresolvedItems,
-    "None identified — treat anything not stated above as unspecified.",
-  );
+  if (artifact.unresolvedItems.length > 0) {
+    bulletSection(out, "Remaining Uncertainty", artifact.unresolvedItems);
+  } else {
+    out.push(
+      "## Remaining Uncertainty",
+      "",
+      "None identified — every core dimension above is either user-confirmed or covered by a marked recommendation.",
+      "",
+    );
+  }
 
   return out.join("\n").trimEnd() + "\n";
 }

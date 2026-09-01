@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { MAX_QUESTIONS } from "@/lib/constants";
 import type {
   AnswerRecord,
   ClarificationOption,
@@ -51,9 +50,7 @@ export function ClarificationView({
   return (
     <section className="panel clarify-panel">
       <div className="clarify-meta">
-        <span className="pill">
-          Question {questionNumber} of {MAX_QUESTIONS}
-        </span>
+        <span className="pill">Question {questionNumber}</span>
         {reshuffleCount > 0 && (
           <span className="pill pill-muted">reshuffled ×{reshuffleCount}</span>
         )}

@@ -1,12 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { decideNextAfterGaps, sessionReducer } from "@/lib/engine/reducer";
+import { MAX_QUESTIONS } from "@/lib/constants";
 import { emptyIntent } from "@/lib/schemas";
 import { emptySession } from "@/lib/types";
-import type { ClarificationQuestion, GapAssessment, SessionState } from "@/lib/schemas";
+import type { AgentReadyArtifact, ClarificationQuestion, GapAssessment, SessionState } from "@/lib/schemas";
 
 const gapsOpen: GapAssessment = {
   sufficientlyClear: false,
   remainingGaps: ["Objective?", "Platform?", "Persistence?"],
+  remainingCriticalDimensions: ["goal", "audience-environment", "key-behaviors"],
+};
+
+// Gaps remain, but every one of them is non-critical (an Expert Default can
+// cover it) — completeness-driven termination must compile (D2).
+const gapsOnlyNonCritical: GapAssessment = {
+  sufficientlyClear: false,
+  remainingGaps: ["Nice-to-have color scheme?"],
+  remainingCriticalDimensions: [],
+};
+
+const gapsCriticalRemain: GapAssessment = {
+  sufficientlyClear: false,
+  remainingGaps: ["Objective?", "Platform?"],
+  remainingCriticalDimensions: ["goal"],
 };
 
 const gapsClear: GapAssessment = { sufficientlyClear: true, remainingGaps: [] };
@@ -21,6 +37,19 @@ const question: ClarificationQuestion = {
   recommendedOptionId: "a",
 };
 
+const artifact: AgentReadyArtifact = {
+  schemaVersion: "2",
+  objective: "Goal",
+  context: "",
+  requirements: [],
+  constraints: [],
+  acceptanceCriteria: [],
+  deliverables: [],
+  decisions: [],
+  expertDefaults: [],
+  unresolvedItems: [],
+};
+
 function run(state: SessionState, actions: Parameters<typeof sessionReducer>[1][]): SessionState {
   return actions.reduce(sessionReducer, state);
 }
@@ -29,7 +58,7 @@ function startedSession(): SessionState {
   return run(emptySession(), [{ type: "start", idea: "  A vague idea  " }]);
 }
 
-describe("gap decision (GAP_DETECTION)", () => {
+describe("gap decision (completeness-driven termination, D2)", () => {
   it("compiles when sufficiently clear", () => {
     expect(decideNextAfterGaps(gapsClear, 0)).toBe("compile");
   });
@@ -42,10 +71,28 @@ describe("gap decision (GAP_DETECTION)", () => {
     expect(decideNextAfterGaps(gapsOpen, 0)).toBe("ask");
   });
 
-  it("enforces the five-question ceiling regardless of gaps", () => {
-    expect(decideNextAfterGaps(gapsOpen, 5)).toBe("compile");
-    expect(decideNextAfterGaps(gapsOpen, 6)).toBe("compile");
-    expect(decideNextAfterGaps(gapsOpen, 4)).toBe("ask");
+  it("compiles below the cap when no critical dimensions remain (D2)", () => {
+    expect(decideNextAfterGaps(gapsOnlyNonCritical, 0)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOnlyNonCritical, 11)).toBe("compile");
+  });
+
+  it("continues asking while critical dimensions remain below the cap", () => {
+    expect(decideNextAfterGaps(gapsCriticalRemain, 0)).toBe("ask");
+    expect(decideNextAfterGaps(gapsCriticalRemain, 11)).toBe("ask");
+  });
+
+  it("treats an absent remainingCriticalDimensions as open (never compiles early)", () => {
+    // A model that does not emit the new field must fall back to the old
+    // remainingGaps behavior, not be misread as "nothing critical".
+    expect(
+      decideNextAfterGaps({ sufficientlyClear: false, remainingGaps: ["Objective?"] }, 0),
+    ).toBe("ask");
+  });
+
+  it("enforces the hard safety cap of MAX_QUESTIONS regardless of gaps (G1)", () => {
+    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS + 1)).toBe("compile");
+    expect(decideNextAfterGaps(gapsOpen, MAX_QUESTIONS - 1)).toBe("ask");
   });
 });
 
@@ -71,6 +118,17 @@ describe("happy path", () => {
         type: "analysisOk",
         intent: { ...emptyIntent(), goal: "Precise task" } as never,
         gaps: gapsClear,
+      },
+    ]);
+    expect(state.phase).toBe("compiling");
+  });
+
+  it("an analysis with only non-critical gaps compiles instead of asking (D2)", () => {
+    const state = run(startedSession(), [
+      {
+        type: "analysisOk",
+        intent: { ...emptyIntent(), goal: "Precise task" } as never,
+        gaps: gapsOnlyNonCritical,
       },
     ]);
     expect(state.phase).toBe("compiling");
@@ -113,22 +171,7 @@ describe("happy path", () => {
       { type: "questionOk", question },
       { type: "answer", answer: { kind: "custom", text: "final answer" } },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Goal" } as never, gaps: gapsClear },
-      {
-        type: "compileOk",
-        artifact: {
-          schemaVersion: "1",
-          objective: "Goal",
-          context: "",
-          requirements: [],
-          constraints: [],
-          acceptanceCriteria: [],
-          deliverables: [],
-          decisions: [],
-          assumptions: [],
-          unresolvedItems: [],
-        },
-        markdown: "# Goal\n",
-      },
+      { type: "compileOk", artifact, markdown: "# Goal\n" },
     ]);
     expect(state.phase).toBe("done");
     expect(state.artifact?.objective).toBe("Goal");
@@ -137,13 +180,13 @@ describe("happy path", () => {
   });
 });
 
-describe("clarification limit (§19)", () => {
-  it("cannot exceed five questions even when the model keeps finding gaps", () => {
+describe("hard safety cap (G1, D2)", () => {
+  it("cannot exceed MAX_QUESTIONS questions even when the model keeps finding critical gaps", () => {
     let state = run(startedSession(), [
       { type: "analysisOk", intent: { ...emptyIntent() } as never, gaps: gapsOpen },
     ]);
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < MAX_QUESTIONS; i++) {
       state = run(state, [{ type: "questionOk", question: { ...question, id: `q-${i}` } }]);
       expect(state.phase).toBe("waitingForUser");
       state = run(state, [{ type: "answer", answer: { kind: "custom", text: `answer ${i}` } }]);
@@ -155,11 +198,11 @@ describe("clarification limit (§19)", () => {
           gaps: gapsOpen,
         },
       ]);
-      // The engine may only ask another question while under the ceiling.
-      if (i < 4) expect(state.phase).toBe("questionGenerating");
+      // The engine may only ask another question while under the safety cap.
+      if (i < MAX_QUESTIONS - 1) expect(state.phase).toBe("questionGenerating");
     }
 
-    expect(state.history).toHaveLength(5);
+    expect(state.history).toHaveLength(MAX_QUESTIONS);
     expect(state.phase).toBe("compiling");
   });
 });

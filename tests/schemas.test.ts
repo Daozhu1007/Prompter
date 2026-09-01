@@ -6,10 +6,12 @@ import {
   intentSchema,
   normalizeAgentReadyArtifact,
   normalizeClarificationQuestion,
+  normalizeGapAssessment,
   normalizeIntent,
   normalizeQuestionResult,
   wireAgentReadyArtifactSchema,
   wireClarificationQuestionSchema,
+  wireGapAssessmentSchema,
   wireIntentSchema,
   wireQuestionResultSchema,
   sessionSchema,
@@ -166,6 +168,47 @@ describe("gap assessment + artifact schemas", () => {
     expect(gaps.remainingGaps).toHaveLength(2);
   });
 
+  it("normalizes completeness into [0,1] and keeps critical dimensions optional", () => {
+    const padded = normalizeGapAssessment(
+      wireGapAssessmentSchema.parse({
+        sufficientlyClear: false,
+        remainingGaps: ["Scope?"],
+        remainingCriticalDimensions: ["scope"],
+        completeness: 1.7,
+      }),
+    );
+    expect(padded.completeness).toBe(1);
+    expect(padded.remainingCriticalDimensions).toEqual(["scope"]);
+
+    // Omission ≠ "no critical dimensions": the field must stay undefined so
+    // termination falls back to the remainingGaps behavior.
+    const omitted = normalizeGapAssessment(
+      wireGapAssessmentSchema.parse({ sufficientlyClear: false, remainingGaps: ["Scope?"] }),
+    );
+    expect(omitted.remainingCriticalDimensions).toBeUndefined();
+    expect(omitted.completeness).toBeUndefined();
+
+    const empty = normalizeGapAssessment(
+      wireGapAssessmentSchema.parse({
+        sufficientlyClear: false,
+        remainingGaps: ["Color?"],
+        remainingCriticalDimensions: [],
+      }),
+    );
+    expect(empty.remainingCriticalDimensions).toEqual([]);
+  });
+
+  it("drops blank entries from remainingCriticalDimensions", () => {
+    const gaps = normalizeGapAssessment(
+      wireGapAssessmentSchema.parse({
+        sufficientlyClear: false,
+        remainingGaps: [],
+        remainingCriticalDimensions: ["goal", "  "],
+      }),
+    );
+    expect(gaps.remainingCriticalDimensions).toEqual(["goal"]);
+  });
+
   it("requires a non-empty objective in the artifact", () => {
     expect(() =>
       wireAgentReadyArtifactSchema.parse({
@@ -180,8 +223,39 @@ describe("gap assessment + artifact schemas", () => {
       wireAgentReadyArtifactSchema.parse({ objective: "Do the thing" }),
     );
     expect(artifact.objective).toBe("Do the thing");
-    expect(artifact.assumptions).toEqual([]);
+    expect(artifact.expertDefaults).toEqual([]);
     expect(artifact.unresolvedItems).toEqual([]);
+  });
+
+  it("normalizes expert defaults: trims fields and drops a blank dimension", () => {
+    const artifact = normalizeAgentReadyArtifact(
+      wireAgentReadyArtifactSchema.parse({
+        objective: "Do the thing",
+        expertDefaults: [
+          {
+            dimension: "  edge-cases  ",
+            statement: "  Retry failed saves once.  ",
+            rationale: " Data loss is the main failure mode. ",
+          },
+          { statement: "  ", rationale: "empty statement must not crash normalization" },
+        ],
+      }),
+    );
+    expect(artifact.expertDefaults).toHaveLength(1);
+    expect(artifact.expertDefaults[0]).toEqual({
+      dimension: "edge-cases",
+      statement: "Retry failed saves once.",
+      rationale: "Data loss is the main failure mode.",
+    });
+  });
+
+  it("rejects an expert default without a rationale at the wire layer", () => {
+    expect(() =>
+      wireAgentReadyArtifactSchema.parse({
+        objective: "Do the thing",
+        expertDefaults: [{ statement: "Some default" }],
+      }),
+    ).toThrow();
   });
 });
 
