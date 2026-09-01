@@ -362,6 +362,10 @@ button {
   opacity: 0.8;
 }
 
+.progress-footer {
+  margin-top: 22px;
+}
+
 /* ----------------------------------------------------------------- clarify */
 
 .clarify-meta {

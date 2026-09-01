@@ -52,7 +52,14 @@ export function useSessionMachine(config: LlmConfig | null) {
   useEffect(() => {
     const phase = state.phase;
     const operation = OPERATION_FOR_PHASE[phase];
-    if (!operation || !config) return;
+    if (!operation || !config) {
+      // Leaving an async phase (reset, rehydrate, error, done, …) invalidates
+      // the recorded run key: `reset` returns `attempt` to 0, so a later
+      // `start` would otherwise reproduce a stale `${phase}:${attempt}` key
+      // and be skipped as a duplicate, hanging the new session.
+      lastRunKeyRef.current = null;
+      return;
+    }
 
     const runKey = `${phase}:${state.attempt}`;
     if (lastRunKeyRef.current === runKey) return;

@@ -259,6 +259,47 @@ describe("error handling & recovery (§33)", () => {
   });
 });
 
+describe("reset as the home escape (start over)", () => {
+  it("reset from waitingForUser returns to idle with the question cleared", () => {
+    const state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "reset" },
+    ]);
+    expect(state.phase).toBe("idle");
+    expect(state.currentQuestion).toBeNull();
+    expect(state.pendingAnswer).toBeNull();
+    expect(state.history).toHaveLength(0);
+    expect(state.originalIdea).toBeNull();
+    expect(state.attempt).toBe(0);
+  });
+
+  it("reset from a busy phase (updatingIntent) also lands on idle", () => {
+    const state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "custom", text: "halfway" } },
+      { type: "reset" },
+    ]);
+    expect(state.phase).toBe("idle");
+    expect(state.currentQuestion).toBeNull();
+    expect(state.pendingAnswer).toBeNull();
+  });
+
+  it("a fresh start after reset re-enters analyzing with a bumped attempt", () => {
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "reset" },
+      { type: "start", idea: "A second idea" },
+    ]);
+    expect(state.phase).toBe("analyzing");
+    expect(state.attempt).toBe(1);
+    expect(state.originalIdea).toBe("A second idea");
+    void state;
+  });
+});
+
 describe("rehydrate", () => {
   it("restores a persisted waitingForUser state verbatim", () => {
     const persisted: SessionState = {

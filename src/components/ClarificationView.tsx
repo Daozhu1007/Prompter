@@ -21,6 +21,7 @@ type Props = {
   onSubmitCustom: (text: string) => void;
   onReshuffle: () => void;
   onFinish: () => void;
+  onStartOver: () => void;
 };
 
 export function ClarificationView({
@@ -33,6 +34,7 @@ export function ClarificationView({
   onSubmitCustom,
   onReshuffle,
   onFinish,
+  onStartOver,
 }: Props) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customText, setCustomText] = useState("");
@@ -134,6 +136,9 @@ export function ClarificationView({
         </button>
         <button type="button" className="btn btn-secondary" onClick={onFinish}>
           Done — compile now
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onStartOver}>
+          Start over
         </button>
       </div>
 

@@ -70,6 +70,7 @@ export default function App() {
             phase={state.phase}
             idea={state.originalIdea}
             reshuffling={state.phase === "questionGenerating" && state.currentQuestion !== null}
+            onStartOver={actions.reset}
           />
         )}
 
@@ -84,6 +85,7 @@ export default function App() {
             onSubmitCustom={actions.submitCustom}
             onReshuffle={actions.reshuffle}
             onFinish={actions.finish}
+            onStartOver={actions.reset}
           />
         )}
 

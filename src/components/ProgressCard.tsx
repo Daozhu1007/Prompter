@@ -23,10 +23,12 @@ export function ProgressCard({
   phase,
   idea,
   reshuffling,
+  onStartOver,
 }: {
   phase: Phase;
   idea: string | null;
   reshuffling?: boolean;
+  onStartOver: () => void;
 }) {
   const labels = LABELS[phase];
   const title =
@@ -46,6 +48,11 @@ export function ProgressCard({
       <h2>{title}</h2>
       <p>{sub}</p>
       {idea && <p className="idea-quote">“{idea}”</p>}
+      <div className="progress-footer">
+        <button type="button" className="btn btn-ghost" onClick={onStartOver}>
+          Start over
+        </button>
+      </div>
     </section>
   );
 }
