@@ -41,3 +41,19 @@ export function resolveQuestionCap(config: LlmConfig | null): QuestionCap {
   }
   return DEFAULT_QUESTION_CAP;
 }
+
+/**
+ * DeepSeek V4 transparent-thinking controls (openai-compatible only). Both
+ * resolvers return null for anything missing or unrecognized, which means
+ * "inject nothing" — other OpenAI-compatible servers must never see fields
+ * they do not know.
+ */
+export function resolveThinkingMode(config: LlmConfig | null): "on" | "off" | null {
+  const raw = config?.thinkingMode;
+  return raw === "on" || raw === "off" ? raw : null;
+}
+
+export function resolveReasoningEffort(config: LlmConfig | null): "low" | "high" | "max" | null {
+  const raw = config?.reasoningEffort;
+  return raw === "low" || raw === "high" || raw === "max" ? raw : null;
+}

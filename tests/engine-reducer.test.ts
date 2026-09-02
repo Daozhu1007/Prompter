@@ -3,6 +3,7 @@ import {
   decideNextAfterGaps,
   decideNextAfterUpdate,
   intentHasDelta,
+  prepareRestore,
   sessionReducer,
 } from "@/lib/engine/reducer";
 import {
@@ -633,5 +634,52 @@ describe("rehydrate", () => {
     expect(state.phase).toBe("waitingForUser");
     expect(state.originalIdea).toBe("Persisted idea");
     expect(state.attempt).toBe(7);
+  });
+});
+
+describe("prepareRestore — state-machine self-healing (v0.3)", () => {
+  it("bumps the attempt of a transient phase so the hook re-dispatches the interrupted call", () => {
+    for (const phase of [
+      "analyzing",
+      "questionGenerating",
+      "updatingIntent",
+      "compiling",
+    ] as const) {
+      const restored = prepareRestore({ ...emptySession(), phase, attempt: 4 });
+      // Same phase (the machine resumes where it was interrupted), fresh run
+      // key (`${epoch}:analyzing:5`) so the effect layer re-runs the call.
+      expect(restored.phase).toBe(phase);
+      expect(restored.attempt).toBe(5);
+    }
+  });
+
+  it("restores stable phases verbatim — no LLM call is re-triggered", () => {
+    for (const phase of ["idle", "waitingForUser", "done", "error"] as const) {
+      const restored = prepareRestore({ ...emptySession(), phase, attempt: 4 });
+      expect(restored.phase).toBe(phase);
+      expect(restored.attempt).toBe(4);
+    }
+  });
+
+  it("a restored transient session keeps its accumulated context for the retry", () => {
+    const interrupted: SessionState = {
+      ...emptySession(),
+      phase: "updatingIntent",
+      attempt: 6,
+      originalIdea: "Interrupted idea",
+      intent: { ...emptyIntent(), goal: "Goal so far" },
+      currentQuestion: question,
+      pendingAnswer: { kind: "custom", text: "halfway answer" },
+      history: [],
+      gapAssessment: gapsOpen,
+    };
+    const restored = prepareRestore(interrupted);
+    expect(restored.intent?.goal).toBe("Goal so far");
+    expect(restored.currentQuestion?.id).toBe("q1");
+    expect(restored.pendingAnswer?.text).toBe("halfway answer");
+    // Feeding the restored state through rehydrate mounts it unchanged…
+    const mounted = run(emptySession(), [{ type: "rehydrate", state: restored }]);
+    expect(mounted.phase).toBe("updatingIntent");
+    expect(mounted.attempt).toBe(7);
   });
 });

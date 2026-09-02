@@ -27,8 +27,8 @@ import {
  * tiny completion; the structured operations may spend the budget on an
  * original call plus a repair retry.
  */
-const OPERATION_TIMEOUT_MS = 150_000;
-const TEST_CONNECTION_TIMEOUT_MS = 30_000;
+export const OPERATION_TIMEOUT_MS = 150_000;
+export const TEST_CONNECTION_TIMEOUT_MS = 30_000;
 
 /** Overrides for tests; production callers use the defaults. */
 export interface LlmOperationOptions {
@@ -59,6 +59,86 @@ export async function runLlmOperation<K extends OperationKind>(
   return result as OperationResultMap[K];
 }
 
+/** System prompt per operation. The connection test has none. */
+export function systemPromptFor(operation: OperationKind): string {
+  switch (operation) {
+    case "analyzeIdea":
+      return INTENT_ANALYSIS_SYSTEM;
+    case "generateQuestion":
+      return QUESTION_GENERATION_SYSTEM;
+    case "updateIntent":
+      return INTENT_UPDATE_SYSTEM;
+    case "compileArtifact":
+      return COMPILATION_SYSTEM;
+    case "testConnection":
+      return "";
+  }
+}
+
+/** User prompt per operation, built from the validated payload. */
+export function buildOperationPrompt(
+  operation: OperationKind,
+  payload: OperationPayload[OperationKind],
+): string {
+  switch (operation) {
+    case "analyzeIdea":
+      return buildIntentAnalysisPrompt(payload as OperationPayload["analyzeIdea"]);
+    case "generateQuestion":
+      return buildQuestionGenerationPrompt(payload as OperationPayload["generateQuestion"]);
+    case "updateIntent":
+      return buildIntentUpdatePrompt(payload as OperationPayload["updateIntent"]);
+    case "compileArtifact":
+      return buildCompilationPrompt(payload as OperationPayload["compileArtifact"]);
+    case "testConnection":
+      return "Reply with the single word: ready.";
+  }
+}
+
+/** Wire schema per operation — the contract the model output must satisfy. */
+export function wireSchemaFor(operation: OperationKind): z.ZodTypeAny {
+  switch (operation) {
+    case "analyzeIdea":
+    case "updateIntent":
+      return wireAnalysisResultSchema;
+    case "generateQuestion":
+      return wireQuestionResultSchema;
+    case "compileArtifact":
+      return wireArtifactResultSchema;
+    case "testConnection":
+      return z.object({});
+  }
+}
+
+/**
+ * Wire object → normalized OperationResultMap envelope. Shared by the
+ * generateObject path and the streaming path so both operations return the
+ * exact same envelope shape ({ intent, gaps } / { question } / { artifact }).
+ * testConnection is excluded: it returns no model object to finalize.
+ */
+export function finalizeOperationResult(
+  operation: Exclude<OperationKind, "testConnection">,
+  object: unknown,
+  payload: OperationPayload[OperationKind],
+): unknown {
+  switch (operation) {
+    case "analyzeIdea":
+    case "updateIntent":
+      return normalizeAnalysisResult(object);
+    case "generateQuestion":
+      return { question: normalizeQuestionResult(object) };
+    case "compileArtifact": {
+      const input = payload as OperationPayload["compileArtifact"];
+      const artifact = normalizeAgentReadyArtifact(
+        wireArtifactResultSchema.parse(object).artifact,
+      );
+      // Traceability guard (G2): demote invented "requirements" into marked
+      // Expert Recommendations and restore everything the user actually
+      // established (§25). The original idea backs the objective fallback.
+      return { artifact: reconcileArtifact(artifact, input.intent, input.originalIdea) };
+    }
+  }
+}
+
 /** The four logical LLM operations (analyze / generateQuestion / update / compile). */
 async function runRealOperation(
   operation: OperationKind,
@@ -72,65 +152,19 @@ async function runRealOperation(
   const includeSchemaInPrompt = config.provider === "openai-compatible";
 
   switch (operation) {
-    case "analyzeIdea": {
-      const input = payload as OperationPayload["analyzeIdea"];
-      const object = await generateWithRepair({
-        model,
-        schema: wireAnalysisResultSchema,
-        system: INTENT_ANALYSIS_SYSTEM,
-        prompt: buildIntentAnalysisPrompt(input),
-        includeSchemaInPrompt,
-        signal,
-      });
-      return normalizeAnalysisResult(object);
-    }
-
-    case "generateQuestion": {
-      const input = payload as OperationPayload["generateQuestion"];
-      const object = await generateWithRepair({
-        model,
-        schema: wireQuestionResultSchema,
-        system: QUESTION_GENERATION_SYSTEM,
-        prompt: buildQuestionGenerationPrompt(input),
-        includeSchemaInPrompt,
-        signal,
-      });
-      // Every operation returns its OperationResultMap envelope ({ question }),
-      // matching the mock provider: the browser re-validates the /api/llm
-      // response against the same wire schemas before rendering.
-      return { question: normalizeQuestionResult(object) };
-    }
-
-    case "updateIntent": {
-      const input = payload as OperationPayload["updateIntent"];
-      const object = await generateWithRepair({
-        model,
-        schema: wireAnalysisResultSchema,
-        system: INTENT_UPDATE_SYSTEM,
-        prompt: buildIntentUpdatePrompt(input),
-        includeSchemaInPrompt,
-        signal,
-      });
-      return normalizeAnalysisResult(object);
-    }
-
+    case "analyzeIdea":
+    case "generateQuestion":
+    case "updateIntent":
     case "compileArtifact": {
-      const input = payload as OperationPayload["compileArtifact"];
       const object = await generateWithRepair({
         model,
-        schema: wireArtifactResultSchema,
-        system: COMPILATION_SYSTEM,
-        prompt: buildCompilationPrompt(input),
+        schema: wireSchemaFor(operation),
+        system: systemPromptFor(operation),
+        prompt: buildOperationPrompt(operation, payload),
         includeSchemaInPrompt,
         signal,
       });
-      const artifact = normalizeAgentReadyArtifact(
-        wireArtifactResultSchema.parse(object).artifact,
-      );
-      // Traceability guard (G2): demote invented "requirements" into marked
-      // Expert Recommendations and restore everything the user actually
-      // established (§25). The original idea backs the objective fallback.
-      return { artifact: reconcileArtifact(artifact, input.intent, input.originalIdea) };
+      return finalizeOperationResult(operation, object, payload);
     }
 
     case "testConnection": {
@@ -192,7 +226,7 @@ async function extractJsonRepair({ text }: { text: string }): Promise<string | n
 }
 
 /** The schema, appended to the prompt for providers without native structured output. */
-function schemaPromptSuffix(schema: z.ZodTypeAny): string {
+export function schemaPromptSuffix(schema: z.ZodTypeAny): string {
   return [
     "",
     "",

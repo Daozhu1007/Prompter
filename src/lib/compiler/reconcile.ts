@@ -61,9 +61,65 @@ function normalizeText(text: string): string {
 }
 
 /**
+ * Rephrase rule for long sentences (v0.3 dedup patch). Strict Jaccard is
+ * diluted by paraphrase filler: the same Remaining-Uncertainty restated with
+ * different sentence structure drops well below 0.75 while sharing nearly all
+ * of its content vocabulary. Once the smaller side has enough content tokens,
+ * paraphrase is judged by
+ *
+ * 1. overlap coefficient |covered| / |smaller| — the smaller item's content
+ *    vocabulary is essentially contained in the larger one (inflection
+ *    tolerant, via tokenCovered + a 6-char stem rule); or
+ * 2. a Jaccard floor plus shared word bigrams — synonym-heavy rephrasings
+ *    where containment fails but sentence structure survives.
+ *
+ * Short items (< REPHRASE_MIN_TOKENS) keep the strict Jaccard-only behavior:
+ * breadth matters more than brevity, and two genuinely different short gaps
+ * often share a word.
+ */
+const REPHRASE_MIN_TOKENS = 8;
+const REPHRASE_OVERLAP_THRESHOLD = 0.65;
+const REPHRASE_JACCARD_FLOOR = 0.45;
+const REPHRASE_BIGRAM_THRESHOLD = 0.5;
+/** Morphological siblings (stable/stability) share a stem of this length. */
+const REPHRASE_STEM_LENGTH = 6;
+
+/**
+ * Coverage of the smaller token set in the larger one, tolerant of inflection:
+ * exact tokens, >=5-char prefixes (persist/persistence — tokenCovered), and
+ * shared 6-char stems (stable/stability, concentration/concentrated) count.
+ */
+function coveredTokens(small: Set<string>, large: Set<string>): number {
+  let covered = 0;
+  for (const token of small) {
+    if (tokenCovered(token, large)) {
+      covered += 1;
+      continue;
+    }
+    if (token.length >= REPHRASE_STEM_LENGTH) {
+      const stem = token.slice(0, REPHRASE_STEM_LENGTH);
+      for (const candidate of large) {
+        if (candidate.length >= REPHRASE_STEM_LENGTH && candidate.slice(0, REPHRASE_STEM_LENGTH) === stem) {
+          covered += 1;
+          break;
+        }
+      }
+    }
+  }
+  return covered;
+}
+
+function bigramSet(text: string): Set<string> {
+  const tokens = tokenize(text);
+  const grams = new Set<string>();
+  for (let i = 1; i < tokens.length; i++) grams.add(`${tokens[i - 1]} ${tokens[i]}`);
+  return grams;
+}
+
+/**
  * Conservative semantic dedup: two items are near-paraphrases when their
- * token sets overlap heavily (Jaccard >= 0.75). Anything looser stays —
- * breadth matters more than brevity in the artifact.
+ * token sets overlap heavily (Jaccard >= 0.75), or — for long sentences —
+ * when the rephrase rules above fire. Anything looser stays.
  */
 export function isNearParaphrase(a: string, b: string): boolean {
   const sa = tokenSet(a);
@@ -72,7 +128,22 @@ export function isNearParaphrase(a: string, b: string): boolean {
   let intersection = 0;
   for (const token of sa) if (sb.has(token)) intersection += 1;
   const union = sa.size + sb.size - intersection;
-  return intersection / union >= 0.75;
+  if (intersection / union >= 0.75) return true;
+
+  const [small, large] = sa.size <= sb.size ? [sa, sb] : [sb, sa];
+  if (small.size < REPHRASE_MIN_TOKENS) return false;
+
+  if (coveredTokens(small, large) / small.size >= REPHRASE_OVERLAP_THRESHOLD) return true;
+
+  const jaccard = intersection / union;
+  if (jaccard < REPHRASE_JACCARD_FLOOR) return false;
+  const ga = bigramSet(a);
+  const gb = bigramSet(b);
+  const shorter = Math.min(ga.size, gb.size);
+  if (shorter === 0) return false;
+  let shared = 0;
+  for (const gram of ga) if (gb.has(gram)) shared += 1;
+  return shared / shorter >= REPHRASE_BIGRAM_THRESHOLD;
 }
 
 export function dedupeNear(items: string[]): string[] {

@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { resolveQuestionCap } from "@/lib/config";
+import {
+  resolveQuestionCap,
+  resolveReasoningEffort,
+  resolveThinkingMode,
+} from "@/lib/config";
 import { QUESTION_CAP_PRESETS } from "@/lib/constants";
 import { callLlm, LlmError } from "@/lib/llm/client";
 import type { LlmConfig } from "@/lib/types";
@@ -45,6 +49,12 @@ export function SettingsDialog({
   const [maxQuestions, setMaxQuestions] = useState<string>(() =>
     String(resolveQuestionCap(config)),
   );
+  const [thinkingMode, setThinkingMode] = useState<string>(() =>
+    resolveThinkingMode(config) ?? "",
+  );
+  const [reasoningEffort, setReasoningEffort] = useState<string>(() =>
+    resolveReasoningEffort(config) ?? "",
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -56,6 +66,10 @@ export function SettingsDialog({
     apiKey: apiKey.trim(),
     baseURL: baseURL.trim() ? baseURL.trim() : undefined,
     maxQuestions: resolvedCap,
+    // Empty string means "provider default" — inject nothing. Lenient schema:
+    // resolveThinkingMode/resolveReasoningEffort re-validate on load.
+    thinkingMode: thinkingMode || undefined,
+    reasoningEffort: reasoningEffort || undefined,
   };
 
   const validationError =
@@ -166,6 +180,43 @@ export function SettingsDialog({
           </label>
         )}
 
+        {provider === "openai-compatible" && (
+          <>
+            <label className="field">
+              <span>Thinking mode</span>
+              <select
+                value={thinkingMode}
+                onChange={(event) => setThinkingMode(event.target.value)}
+              >
+                <option value="">Provider default</option>
+                <option value="on">On — stream the thinking process</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <p className="field-hint">
+              DeepSeek V4 transparent thinking. On streams the model&apos;s reasoning into the
+              Thinking Process panel while the answer is prepared.
+            </p>
+
+            <label className="field">
+              <span>Reasoning effort</span>
+              <select
+                value={reasoningEffort}
+                onChange={(event) => setReasoningEffort(event.target.value)}
+              >
+                <option value="">Provider default</option>
+                <option value="low">Low</option>
+                <option value="high">High</option>
+                <option value="max">Max</option>
+              </select>
+            </label>
+            <p className="field-hint">
+              How hard the model reasons before answering. Higher effort is slower and more
+              expensive.
+            </p>
+          </>
+        )}
+
         <label className="field">
           <span>Max clarification questions</span>
           <select
@@ -206,7 +257,15 @@ export function SettingsDialog({
               onClick={() =>
                 onSave(
                   provider === "mock"
-                    ? { provider, model: model.trim() || "mock", apiKey: "", baseURL: undefined, maxQuestions: resolvedCap }
+                    ? {
+                        provider,
+                        model: model.trim() || "mock",
+                        apiKey: "",
+                        baseURL: undefined,
+                        maxQuestions: resolvedCap,
+                        thinkingMode: undefined,
+                        reasoningEffort: undefined,
+                      }
                     : draft,
                 )
               }

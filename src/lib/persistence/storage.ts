@@ -1,39 +1,112 @@
-import { sessionSchema } from "../schemas";
-import type { Phase, SessionState } from "../types";
+import { emptySessionsStore, sessionSchema, sessionsStoreSchema } from "../schemas";
+import type { Phase, SessionState, SessionsStore, StoredSession } from "../schemas";
 
-const KEY = "intent-compiler.session.v1";
+const STORE_KEY = "intent-compiler.sessions.v1";
+const LEGACY_KEY = "intent-compiler.session.v1";
 
 /**
- * Only stable phases are persisted; in-flight phases exist purely in memory,
- * so a refresh always restores a state the user can act on — never a stuck
- * loading screen (§31/§33).
+ * Legacy single-slot storage (v0.2.x) only ever persisted stable phases, so a
+ * legacy read can never be stuck mid-LLM — this is a safety net for corrupt or
+ * very old entries, kept verbatim from the pre-workbench behavior.
  */
 const STABLE_PHASES: ReadonlySet<Phase> = new Set(["idle", "waitingForUser", "done", "error"]);
 
-export function saveSession(state: SessionState): void {
-  if (typeof window === "undefined") return;
-  if (!STABLE_PHASES.has(state.phase)) return;
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    // Storage full/blocked — persistence is best-effort in the Alpha.
-  }
+/**
+ * A stored session is meaningful (sidebar-worthy) once it holds a real idea.
+ * The empty idle session produced by "New Idea"/reset never becomes history.
+ */
+export function isMeaningfulSession(state: SessionState): boolean {
+  return Boolean(state.originalIdea && state.originalIdea.trim().length > 0);
 }
 
-export function loadSession(): SessionState | null {
-  if (typeof window === "undefined") return null;
+export function newSessionId(): string {
   try {
-    const raw = window.localStorage.getItem(KEY);
-    if (!raw) return null;
-    const parsed = sessionSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) {
-      window.localStorage.removeItem(KEY);
-      return null;
-    }
-    return recoverTransientPhase(parsed.data);
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   } catch {
-    return null;
+    // Fall through to the manual id below.
   }
+  return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Pure: insert or refresh one session entry (new entries get createdAt). */
+export function upsertSession(
+  store: SessionsStore,
+  id: string,
+  state: SessionState,
+  now: string = new Date().toISOString(),
+): SessionsStore {
+  const existing = store.sessions.find((entry) => entry.id === id);
+  const sessions = existing
+    ? store.sessions.map((entry) =>
+        entry.id === id ? { ...entry, updatedAt: now, state } : entry,
+      )
+    : [
+        ...store.sessions,
+        { id, createdAt: now, updatedAt: now, state } satisfies StoredSession,
+      ];
+  return { ...store, sessions };
+}
+
+/** Pure: remove one entry; clearing it as active keeps the UI honest. */
+export function removeSession(store: SessionsStore, id: string): SessionsStore {
+  return {
+    ...store,
+    activeSessionId: store.activeSessionId === id ? null : store.activeSessionId,
+    sessions: store.sessions.filter((entry) => entry.id !== id),
+  };
+}
+
+/**
+ * Load the sessions.v1 workbench store, migrating a legacy v0.2.x
+ * single-session slot (`intent-compiler.session.v1`) into the array form on
+ * first load. The legacy key is removed after a successful migration so the
+ * conversion runs exactly once. `migrated` is reported for tests and telemetry.
+ */
+export function loadSessionsStore(): { store: SessionsStore; migrated: boolean } {
+  if (typeof window === "undefined") return { store: emptySessionsStore(), migrated: false };
+  try {
+    const raw = window.localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = sessionsStoreSchema.safeParse(JSON.parse(raw));
+      if (parsed.success) return { store: parsed.data, migrated: false };
+      // Corrupt workbench store — start clean rather than resurrect junk.
+      window.localStorage.removeItem(STORE_KEY);
+    }
+  } catch {
+    // Storage blocked (private mode) — behave as empty.
+  }
+
+  const migrated = migrateLegacySession();
+  return { store: migrated.store, migrated: migrated.migrated };
+}
+
+function migrateLegacySession(): { store: SessionsStore; migrated: boolean } {
+  let legacy: SessionState | null = null;
+  try {
+    const raw = window?.localStorage.getItem(LEGACY_KEY) ?? null;
+    if (raw) {
+      const parsed = sessionSchema.safeParse(JSON.parse(raw));
+      if (parsed.success) legacy = recoverTransientPhase(parsed.data);
+    }
+  } catch {
+    legacy = null;
+  }
+
+  const store = emptySessionsStore();
+  if (legacy && isMeaningfulSession(legacy)) {
+    const id = newSessionId();
+    const now = new Date().toISOString();
+    store.sessions = [{ id, createdAt: now, updatedAt: now, state: legacy }];
+    store.activeSessionId = id;
+  }
+
+  try {
+    window?.localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    window?.localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    // Best-effort persistence — the in-memory store is still valid.
+  }
+  return { store, migrated: store.sessions.length > 0 };
 }
 
 function recoverTransientPhase(state: SessionState): SessionState {
@@ -59,11 +132,11 @@ function recoverTransientPhase(state: SessionState): SessionState {
   return { ...state, phase: "idle", error: null };
 }
 
-export function clearSession(): void {
+export function saveSessionsStore(store: SessionsStore): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(KEY);
+    window.localStorage.setItem(STORE_KEY, JSON.stringify(store));
   } catch {
-    // Ignore.
+    // Storage full/blocked — persistence is best-effort in the Alpha.
   }
 }

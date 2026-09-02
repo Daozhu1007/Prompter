@@ -162,6 +162,20 @@ function enterAsync(state: SessionState, phase: Phase): SessionState {
   return { ...state, phase, attempt: state.attempt + 1, error: null };
 }
 
+/**
+ * STATE-MACHINE SELF-HEALING (perceived non-interruption): a restored session
+ * whose persisted phase is transient was interrupted mid-LLM by a page
+ * refresh. Bumping `attempt` changes the hook's `${phase}:${attempt}` run
+ * key, which makes the effect layer automatically re-dispatch the interrupted
+ * call — no background worker, the retry simply runs in the live window once
+ * the user opens the session. Stable phases are restored verbatim; `rehydrate`
+ * itself stays a pure verbatim mount so restoring `waitingForUser` never
+ * re-runs anything.
+ */
+export function prepareRestore(state: SessionState): SessionState {
+  return ASYNC_PHASES.has(state.phase) ? { ...state, attempt: state.attempt + 1 } : state;
+}
+
 function makeError(
   action: Extract<SessionAction, { type: "llmFailed" }>,
 ): LlmErrorInfo {

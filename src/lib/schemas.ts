@@ -381,6 +381,43 @@ export const sessionSchema = z.object({
 export type SessionState = z.infer<typeof sessionSchema>;
 
 // ---------------------------------------------------------------------------
+// Multi-session workbench store (sessions.v1)
+// ---------------------------------------------------------------------------
+
+/**
+ * One history entry of the Intent Workbench. `state` is the full session
+ * machine state INCLUDING transient phases — unlike the v0.2 single-slot
+ * storage, a refresh mid-LLM must persist `analyzing`/`compiling` so the
+ * restore can re-trigger the interrupted call (state-machine self-healing).
+ * `createdAt`/`updatedAt` are ISO strings for sidebar ordering.
+ */
+export const storedSessionSchema = z.object({
+  id: z.string().min(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  state: sessionSchema,
+});
+
+export type StoredSession = z.infer<typeof storedSessionSchema>;
+
+/**
+ * The sessions.v1 localStorage document. `activeSessionId` is bookkeeping
+ * only: the UI deliberately always boots on the "New Idea" home view and
+ * restores a session only when the user clicks it in the sidebar.
+ */
+export const sessionsStoreSchema = z.object({
+  schemaVersion: z.literal("1"),
+  activeSessionId: z.string().nullable(),
+  sessions: z.array(storedSessionSchema),
+});
+
+export type SessionsStore = z.infer<typeof sessionsStoreSchema>;
+
+export function emptySessionsStore(): SessionsStore {
+  return { schemaVersion: "1", activeSessionId: null, sessions: [] };
+}
+
+// ---------------------------------------------------------------------------
 // LLM provider configuration (BYOK)
 // ---------------------------------------------------------------------------
 
@@ -396,6 +433,14 @@ export const llmConfigSchema = z.object({
    * unrecognized to DEFAULT_QUESTION_CAP. BYOK fields are untouched.
    */
   maxQuestions: z.unknown().optional(),
+  /**
+   * DeepSeek V4 transparent thinking (openai-compatible only). Lenient like
+   * maxQuestions: resolveThinkingMode()/resolveReasoningEffort() in config.ts
+   * map anything unrecognized to "unset", which injects NO extra parameters —
+   * so other OpenAI-compatible servers never see unknown fields.
+   */
+  thinkingMode: z.unknown().optional(),
+  reasoningEffort: z.unknown().optional(),
 });
 
 export type LlmConfig = z.infer<typeof llmConfigSchema>;

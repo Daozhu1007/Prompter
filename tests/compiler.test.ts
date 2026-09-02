@@ -389,3 +389,79 @@ describe("tokenize", () => {
     expect(tokens).not.toContain("by");
   });
 });
+
+describe("long-sentence rephrase dedup (v0.3 patch)", () => {
+  // The v0.2.5 failure: the same Remaining Uncertainty restated in different
+  // words — strict Jaccard is diluted by paraphrase filler (0.43 here) while
+  // the content vocabulary is nearly identical.
+  const cathodeStable =
+    "Whether the cathode material supply chain can remain stable through 2027, given the concentration of lithium refining capacity in a single region";
+  const cathodeRephrased =
+    "Uncertainty: lithium refining capacity is concentrated in one region, so the cathode supply chain through 2027 may not stay stable";
+  const anodeRecycling =
+    "Whether the recycling process for spent anode materials can scale to meet 2030 demand in Europe at acceptable cost";
+
+  it("merges a rephrased long uncertainty that strict Jaccard keeps apart", () => {
+    // Sanity: the pair fails the old threshold…
+    const sa = new Set(tokenize(cathodeStable));
+    const sb = new Set(tokenize(cathodeRephrased));
+    let intersection = 0;
+    for (const token of sa) if (sb.has(token)) intersection += 1;
+    const union = sa.size + sb.size - intersection;
+    expect(intersection / union).toBeLessThan(0.75);
+    // …and still collapses under the rephrase rule.
+    expect(isNearParaphrase(cathodeStable, cathodeRephrased)).toBe(true);
+  });
+
+  it("dedupes rephrased uncertainties inside reconcileArtifact (Remaining Uncertainty)", () => {
+    const intent = {
+      ...emptyIntent(),
+      goal: "Energy materials investment memo",
+      unresolvedQuestions: [],
+    };
+    const reconciled = reconcileArtifact(
+      artifact({ unresolvedItems: [cathodeStable, cathodeRephrased, anodeRecycling] }),
+      intent,
+    );
+    expect(reconciled.unresolvedItems).toEqual([cathodeStable, anodeRecycling]);
+  });
+
+  it("keeps genuinely different long uncertainties (conservative)", () => {
+    expect(isNearParaphrase(cathodeStable, anodeRecycling)).toBe(false);
+  });
+
+  it("keeps the strict short-item behavior: related-but-different items stay", () => {
+    expect(isNearParaphrase("Organize materials by course", "Materials grouped by course")).toBe(
+      false,
+    );
+    expect(isNearParaphrase("Data persistence?", "Platform choice?")).toBe(false);
+  });
+
+  it("collapses rephrased long expert defaults (dedupeExpertDefaults)", () => {
+    const markdownExport =
+      "Compile a plain markdown export of the final artifact so the agent can consume it without the Prompter interface";
+    const markdownRephrased =
+      "The final artifact should also be exportable as plain markdown, so an agent can consume it without needing the Prompter interface";
+    // The rephrased pair fails strict Jaccard (synonym substitution) but shares
+    // essentially the same content vocabulary.
+    expect(isNearParaphrase(markdownExport, markdownRephrased)).toBe(true);
+
+    const intent = {
+      ...emptyIntent(),
+      goal: "An agent-ready prompt compiler",
+      requirements: [],
+      constraints: [],
+      decisions: [],
+    };
+    const reconciled = reconcileArtifact(
+      artifact({
+        expertDefaults: [
+          expertDefault({ statement: markdownExport, rationale: "Portability." }),
+          expertDefault({ statement: markdownRephrased, rationale: "Same default, other words." }),
+        ],
+      }),
+      intent,
+    );
+    expect(reconciled.expertDefaults.map((d) => d.statement)).toEqual([markdownExport]);
+  });
+});
