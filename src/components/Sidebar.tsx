@@ -1,6 +1,8 @@
 "use client";
 
 import type { Phase, StoredSession } from "@/lib/schemas";
+import { groupSessionsByDay } from "@/lib/grouping";
+import { PlusIcon, TargetIcon } from "./icons";
 
 const STATUS: Record<Phase, { label: string; tone: "muted" | "busy" | "ok" | "error" }> = {
   idle: { label: "Draft", tone: "muted" },
@@ -20,24 +22,12 @@ function titleOf(session: StoredSession): string {
   return firstLine.length > 58 ? `${firstLine.slice(0, 58).trimEnd()}…` : firstLine;
 }
 
-function relativeTime(iso: string, now: number): string {
-  const then = Date.parse(iso);
-  if (Number.isNaN(then)) return "";
-  const seconds = Math.max(0, Math.round((now - then) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(then).toLocaleDateString();
-}
-
 /**
- * The Intent Workbench history: every started session, newest first. Clicking
- * an entry restores its state; an entry interrupted mid-LLM (transient phase)
- * re-triggers the interrupted call automatically on open (self-healing).
+ * The Intent Workbench history (V5): a "+ New Idea" action on top, then every
+ * started session as a compact row grouped Today / Yesterday / Earlier by
+ * updatedAt. Clicking a row restores its state; an entry interrupted mid-LLM
+ * (transient phase) re-triggers the interrupted call automatically on open
+ * (self-healing). The delete action surfaces on hover/focus.
  */
 export function Sidebar({
   sessions,
@@ -52,49 +42,59 @@ export function Sidebar({
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
-  const now = Date.now();
   const sorted = [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const groups = groupSessionsByDay(sorted, Date.now());
 
   return (
     <nav className="sidebar" aria-label="Session history">
-      <button type="button" className="btn btn-primary sidebar-new" onClick={onNew}>
-        + New Idea
-      </button>
+      <div className="sidebar-brand">
+        <TargetIcon className="brand-icon" />
+        <span className="brand-name">Prompter</span>
+      </div>
 
-      <p className="sidebar-heading">History</p>
+      <button type="button" className="btn btn-primary sidebar-new" onClick={onNew}>
+        <PlusIcon width={16} height={16} /> New Idea
+      </button>
 
       {sorted.length === 0 && <p className="sidebar-empty">No sessions yet.</p>}
 
-      <ul className="sidebar-list">
-        {sorted.map((session) => {
-          const status = STATUS[session.state.phase];
-          return (
-            <li key={session.id} className={session.id === activeId ? "sidebar-item active" : "sidebar-item"}>
-              <button
-                type="button"
-                className="sidebar-item-main"
-                onClick={() => onOpen(session.id)}
-                title={session.state.originalIdea ?? titleOf(session)}
-              >
-                <span className="sidebar-item-title">{titleOf(session)}</span>
-                <span className="sidebar-item-meta">
-                  <span className={`pill sidebar-status sidebar-status-${status.tone}`}>{status.label}</span>
-                  <time dateTime={session.updatedAt}>{relativeTime(session.updatedAt, now)}</time>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon sidebar-item-delete"
-                aria-label={`Delete session: ${titleOf(session)}`}
-                title="Delete session"
-                onClick={() => onDelete(session.id)}
-              >
-                ×
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {groups.map((group) => (
+        <div key={group.label} className="sidebar-group">
+          <p className="sidebar-heading">{group.label}</p>
+          <ul className="sidebar-list">
+            {group.sessions.map((session) => {
+              const status = STATUS[session.state.phase];
+              return (
+                <li
+                  key={session.id}
+                  className={session.id === activeId ? "sidebar-item active" : "sidebar-item"}
+                >
+                  <button
+                    type="button"
+                    className="sidebar-item-main"
+                    onClick={() => onOpen(session.id)}
+                    title={session.state.originalIdea ?? titleOf(session)}
+                  >
+                    <span className="sidebar-item-title">{titleOf(session)}</span>
+                    <span className={`pill sidebar-status sidebar-status-${status.tone}`}>
+                      {status.label}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="sidebar-item-delete"
+                    aria-label={`Delete session: ${titleOf(session)}`}
+                    title="Delete session"
+                    onClick={() => onDelete(session.id)}
+                  >
+                    ×
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }

@@ -683,3 +683,51 @@ describe("prepareRestore — state-machine self-healing (v0.3)", () => {
     expect(mounted.attempt).toBe(7);
   });
 });
+
+describe("recompile (§22 regenerate/compile again, M2)", () => {
+  function doneState(): SessionState {
+    return run(startedSession(), [
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, gaps: gapsClear },
+      { type: "compileOk", artifact, markdown: "# Old artifact\n" },
+    ]);
+  }
+
+  it("from done, recompile re-enters compiling with the intent untouched", () => {
+    const state = doneState();
+    const next = run(state, [{ type: "recompile" }]);
+    expect(next.phase).toBe("compiling");
+    expect(next.attempt).toBe(state.attempt + 1); // fresh run key for the effect layer
+    expect(next.error).toBeNull();
+    expect(next.intent?.goal).toBe("Goal"); // no intent mutation
+    expect(next.gapAssessment).toBe(state.gapAssessment);
+    expect(next.originalIdea).toBe(state.originalIdea);
+    // The stale artifact stays visible until the fresh compile lands.
+    expect(next.artifact?.objective).toBe("Goal");
+  });
+
+  it("a fresh compileOk after recompile lands back in done with the new artifact", () => {
+    const fresh: AgentReadyArtifact = { ...artifact, objective: "Fresh artifact" };
+    const state = run(doneState(), [
+      { type: "recompile" },
+      { type: "compileOk", artifact: fresh, markdown: "# Fresh artifact\n" },
+    ]);
+    expect(state.phase).toBe("done");
+    expect(state.artifact?.objective).toBe("Fresh artifact");
+    expect(state.artifactMarkdown).toContain("# Fresh artifact");
+  });
+
+  it("recompile is a no-op outside done", () => {
+    for (const state of [
+      emptySession(),
+      startedSession(),
+      run(startedSession(), [{ type: "analysisOk", intent: { ...emptyIntent() } as never, gaps: gapsOpen }]),
+    ]) {
+      expect(run(state, [{ type: "recompile" }])).toBe(state);
+    }
+  });
+
+  it("recompile without an intent is a no-op (defensive guard)", () => {
+    const state: SessionState = { ...emptySession(), phase: "done", intent: null };
+    expect(run(state, [{ type: "recompile" }])).toBe(state);
+  });
+});

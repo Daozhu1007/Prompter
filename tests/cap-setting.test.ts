@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig, resolveQuestionCap, saveConfig } from "@/lib/config";
+import {
+  loadConfig,
+  loadThemePreference,
+  resolveQuestionCap,
+  saveConfig,
+} from "@/lib/config";
 import { DEFAULT_QUESTION_CAP, QUESTION_CAP_PRESETS } from "@/lib/constants";
 import {
   llmConfigSchema,
@@ -92,6 +97,77 @@ describe("config persistence keeps the cap next to BYOK fields", () => {
       const corrupted = loadConfig();
       expect(corrupted?.model).toBe("mock"); // the config itself still loads
       expect(resolveQuestionCap(corrupted)).toBe(DEFAULT_QUESTION_CAP);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+});
+
+describe("saveConfig preserves unknown top-level keys (M1)", () => {
+  class MemoryStorage {
+    private store = new Map<string, string>();
+    getItem(key: string): string | null {
+      return this.store.get(key) ?? null;
+    }
+    setItem(key: string, value: string): void {
+      this.store.set(key, value);
+    }
+  }
+
+  it("keeps ui.theme and unknown future keys a settings save does not know about", () => {
+    const storage = new MemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage: storage };
+    try {
+      storage.setItem(
+        "intent-compiler.config.v1",
+        JSON.stringify({
+          provider: "mock",
+          model: "old-model",
+          apiKey: "",
+          ui: { theme: "dark", density: "cozy" },
+          futureTopLevelKey: { v: 1 },
+        }),
+      );
+
+      saveConfig({ provider: "mock", model: "new-model", apiKey: "" });
+
+      const raw = JSON.parse(storage.getItem("intent-compiler.config.v1")!) as Record<
+        string,
+        unknown
+      >;
+      expect(raw.model).toBe("new-model"); // known keys are updated…
+      expect(raw.ui).toEqual({ theme: "dark", density: "cozy" }); // …unknown keys survive
+      expect(raw.futureTopLevelKey).toEqual({ v: 1 });
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it("a settings save no longer needs a theme re-patch", () => {
+    const storage = new MemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage: storage };
+    try {
+      storage.setItem(
+        "intent-compiler.config.v1",
+        JSON.stringify({ provider: "mock", model: "m", apiKey: "", ui: { theme: "dark" } }),
+      );
+      saveConfig({ provider: "mock", model: "m2", apiKey: "" });
+      expect(loadThemePreference()).toBe("dark");
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it("seeds a fresh document without inventing unknown keys", () => {
+    const storage = new MemoryStorage();
+    (globalThis as { window?: unknown }).window = { localStorage: storage };
+    try {
+      saveConfig({ provider: "mock", model: "m", apiKey: "" });
+      const raw = JSON.parse(storage.getItem("intent-compiler.config.v1")!) as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(raw).sort()).toEqual(["apiKey", "model", "provider"]);
     } finally {
       delete (globalThis as { window?: unknown }).window;
     }

@@ -303,6 +303,8 @@ export function useSessionMachine(config: LlmConfig | null) {
       retry: () => dispatch({ type: "retry" }),
       reset: goHome,
       editArtifact: (markdown: string) => dispatch({ type: "artifactEdited", markdown }),
+      /** §22 Recompile: re-run the compiler on the unchanged intent. */
+      recompile: () => dispatch({ type: "recompile" }),
     },
   };
 }

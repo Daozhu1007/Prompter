@@ -44,6 +44,7 @@ export type SessionAction =
   | { type: "finish" }
   | { type: "compileOk"; artifact: AgentReadyArtifact; markdown: string }
   | { type: "artifactEdited"; markdown: string }
+  | { type: "recompile" }
   | { type: "llmFailed"; operation: OperationKind | "none"; phaseToRetry: Phase; code: string; message: string; retryable: boolean }
   | { type: "retry" }
   | { type: "reset" };
@@ -300,6 +301,15 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     case "artifactEdited": {
       if (state.phase !== "done") return state;
       return { ...state, artifactMarkdown: action.markdown };
+    }
+
+    case "recompile": {
+      // §22 Recompile: one minimal engine action — from done, re-enter
+      // compiling with the EXISTING intent (no mutation). The effect layer
+      // re-runs the compile (attempt bump → fresh run key) and compileOk
+      // replaces the artifact wholesale, so user edits are superseded.
+      if (state.phase !== "done" || !state.intent) return state;
+      return enterAsync(state, "compiling");
     }
 
     case "llmFailed": {

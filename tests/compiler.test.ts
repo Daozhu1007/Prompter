@@ -80,7 +80,15 @@ describe("renderArtifact — provenance marking (G2, section-level per C4)", () 
     expect(markdown).not.toContain("## Deliverables");
     // The honesty section stays, phrased without blanks.
     expect(markdown).toContain("## Remaining Uncertainty");
-    expect(markdown).toContain("None identified");
+    // With no Expert Defaults the boilerplate must not reference that (omitted) section.
+    expect(markdown).toContain("None identified — every core dimension is user-confirmed.");
+    // With Expert Defaults present it names the authority class honestly.
+    const withDefaults = renderArtifact(
+      artifact({ context: "  ", expertDefaults: [expertDefault({})] }),
+    );
+    expect(withDefaults).toContain(
+      "None identified — every core dimension above is either user-confirmed or covered by an Expert Recommendation.",
+    );
   });
 
   it("renders recommendations as binding defaults WITHOUT per-item tags, rationale kept", () => {

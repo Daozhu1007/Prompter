@@ -1,60 +1,150 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSessionMachine } from "@/hooks/useSessionMachine";
-import { loadConfig, saveConfig } from "@/lib/config";
+import {
+  loadConfig,
+  loadThemePreference,
+  saveConfig,
+  saveThemePreference,
+  type ThemePreference,
+} from "@/lib/config";
 import type { LlmConfig } from "@/lib/types";
-import { ArtifactView } from "./ArtifactView";
-import { ClarificationView } from "./ClarificationView";
-import { ErrorView } from "./ErrorView";
+import { DetailsDrawer } from "./DetailsDrawer";
 import { IdeaInput } from "./IdeaInput";
-import { ProgressCard } from "./ProgressCard";
 import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
 import { StatusPill } from "./StatusPill";
-import { ThinkingPanel } from "./ThinkingPanel";
-import { GearIcon, TargetIcon } from "./icons";
+import { ThreadView } from "./ThreadView";
+import { GearIcon, InfoIcon, MenuIcon, MoonIcon, SunIcon } from "./icons";
 
 export default function App() {
   const [config, setConfig] = useState<LlmConfig | null>(null);
   const [ready, setReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [themePref, setThemePref] = useState<ThemePreference>("system");
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
   const { state, sessions, activeId, thinking, actions } = useSessionMachine(config);
+
+  const scrollRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const stored = loadConfig();
     setConfig(stored);
+    setThemePref(loadThemePreference());
     setReady(true);
     if (!stored) setSettingsOpen(true);
   }, []);
 
+  // Dual theme (V2): the preference resolves to light/dark on <html> —
+  // "system" follows the OS live via the media query.
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const resolved = themePref === "system" ? (media.matches ? "dark" : "light") : themePref;
+      document.documentElement.dataset.theme = resolved;
+      setResolvedTheme(resolved);
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [themePref]);
+
+  const toggleTheme = () => {
+    const next: ThemePreference = resolvedTheme === "dark" ? "light" : "dark";
+    setThemePref(next);
+    saveThemePreference(next);
+  };
+
+  // Auto-scroll (V3): on new entries / phase changes, not per streaming token.
+  // Instant (not smooth): rapid mock-phase transitions would cancel an ongoing
+  // smooth animation mid-flight, leaving the thread stranded mid-scroll.
+  const tailKey = `${state.history.length}|${state.phase}|${state.currentQuestion?.id ?? ""}|${state.artifact ? "a" : ""}`;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight });
+  }, [tailKey]);
+
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+
+  const saveSettings = (next: LlmConfig) => {
+    // saveConfig merges over the raw stored document, so ui.theme (and any
+    // other unknown top-level keys) survive untouched.
+    saveConfig(next);
+    setConfig(next);
+    setSettingsOpen(false);
+  };
+
   if (!ready) return <div className="app-loading" aria-busy="true" />;
 
   const needsConfig = !config;
-  const busyPhase =
-    state.phase === "analyzing" ||
-    state.phase === "questionGenerating" ||
-    state.phase === "updatingIntent" ||
-    state.phase === "compiling";
+  const sessionActive = state.phase !== "idle";
+  const headerTitle = sessionActive
+    ? (state.originalIdea?.split("\n")[0].trim() || "Session")
+    : "New idea";
 
   return (
-    <div className="app app-with-sidebar">
+    <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
       <Sidebar
         sessions={sessions}
         activeId={activeId}
-        onNew={actions.goHome}
-        onOpen={actions.openSession}
+        onNew={() => {
+          setSidebarOpen(false);
+          actions.goHome();
+        }}
+        onOpen={(id) => {
+          setSidebarOpen(false);
+          actions.openSession(id);
+        }}
         onDelete={actions.deleteSession}
       />
+      <button
+        type="button"
+        className="sidebar-scrim"
+        aria-label="Close session history"
+        onClick={closeSidebar}
+        tabIndex={sidebarOpen ? 0 : -1}
+      />
 
-      <div className="app-content">
-        <header className="app-header">
-          <div className="brand">
-            <TargetIcon className="brand-icon" />
-            <span className="brand-name">Prompter</span>
-          </div>
+      <div className="main-col">
+        <header className="main-header">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon menu-btn"
+            onClick={() => setSidebarOpen((open) => !open)}
+            aria-label={sidebarOpen ? "Close session history" : "Open session history"}
+            aria-expanded={sidebarOpen}
+          >
+            <MenuIcon />
+          </button>
+          <span className="header-title" title={headerTitle}>
+            {headerTitle}
+          </span>
           <div className="header-actions">
             <StatusPill phase={state.phase} />
+            {sessionActive && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setDetailsOpen(true)}
+                aria-label="Session details"
+                title="What the system knows so far"
+              >
+                <InfoIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={toggleTheme}
+              aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            >
+              {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
+            </button>
             <button
               type="button"
               className="btn btn-ghost btn-icon"
@@ -67,74 +157,49 @@ export default function App() {
           </div>
         </header>
 
-        <main className="app-main">
+        <main className="thread-scroll" ref={scrollRef}>
           {state.notice && (
-            <p className="session-notice" role="status">
-              {state.notice}
-            </p>
+            <div className="thread-notice">
+              <p className="session-notice" role="status">
+                {state.notice}
+              </p>
+            </div>
           )}
 
-          {state.phase === "idle" && (
+          {!sessionActive ? (
             <IdeaInput
               disabled={needsConfig}
               onStart={(idea) => (config ? actions.start(idea) : setSettingsOpen(true))}
             />
-          )}
-
-          {busyPhase && (
-            <>
-              <ProgressCard
-                phase={state.phase}
-                idea={state.originalIdea}
-                reshuffling={state.phase === "questionGenerating" && state.currentQuestion !== null}
-                onStartOver={actions.reset}
-              />
-              <ThinkingPanel thinking={thinking} />
-            </>
-          )}
-
-          {state.phase === "waitingForUser" && state.currentQuestion && (
-            <ClarificationView
-              question={state.currentQuestion}
-              intent={state.intent}
+          ) : (
+            <ThreadView
+              phase={state.phase}
+              originalIdea={state.originalIdea}
               history={state.history}
-              questionNumber={state.history.length + 1}
+              pendingAnswer={state.pendingAnswer}
+              thinking={thinking}
               reshuffleCount={state.reshuffleCount}
+              artifact={state.artifact}
+              artifactMarkdown={state.artifactMarkdown}
+              currentQuestion={state.currentQuestion}
+              error={state.error}
               onSelectOption={actions.selectOption}
               onSubmitCustom={actions.submitCustom}
               onReshuffle={actions.reshuffle}
               onFinish={actions.finish}
               onStartOver={actions.reset}
-            />
-          )}
-
-          {state.phase === "done" && state.artifact && (
-            <ArtifactView
-              artifact={state.artifact}
-              markdown={state.artifactMarkdown ?? ""}
-              intent={state.intent}
-              onEdit={actions.editArtifact}
+              onEditArtifact={actions.editArtifact}
+              onRecompile={actions.recompile}
               onNewSession={actions.reset}
+              onRetry={actions.retry}
             />
-          )}
-
-          {state.phase === "error" && state.error && (
-            <ErrorView error={state.error} onRetry={actions.retry} onReset={actions.reset} />
           )}
         </main>
       </div>
 
-      {settingsOpen && (
-        <SettingsDialog
-          config={config}
-          onClose={() => setSettingsOpen(false)}
-          onSave={(next) => {
-            saveConfig(next);
-            setConfig(next);
-            setSettingsOpen(false);
-          }}
-        />
-      )}
+      {detailsOpen && <DetailsDrawer intent={state.intent} onClose={() => setDetailsOpen(false)} />}
+
+      {settingsOpen && <SettingsDialog config={config} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />}
     </div>
   );
 }

@@ -19,7 +19,22 @@ export function loadConfig(): LlmConfig | null {
 export function saveConfig(config: LlmConfig): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(config));
+    // Merge over the raw stored document: unknown top-level keys (ui.theme,
+    // future additions) must survive every settings save — the zod-parsed
+    // config only speaks for the keys it defines.
+    let prev: Record<string, unknown> = {};
+    const raw = window.localStorage.getItem(KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          prev = parsed as Record<string, unknown>;
+        }
+      } catch {
+        prev = {};
+      }
+    }
+    window.localStorage.setItem(KEY, JSON.stringify({ ...prev, ...config }));
   } catch {
     // Storage unavailable (private mode etc.) — the app still works per-session.
   }
@@ -56,4 +71,56 @@ export function resolveThinkingMode(config: LlmConfig | null): "on" | "off" | nu
 export function resolveReasoningEffort(config: LlmConfig | null): "low" | "high" | "max" | null {
   const raw = config?.reasoningEffort;
   return raw === "low" || raw === "high" || raw === "max" ? raw : null;
+}
+
+// ---------------------------------------------------------------------------
+// UI theme (V2) — persisted at `ui.theme` inside the EXISTING config document.
+//
+// The LLM config schema deliberately stays untouched (the theme is not part of
+// the provider contract), so these helpers read and patch the raw JSON
+// document around the zod parse. saveConfig() merges over the raw document and
+// preserves unknown top-level keys, so `ui` (and anything else it does not
+// know about) survives every settings save.
+// ---------------------------------------------------------------------------
+
+export type ThemePreference = "light" | "dark" | "system";
+
+const THEME_VALUES: readonly ThemePreference[] = ["light", "dark", "system"];
+
+function readThemeFromDocument(): ThemePreference {
+  if (typeof window === "undefined") return "system";
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (!raw) return "system";
+    const doc = JSON.parse(raw) as { ui?: { theme?: unknown } };
+    const theme = doc?.ui?.theme;
+    return THEME_VALUES.includes(theme as ThemePreference) ? (theme as ThemePreference) : "system";
+  } catch {
+    return "system";
+  }
+}
+
+/** Missing or unrecognized values resolve to "system" — the OS preference. */
+export function loadThemePreference(): ThemePreference {
+  return readThemeFromDocument();
+}
+
+export function saveThemePreference(pref: ThemePreference): void {
+  if (typeof window === "undefined") return;
+  try {
+    let doc: Record<string, unknown> = {};
+    const raw = window.localStorage.getItem(KEY);
+    if (raw) {
+      try {
+        doc = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        doc = {};
+      }
+    }
+    const ui = typeof doc.ui === "object" && doc.ui !== null ? (doc.ui as Record<string, unknown>) : {};
+    doc.ui = { ...ui, theme: pref };
+    window.localStorage.setItem(KEY, JSON.stringify(doc));
+  } catch {
+    // Storage unavailable (private mode etc.) — theme stays session-local.
+  }
 }

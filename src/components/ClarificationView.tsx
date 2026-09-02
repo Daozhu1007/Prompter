@@ -2,18 +2,13 @@
 
 import { useState } from "react";
 import type {
-  AnswerRecord,
   ClarificationOption,
   ClarificationQuestion,
-  IntentState,
 } from "@/lib/schemas";
-import { IntentInspector } from "./IntentInspector";
 import { RefreshIcon, StarIcon } from "./icons";
 
 type Props = {
   question: ClarificationQuestion;
-  intent: IntentState | null;
-  history: AnswerRecord[];
   questionNumber: number;
   reshuffleCount: number;
   onSelectOption: (option: ClarificationOption) => void;
@@ -23,10 +18,14 @@ type Props = {
   onStartOver: () => void;
 };
 
+/**
+ * The current question, rendered at the bottom of the thread (V3): choice
+ * first, "Something else…" for the custom path, then Reshuffle / Done /
+ * Start over. Past questions and answers are thread entries, not a separate
+ * list; the intent state lives in the Details drawer (V7).
+ */
 export function ClarificationView({
   question,
-  intent,
-  history,
   questionNumber,
   reshuffleCount,
   onSelectOption,
@@ -48,7 +47,7 @@ export function ClarificationView({
   };
 
   return (
-    <section className="panel clarify-panel">
+    <>
       <div className="clarify-meta">
         <span className="pill">Question {questionNumber}</span>
         {reshuffleCount > 0 && (
@@ -56,7 +55,7 @@ export function ClarificationView({
         )}
       </div>
 
-      <h1 className="clarify-question">{question.question}</h1>
+      <h2 className="clarify-question">{question.question}</h2>
 
       <div className="options">
         {question.options.map((option) => {
@@ -138,27 +137,6 @@ export function ClarificationView({
           Start over
         </button>
       </div>
-
-      <details className="inspector">
-        <summary>What the system knows so far</summary>
-        <IntentInspector intent={intent} />
-      </details>
-
-      {history.length > 0 && (
-        <details className="inspector">
-          <summary>Clarification history ({history.length})</summary>
-          <ol className="history-list">
-            {history.map((entry, index) => (
-              <li key={`${entry.questionId}-${index}`}>
-                <span className="history-q">{entry.questionText}</span>
-                <span className="history-a">
-                  {entry.answer.kind === "option" ? entry.answer.optionLabel : entry.answer.text}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-    </section>
+    </>
   );
 }

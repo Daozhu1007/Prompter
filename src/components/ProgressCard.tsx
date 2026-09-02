@@ -19,14 +19,16 @@ const LABELS: Partial<Record<Phase, { title: string; sub: string }>> = {
   },
 };
 
+/**
+ * The "assistant is working" thread entry: dots + phase copy + Start over.
+ * The original idea is not quoted here — it is the thread's first message.
+ */
 export function ProgressCard({
   phase,
-  idea,
   reshuffling,
   onStartOver,
 }: {
   phase: Phase;
-  idea: string | null;
   reshuffling?: boolean;
   onStartOver: () => void;
 }) {
@@ -39,15 +41,14 @@ export function ProgressCard({
       : labels?.sub;
 
   return (
-    <section className="panel progress-panel" aria-busy="true">
+    <section className="progress-panel" aria-busy="true">
       <div className="dots" aria-hidden="true">
         <span />
         <span />
         <span />
       </div>
       <h2>{title}</h2>
-      <p>{sub}</p>
-      {idea && <p className="idea-quote">“{idea}”</p>}
+      {sub && <p>{sub}</p>}
       <div className="progress-footer">
         <button type="button" className="btn btn-ghost" onClick={onStartOver}>
           Start over

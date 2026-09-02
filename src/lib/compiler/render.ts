@@ -54,11 +54,19 @@ export function renderArtifact(artifact: AgentReadyArtifact): string {
 
   if (artifact.unresolvedItems.length > 0) {
     bulletSection(out, "Remaining Uncertainty", artifact.unresolvedItems);
-  } else {
+  } else if (artifact.expertDefaults.length > 0) {
     out.push(
       "## Remaining Uncertainty",
       "",
       "None identified — every core dimension above is either user-confirmed or covered by an Expert Recommendation.",
+      "",
+    );
+  } else {
+    // No Expert Defaults exist, so the boilerplate must not reference that section.
+    out.push(
+      "## Remaining Uncertainty",
+      "",
+      "None identified — every core dimension is user-confirmed.",
       "",
     );
   }

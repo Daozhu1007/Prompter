@@ -1,20 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { AgentReadyArtifact, IntentState } from "@/lib/schemas";
-import { IntentInspector } from "./IntentInspector";
+import type { AgentReadyArtifact } from "@/lib/schemas";
 import { Markdown } from "./Markdown";
-import { CheckIcon, CopyIcon, PencilIcon } from "./icons";
+import { CheckIcon, CopyIcon, PencilIcon, RefreshIcon } from "./icons";
 
 type Props = {
   artifact: AgentReadyArtifact;
   markdown: string;
-  intent: IntentState | null;
   onEdit: (markdown: string) => void;
+  onRecompile: () => void;
   onNewSession: () => void;
 };
 
-export function ArtifactView({ artifact, markdown, intent, onEdit, onNewSession }: Props) {
+/**
+ * The compiled artifact as the final assistant message (V6): objective, the
+ * markdown body, an action row (Copy / Edit — Edit opens the existing inline
+ * editor; Recompile re-runs the compiler on the unchanged intent, §22), and
+ * Start a new session. The intent state lives in the Details drawer (V7).
+ */
+export function ArtifactView({ artifact, markdown, onEdit, onRecompile, onNewSession }: Props) {
   const [mode, setMode] = useState<"preview" | "edit">("preview");
   const [draft, setDraft] = useState(markdown);
   const [copied, setCopied] = useState(false);
@@ -34,11 +39,11 @@ export function ArtifactView({ artifact, markdown, intent, onEdit, onNewSession 
   };
 
   return (
-    <section className="panel artifact-panel">
+    <>
       <div className="artifact-header">
         <div>
           <span className="pill pill-accent">Agent-ready artifact</span>
-          <h1 className="artifact-objective">{artifact.objective}</h1>
+          <h2 className="artifact-objective">{artifact.objective}</h2>
         </div>
         <div className="artifact-actions">
           <button type="button" className="btn btn-secondary" onClick={copy}>
@@ -46,9 +51,14 @@ export function ArtifactView({ artifact, markdown, intent, onEdit, onNewSession 
             {copied ? "Copied" : "Copy"}
           </button>
           {mode === "preview" ? (
-            <button type="button" className="btn btn-secondary" onClick={() => setMode("edit")}>
-              <PencilIcon /> Edit
-            </button>
+            <>
+              <button type="button" className="btn btn-secondary" onClick={onRecompile}>
+                <RefreshIcon /> Recompile
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setMode("edit")}>
+                <PencilIcon /> Edit
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -93,11 +103,6 @@ export function ArtifactView({ artifact, markdown, intent, onEdit, onNewSession 
         </div>
       )}
 
-      <details className="inspector">
-        <summary>Underlying intent state</summary>
-        <IntentInspector intent={intent} />
-      </details>
-
       <div className="artifact-footer">
         <span className="unspecified">
           Hand this to Claude Code, Codex, Gemini CLI or any other agent.
@@ -106,6 +111,6 @@ export function ArtifactView({ artifact, markdown, intent, onEdit, onNewSession 
           Start a new session
         </button>
       </div>
-    </section>
+    </>
   );
 }
