@@ -4,11 +4,12 @@
  * dual theme via CSS variables on :root[data-theme]. Flat surfaces, 1px
  * low-contrast borders, no card-in-card floating panels, full-bleed content.
  *
- * Dark theme (v0.4.1): a designed dark, not an inverted light — layered
- * off-black elevation ladder (canvas < sidebar < raised < hover), white-alpha
- * text/border ladders, and teal restricted to brand/highlight. Primary
- * actions in dark are near-white surfaces; dark-only component overrides live
- * in the "dark component overrides" section.
+ * Dark theme (v0.4.2): the neutral-charcoal ladder used by mainstream AI
+ * apps — sidebar #171717 < canvas #212121 < raised #2f2f2f < hover #3a3a3a,
+ * pure grays with no blue/green cast. Text #ececec / #b8b8b8 / #8a8a8a,
+ * white-alpha borders, teal restricted to brand/highlight, primary actions
+ * on white surfaces. Dark-only component overrides live in the "dark
+ * component overrides" section.
  */
 
 /* ------------------------------------------------------------ design tokens */
@@ -58,28 +59,28 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Elevation ladder: canvas < sidebar < raised < hover. Deltas are small but
-     each step must stay perceptible against its neighbor. */
-  --bg: #0e1114; /* app canvas */
-  --surface: #171b20; /* raised chrome: input bar, option cards, drawer, dialog */
-  --surface-sidebar: #0a0c0e; /* sidebar sits a step below the canvas */
-  --surface-2: #1e242b; /* hover, code, user bubble */
+  /* Neutral-charcoal reference ladder: sidebar < canvas < raised < hover.
+     Pure grays — no blue or green cast in any surface. */
+  --bg: #212121; /* app canvas */
+  --surface: #2f2f2f; /* raised chrome: input bar, option cards, drawer, dialog */
+  --surface-sidebar: #171717; /* sidebar sits a step below the canvas */
+  --surface-2: #3a3a3a; /* hover, code, user bubble */
 
-  /* Text ladder: primary ≥0.92 white, secondary ≥0.65 (AA on raised),
-     tertiary 0.45 for meta only. White-alpha keeps the ladder on one scale. */
-  --ink: rgba(255, 255, 255, 0.93);
-  --text: rgba(255, 255, 255, 0.68);
-  --text-muted: rgba(255, 255, 255, 0.45);
+  /* Text ladder: primary #ececec, secondary #b8b8b8 (AA on raised), tertiary
+     #8a8a8a for meta only. */
+  --ink: #ececec;
+  --text: #b8b8b8;
+  --text-muted: #8a8a8a;
 
   /* Accent discipline: teal = brand/highlight only (logo, focus ring, links,
      active status pill, selected-card border). --primary-strong doubles as
      the teal TEXT accent on dark; primary-button surfaces are overridden to
-     near-white in the component section below. */
+     white in the component section below. */
   --primary: #2dd4bf;
   --primary-strong: #5eead4;
   --primary-strong-hover: #2dd4bf;
   --primary-soft: rgba(45, 212, 191, 0.1);
-  --on-primary: #101418;
+  --on-primary: #0d0d0d;
 
   --accent: #fb923c;
   --accent-ink: #fdba74;
@@ -91,24 +92,24 @@
 
   /* Borders: white-alpha per the dark standard. */
   --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.1);
 
-  --overlay: rgba(2, 6, 7, 0.62);
+  --overlay: rgba(0, 0, 0, 0.6);
   --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.55);
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 /* ------------------------------------------------- dark component overrides */
 
-/* Primary actions in dark are near-white surfaces with dark text — never a
+/* Primary actions in dark are white surfaces with near-black text — never a
    saturated teal slab. Light theme keeps the teal brand button. */
 :root[data-theme="dark"] .btn-primary {
-  background: #e8eaed;
-  color: #101418;
+  background: #ffffff;
+  color: #0d0d0d;
 }
 
 :root[data-theme="dark"] .btn-primary:hover:not(:disabled) {
-  background: #ffffff;
+  background: #e6e6e6;
 }
 
 /* Disabled = neutral chip, never muddy teal. */
@@ -117,6 +118,14 @@
   background: rgba(255, 255, 255, 0.08);
   border-color: transparent;
   color: rgba(255, 255, 255, 0.35);
+}
+
+/* Secondary buttons stay neutral on hover: the ladder's hover surface, not a
+   teal outline. */
+:root[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--ink);
 }
 
 /* "+ New Idea" is a soft ghost row: raised bg + 1px border, not a slab. */
@@ -128,7 +137,7 @@
 
 :root[data-theme="dark"] .btn.sidebar-new:hover:not(:disabled) {
   background: var(--surface-2);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: var(--border-strong);
   color: var(--ink);
 }
 
@@ -146,10 +155,33 @@
   background: var(--surface-2);
 }
 
-/* Option cards: neutral hover with a teal border as the selected-card accent. */
+/* Option cards: neutral hover; teal border is reserved for the recommended
+   (selected) card. */
 :root[data-theme="dark"] .option-card:hover {
   background: var(--surface-2);
-  border-color: rgba(45, 212, 191, 0.55);
+  border-color: var(--border-strong);
+}
+
+:root[data-theme="dark"] .option-something-else:hover {
+  color: var(--ink);
+  background: transparent;
+}
+
+/* Suggestion chips hover neutrally; teal is not for hover affordances. */
+:root[data-theme="dark"] .example-chip:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+/* Artifact section headers are meta labels, not teal accents. */
+:root[data-theme="dark"] .md h2 {
+  color: var(--text-muted);
+}
+
+/* Progress dots animate neutrally; teal is not for loaders. */
+:root[data-theme="dark"] .dots span {
+  background: var(--text-muted);
 }
 
 :root[data-theme="dark"] .option-recommended {
@@ -175,8 +207,8 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-dm), system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 15.5px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  font-size: 15px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
@@ -184,7 +216,6 @@ body {
 h1,
 h2,
 h3 {
-  font-family: var(--font-space), system-ui, sans-serif;
   color: var(--ink);
   line-height: 1.25;
   margin: 0;
@@ -228,14 +259,14 @@ button {
 /* ----------------------------------------------------------------- sidebar */
 
 .sidebar {
-  flex: 0 0 268px;
-  width: 268px;
+  flex: 0 0 260px;
+  width: 260px;
   height: 100%;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 14px 12px;
+  gap: 8px;
+  padding: 12px 10px;
   background: var(--surface-sidebar);
   border-right: 1px solid var(--border);
 }
@@ -255,7 +286,6 @@ button {
 }
 
 .sidebar-brand .brand-name {
-  font-family: var(--font-space), system-ui, sans-serif;
   font-weight: 600;
   font-size: 16px;
   letter-spacing: -0.01em;
@@ -267,12 +297,12 @@ button {
 }
 
 .sidebar-heading {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
-  margin: 14px 8px 4px;
+  margin: 8px 8px 4px;
 }
 
 .sidebar-empty {
@@ -294,7 +324,7 @@ button {
   position: relative;
   display: flex;
   align-items: center;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   transition: background-color 0.14s ease;
 }
 
@@ -315,7 +345,7 @@ button {
   padding: 8px 28px 8px 10px;
   background: none;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   text-align: left;
   cursor: pointer;
   color: inherit;
@@ -422,7 +452,6 @@ button {
 
 .header-title {  flex: 1;
   min-width: 0;
-  font-family: var(--font-space), system-ui, sans-serif;
   font-weight: 600;
   font-size: 14.5px;
   color: var(--ink);
@@ -619,7 +648,6 @@ button {
 .progress-panel h2 {
   font-size: 16.5px;
   font-weight: 500;
-  font-family: var(--font-dm), system-ui, sans-serif;
   color: var(--ink);
 }
 
@@ -707,7 +735,7 @@ button {
 }
 
 .start-title {
-  font-size: clamp(26px, 4.5vw, 34px);
+  font-size: clamp(28px, 4vw, 32px);
   letter-spacing: -0.02em;
   text-align: center;
 }
@@ -759,18 +787,25 @@ button {
   text-align: center;
 }
 
+/* Suggestion chips: centered wrap rows under the composer; the label sits on
+   its own centered line, styled like the sidebar group labels. */
 .examples {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
-  margin-top: 22px;
+  margin-top: 24px;
   align-items: center;
 }
 
 .examples-label {
-  font-size: 13px;
-  color: var(--text-muted);
+  flex-basis: 100%;
+  text-align: center;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .example-chip {
