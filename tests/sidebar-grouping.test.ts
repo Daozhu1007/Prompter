@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { groupSessionsByDay } from "@/lib/grouping";
+import { formatRelativeTime, groupByWorkspace, sessionWorkspaceKey } from "@/lib/grouping";
 import type { StoredSession } from "@/lib/schemas";
 
 /**
- * Sidebar grouping (V5): calendar-day buckets Today / Yesterday / Earlier.
- * Timestamps are built relative to a fixed `now` (2026-09-02, 15:00 local) so
- * the calendar boundaries are deterministic regardless of the test host clock.
+ * Sidebar IA v2 (S7): sessions group under workspace/project nodes, replacing
+ * the v0.5 day grouping. Timestamps are built relative to a fixed `now`
+ * (2026-09-03, 15:00 local) so ordering and relative time are deterministic.
  */
 
-const NOW = new Date(2026, 8, 2, 15, 0, 0, 0).getTime(); // local 2026-09-02 15:00
+const NOW = new Date(2026, 8, 3, 15, 0, 0, 0).getTime(); // local 2026-09-03 15:00
 
-function session(id: string, updatedAt: Date): StoredSession {
+function session(id: string, updatedAt: Date, workspacePath?: string): StoredSession {
   return {
     id,
     createdAt: updatedAt.toISOString(),
     updatedAt: updatedAt.toISOString(),
+    ...(workspacePath ? { workspacePath } : {}),
     state: {
       phase: "idle",
       attempt: 0,
@@ -35,74 +36,87 @@ function session(id: string, updatedAt: Date): StoredSession {
   };
 }
 
-/** A calendar-day offset from today's LOCAL midnight, at a fixed hour. */
-function dayAt(dayOffset: number, hour: number): Date {
-  const date = new Date(NOW);
-  date.setDate(date.getDate() + dayOffset);
-  date.setHours(hour, 0, 0, 0);
-  return date;
-}
+const WS_A = "D:/work/project-a";
+const WS_B = "D:/work/project-b";
 
-describe("groupSessionsByDay — Today/Yesterday/Earlier boundaries", () => {
-  it("buckets by local calendar day: today, yesterday, and older", () => {
-    const sessions = [
-      session("now", new Date(NOW)),
-      session("this-morning", dayAt(0, 0)), // today 00:00 — still Today
-      session("yesterday-noon", dayAt(-1, 12)),
-      session("yesterday-midnight", dayAt(-1, 0)), // yesterday 00:00 — still Yesterday
-      session("week-ago", dayAt(-7, 9)),
-      session("last-month", dayAt(-31, 23)),
-    ];
-    // Deliberately unsorted input — grouping preserves the given order.
-    const groups = groupSessionsByDay(sessions, NOW);
-
-    expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "Earlier"]);
-    expect(groups[0].sessions.map((s) => s.id)).toEqual(["now", "this-morning"]);
-    expect(groups[1].sessions.map((s) => s.id)).toEqual(["yesterday-noon", "yesterday-midnight"]);
-    expect(groups[2].sessions.map((s) => s.id)).toEqual(["week-ago", "last-month"]);
-  });
-
-  it("puts the last millisecond before local midnight into Yesterday, midnight itself into Today", () => {
-    const todayMidnight = dayAt(0, 0);
-    const lastMsBeforeToday = new Date(todayMidnight.getTime() - 1);
-    const groups = groupSessionsByDay(
-      [session("last-ms", lastMsBeforeToday), session("midnight", todayMidnight)],
-      NOW,
+describe("groupByWorkspace — IA v2 nodes", () => {
+  it("groups sessions under their workspace path; never-ignited sessions share the default node", () => {
+    const nodes = groupByWorkspace(
+      [
+        session("ignited", new Date(NOW), `${WS_A}`),
+        session("fresh1", new Date(NOW - 60_000)),
+        session("fresh2", new Date(NOW - 120_000)),
+        session("other", new Date(NOW - 180_000), WS_B),
+      ],
+      [],
     );
-    expect(groups[0]).toEqual({
-      label: "Today",
-      sessions: [expect.objectContaining({ id: "midnight" })],
-    });
-    expect(groups[1]).toEqual({
-      label: "Yesterday",
-      sessions: [expect.objectContaining({ id: "last-ms" })],
-    });
+
+    // Custom nodes order by their most recent session (A is newer than B).
+    expect(nodes.map((node) => node.key)).toEqual(["default", `ws:${WS_A}`, `ws:${WS_B}`]);
+    expect(nodes[0].label).toBe("Prompter 默认工作区");
+    expect(nodes[0].isDefault).toBe(true);
+    expect(nodes[0].sessions.map((s) => s.id)).toEqual(["fresh1", "fresh2"]);
+    expect(nodes[1].label).toBe("project-a");
   });
 
-  it("drops empty buckets instead of rendering empty group headings", () => {
-    const onlyEarlier = groupSessionsByDay([session("old", dayAt(-3, 8))], NOW);
-    expect(onlyEarlier.map((g) => g.label)).toEqual(["Earlier"]);
-
-    const onlyToday = groupSessionsByDay([session("fresh", new Date(NOW))], NOW);
-    expect(onlyToday.map((g) => g.label)).toEqual(["Today"]);
-
-    expect(groupSessionsByDay([], NOW)).toEqual([]);
+  it("sorts sessions newest-first inside every node regardless of input order", () => {
+    const nodes = groupByWorkspace(
+      [
+        session("old", new Date(NOW - 90_000), WS_A),
+        session("new", new Date(NOW), WS_A),
+        session("mid", new Date(NOW - 30_000), WS_A),
+      ],
+      [],
+    );
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].sessions.map((s) => s.id)).toEqual(["new", "mid", "old"]);
   });
 
-  it("is deterministic for a fixed now and does not treat a 25h-old session as automatically Yesterday", () => {
-    // 01:00 local now: 26h ago is the day BEFORE yesterday (23:00 two days ago).
-    const now = new Date(2026, 8, 2, 1, 0, 0, 0).getTime();
-    const twentySixHoursAgo = new Date(now - 26 * 60 * 60 * 1000);
-    expect(twentySixHoursAgo.getDate()).toBe(31); // Aug 31 — two calendar days back
-    const groups = groupSessionsByDay([session("deep", twentySixHoursAgo)], now);
-    expect(groups.map((g) => g.label)).toEqual(["Earlier"]);
+  it("puts pinned nodes first in pin order, then the default node, then custom by recency", () => {
+    const nodes = groupByWorkspace(
+      [
+        session("b1", new Date(NOW - 10_000), WS_B),
+        session("never", new Date(NOW - 5_000)),
+        session("a1", new Date(NOW - 20_000), WS_A),
+      ],
+      [`ws:${WS_A}`, "default"],
+    );
+
+    expect(nodes.map((node) => node.key)).toEqual([`ws:${WS_A}`, "default", `ws:${WS_B}`]);
+    expect(nodes[0].pinned).toBe(true);
+    expect(nodes[1].pinned).toBe(true);
+    expect(nodes[2].pinned).toBe(false);
   });
 
-  it("lands an unparseable updatedAt in Earlier instead of crashing", () => {
-    const broken = session("broken", new Date(NOW));
-    broken.updatedAt = "not-a-date";
-    const groups = groupSessionsByDay([broken, session("fresh", new Date(NOW))], NOW);
-    expect(groups.map((g) => g.label)).toEqual(["Today", "Earlier"]);
-    expect(groups[1].sessions[0].id).toBe("broken");
+  it("drops pinned keys that match no node and is deterministic under them", () => {
+    const nodes = groupByWorkspace([session("s", new Date(NOW), WS_A)], ["ws:D:/gone"]);
+    expect(nodes.map((node) => node.key)).toEqual([`ws:${WS_A}`]);
+    expect(groupByWorkspace([], [`ws:${WS_A}`])).toEqual([]);
+  });
+
+  it("labels a node by the folder name of the workspace path and carries its path", () => {
+    const [node] = groupByWorkspace([session("s", new Date(NOW), "C:/Users/dev/My App")], []);
+    expect(node.label).toBe("My App");
+    expect(node.workspacePath).toBe("C:/Users/dev/My App");
+    expect(node.isDefault).toBe(false);
+  });
+
+  it("keys a workspace session off its path (same folder → same node)", () => {
+    expect(sessionWorkspaceKey(session("x", new Date(NOW), WS_A))).toBe(`ws:${WS_A}`);
+    expect(sessionWorkspaceKey(session("y", new Date(NOW)))).toBe("default");
+  });
+});
+
+describe("formatRelativeTime — row metadata", () => {
+  it("renders compact buckets: just now, minutes, hours, days", () => {
+    expect(formatRelativeTime(new Date(NOW - 30_000).toISOString(), NOW)).toBe("just now");
+    expect(formatRelativeTime(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toBe("5m ago");
+    expect(formatRelativeTime(new Date(NOW - 3 * 3_600_000).toISOString(), NOW)).toBe("3h ago");
+    expect(formatRelativeTime(new Date(NOW - 2 * 86_400_000).toISOString(), NOW)).toBe("2d ago");
+  });
+
+  it("clamps future timestamps to just now and degrades unparseable input", () => {
+    expect(formatRelativeTime(new Date(NOW + 60_000).toISOString(), NOW)).toBe("just now");
+    expect(formatRelativeTime("not-a-date", NOW)).toBe("—");
   });
 });

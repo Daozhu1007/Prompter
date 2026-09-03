@@ -421,18 +421,49 @@ export type SessionState = z.infer<typeof sessionSchema>;
 // Multi-session workbench store (sessions.v1)
 // ---------------------------------------------------------------------------
 
+/** Harness binaries the desktop bridge can spawn (v0.6, S3). codex is v0.7. */
+export const harnessIdSchema = z.enum(["zcode", "opencode", "claude"]);
+
+export type HarnessId = z.infer<typeof harnessIdSchema>;
+
+/**
+ * Last-known ignite run for a session (v0.6, S6). Persisted so a restart can
+ * distinguish "never ignited" from "stuck in dispatching" — the latter shows
+ * an explicit [Re-ignite]; there is NEVER an auto-spawn on boot.
+ */
+export const sessionRunSchema = z.object({
+  harnessId: harnessIdSchema,
+  /**
+   * "running" = a live child this app owns; "interrupted" = persisted as
+   * running but no live child after an app restart (S6 → [Re-ignite]);
+   * "stopped" = killed by the user; "exit" = natural end.
+   */
+  status: z.enum(["running", "interrupted", "stopped", "exit"]),
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+});
+
+export type SessionRun = z.infer<typeof sessionRunSchema>;
+
 /**
  * One history entry of the Intent Workbench. `state` is the full session
  * machine state INCLUDING transient phases — unlike the v0.2 single-slot
  * storage, a refresh mid-LLM must persist `analyzing`/`compiling` so the
  * restore can re-trigger the interrupted call (state-machine self-healing).
  * `createdAt`/`updatedAt` are ISO strings for sidebar ordering.
+ *
+ * v0.6 (S2/S6): `workspacePath` anchors the session to a workspace/project
+ * (undefined until first ignite — the migration is exactly "undefined ok");
+ * `run` records the last harness dispatch for the status pill, Stop and
+ * Re-ignite.
  */
 export const storedSessionSchema = z.object({
   id: z.string().min(1),
   createdAt: z.string(),
   updatedAt: z.string(),
   state: sessionSchema,
+  workspacePath: z.string().optional(),
+  run: sessionRunSchema.optional(),
 });
 
 export type StoredSession = z.infer<typeof storedSessionSchema>;

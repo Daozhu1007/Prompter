@@ -6,3 +6,7 @@ next-env.d.ts
 .env*
 !.env.example
 .DS_Store
+
+# v0.6 desktop build output + local GUI-run logs
+dist-electron/
+.electron-gui*.log

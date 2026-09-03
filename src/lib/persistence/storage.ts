@@ -1,5 +1,11 @@
 import { emptySessionsStore, sessionSchema, sessionsStoreSchema } from "../schemas";
-import type { Phase, SessionState, SessionsStore, StoredSession } from "../schemas";
+import type {
+  Phase,
+  SessionRun,
+  SessionState,
+  SessionsStore,
+  StoredSession,
+} from "../schemas";
 
 const STORE_KEY = "intent-compiler.sessions.v1";
 const LEGACY_KEY = "intent-compiler.session.v1";
@@ -53,6 +59,61 @@ export function removeSession(store: SessionsStore, id: string): SessionsStore {
     ...store,
     activeSessionId: store.activeSessionId === id ? null : store.activeSessionId,
     sessions: store.sessions.filter((entry) => entry.id !== id),
+  };
+}
+
+/**
+ * v0.6 (S2/S6): attach workspace anchor / run bookkeeping to one entry
+ * without touching its state machine. Pure.
+ */
+export function patchSessionMeta(
+  store: SessionsStore,
+  id: string,
+  patch: { workspacePath?: string; run?: SessionRun },
+): SessionsStore {
+  return {
+    ...store,
+    sessions: store.sessions.map((entry) =>
+      entry.id === id ? { ...entry, ...patch } : entry,
+    ),
+  };
+}
+
+/**
+ * v0.6 (S6): record a run's natural exit. An explicit "stopped" (user Stop)
+ * is kept as-is — the exit event for the killed process must not overwrite
+ * the user's verdict. Pure.
+ */
+export function endSessionRun(store: SessionsStore, id: string, endedAt: string): SessionsStore {
+  return {
+    ...store,
+    sessions: store.sessions.map((entry) =>
+      entry.id === id && entry.run
+        ? {
+            ...entry,
+            run:
+              entry.run.status === "stopped"
+                ? entry.run
+                : { ...entry.run, status: "exit", endedAt },
+          }
+        : entry,
+    ),
+  };
+}
+
+/**
+ * v0.6 (S6): after an app restart nothing is live — flip a persisted
+ * "running" to "interrupted" so the session shows the explicit [Re-ignite]
+ * (never an auto-spawn). Other statuses are untouched. Pure.
+ */
+export function interruptSessionRun(store: SessionsStore, id: string): SessionsStore {
+  return {
+    ...store,
+    sessions: store.sessions.map((entry) =>
+      entry.id === id && entry.run?.status === "running"
+        ? { ...entry, run: { ...entry.run, status: "interrupted" } }
+        : entry,
+    ),
   };
 }
 

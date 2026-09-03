@@ -91,6 +91,44 @@ export function resolveVisionCapability(config: LlmConfig | null): boolean {
   }
 }
 
+/**
+ * Sidebar IA v2 (S7): pinned workspace nodes, persisted at the raw top-level
+ * `pinnedWorkspaces` of the EXISTING config document. Lenient like ui.theme:
+ * anything but a string array resolves to [] and never invalidates the rest.
+ */
+export function loadPinnedWorkspaces(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (!raw) return [];
+    const doc = JSON.parse(raw) as { pinnedWorkspaces?: unknown };
+    const rawList = doc?.pinnedWorkspaces;
+    if (!Array.isArray(rawList)) return [];
+    return rawList.filter((entry): entry is string => typeof entry === "string");
+  } catch {
+    return [];
+  }
+}
+
+export function savePinnedWorkspaces(keys: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    let doc: Record<string, unknown> = {};
+    const raw = window.localStorage.getItem(KEY);
+    if (raw) {
+      try {
+        doc = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        doc = {};
+      }
+    }
+    doc.pinnedWorkspaces = keys;
+    window.localStorage.setItem(KEY, JSON.stringify(doc));
+  } catch {
+    // Storage unavailable — pinning stays session-local.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // UI theme (V2) — persisted at `ui.theme` inside the EXISTING config document.
 //

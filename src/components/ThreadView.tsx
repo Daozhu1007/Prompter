@@ -32,6 +32,8 @@ type Props = {
   artifactMarkdown: string | null;
   currentQuestion: ClarificationQuestion | null;
   error: LlmErrorInfo | null;
+  /** v0.6: the Ignite (Pre-Agent dispatch) card, rendered after the artifact. */
+  ignite?: ReactNode;
   onSelectOption: (option: ClarificationQuestion["options"][number]) => void;
   onSubmitCustom: (text: string) => void;
   onReshuffle: () => void;
@@ -115,6 +117,7 @@ export function ThreadView({
   artifactMarkdown,
   currentQuestion,
   error,
+  ignite,
   onSelectOption,
   onSubmitCustom,
   onReshuffle,
@@ -225,6 +228,8 @@ export function ThreadView({
           />
         </AssistantEntry>
       )}
+
+      {phase === "done" && artifact && ignite}
 
       {phase === "error" && error && (
         <AssistantEntry>

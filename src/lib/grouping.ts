@@ -1,51 +1,90 @@
+import { DEFAULT_WORKSPACE_LABEL, workspaceDisplayName } from "./harness/workspace";
 import type { StoredSession } from "./schemas";
 
-/**
- * Sidebar history grouping (V5): calendar-day buckets in the user's LOCAL
- * time, labeled Today / Yesterday / Earlier by `updatedAt`. Pure and
- * deterministic — `now` is injected so tests can pin the boundaries.
+/*
+ * Sidebar IA v2 (S7): sessions group under WORKSPACE/PROJECT nodes, replacing
+ * the v0.5 day grouping (time becomes row metadata via formatRelativeTime).
  *
- * DST-safe: "yesterday" is recomputed through startOfDay rather than a raw
- * 24h subtraction, so 23/25-hour days never double-count or skip a bucket.
- * Entries whose updatedAt cannot be parsed land in "Earlier" (conservative:
- * they are at least not from today).
+ * Pure and deterministic. Node key: "default" for sessions without a
+ * workspacePath (never ignited), else the workspace path. Node order:
+ * pinned nodes first (in pin order), then the default node, then custom
+ * workspaces by their most recent session. Sessions inside a node are
+ * newest-first by updatedAt.
  */
 
-export type SessionGroupLabel = "Today" | "Yesterday" | "Earlier";
-
-export type SessionGroup = {
-  label: SessionGroupLabel;
+export type WorkspaceNode = {
+  key: string;
+  label: string;
+  workspacePath: string | null;
+  isDefault: boolean;
+  pinned: boolean;
   sessions: StoredSession[];
 };
 
-function startOfDay(ms: number): number {
-  const date = new Date(ms);
-  date.setHours(0, 0, 0, 0);
-  return date.getTime();
+export function sessionWorkspaceKey(session: StoredSession): string {
+  return session.workspacePath ? `ws:${session.workspacePath}` : "default";
 }
 
 /**
- * Groups the given sessions (expected pre-sorted newest-first) into at most
- * three buckets; empty buckets are dropped, and within-group order follows
- * the input order.
+ * Groups sessions into workspace nodes. `pinned` holds node keys in pin
+ * order; unknown pinned keys produce no node. Newest-first within groups.
  */
-export function groupSessionsByDay(sessions: StoredSession[], now: number): SessionGroup[] {
-  const today = startOfDay(now);
-  const yesterday = startOfDay(today - 24 * 60 * 60 * 1000);
-
-  const groups: SessionGroup[] = [
-    { label: "Today", sessions: [] },
-    { label: "Yesterday", sessions: [] },
-    { label: "Earlier", sessions: [] },
-  ];
+export function groupByWorkspace(sessions: StoredSession[], pinned: string[]): WorkspaceNode[] {
+  const byKey = new Map<string, WorkspaceNode>();
 
   for (const session of sessions) {
-    const parsed = Date.parse(session.updatedAt);
-    const day = Number.isNaN(parsed) ? 0 : startOfDay(parsed);
-    if (day >= today) groups[0].sessions.push(session);
-    else if (day >= yesterday) groups[1].sessions.push(session);
-    else groups[2].sessions.push(session);
+    const key = sessionWorkspaceKey(session);
+    const isDefault = !session.workspacePath;
+    let node = byKey.get(key);
+    if (!node) {
+      node = {
+        key,
+        label: isDefault ? DEFAULT_WORKSPACE_LABEL : workspaceDisplayName(session.workspacePath),
+        workspacePath: session.workspacePath ?? null,
+        isDefault,
+        pinned: false,
+        sessions: [],
+      };
+      byKey.set(key, node);
+    }
+    node.sessions.push(session);
   }
 
-  return groups.filter((group) => group.sessions.length > 0);
+  const nodes = [...byKey.values()];
+  for (const node of nodes) {
+    node.pinned = pinned.includes(node.key);
+    node.sessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  const pinnedNodes = pinned
+    .map((key) => byKey.get(key))
+    .filter((node): node is WorkspaceNode => Boolean(node));
+  const rest = nodes
+    .filter((node) => !node.pinned)
+    .sort((a, b) => {
+      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+      const aLatest = a.sessions[0]?.updatedAt ?? "";
+      const bLatest = b.sessions[0]?.updatedAt ?? "";
+      return bLatest.localeCompare(aLatest);
+    });
+
+  return [...pinnedNodes, ...rest];
+}
+
+/**
+ * Row metadata (S7): compact relative time against the injected `now`.
+ * Deterministic and locale-agnostic (matches the English UI); unparseable
+ * timestamps degrade to an em dash instead of "NaN ago".
+ */
+export function formatRelativeTime(iso: string, now: number): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "—";
+  const seconds = Math.max(0, Math.round((now - parsed) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return `${days}d ago`;
 }

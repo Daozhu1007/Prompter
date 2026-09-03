@@ -1,20 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useSessionMachine } from "@/hooks/useSessionMachine";
 import {
   loadConfig,
+  loadPinnedWorkspaces,
   loadThemePreference,
   saveConfig,
+  savePinnedWorkspaces,
   saveThemePreference,
   type ThemePreference,
 } from "@/lib/config";
+import { getDesktopBridge, type TheaterEventPayload, type TheaterExitPayload } from "@/lib/desktop/bridge";
+import type { HarnessId } from "@/lib/schemas";
+import type { WorkspaceNode } from "@/lib/grouping";
+import type { TheaterEvent } from "@/lib/harness/theater";
+import { workspaceSlug } from "@/lib/harness/workspace";
 import type { LlmConfig } from "@/lib/types";
+import { IgniteCard } from "./IgniteCard";
 import { DetailsDrawer } from "./DetailsDrawer";
 import { IdeaInput } from "./IdeaInput";
 import { SettingsDialog } from "./SettingsDialog";
 import { Sidebar } from "./Sidebar";
 import { StatusPill } from "./StatusPill";
+import { Theater, emptyTheater, MAX_THEATER_EVENTS, type TheaterState } from "./Theater";
 import { ThreadView } from "./ThreadView";
 import { GearIcon, InfoIcon, MenuIcon, MoonIcon, SunIcon } from "./icons";
 
@@ -26,17 +35,85 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [themePref, setThemePref] = useState<ThemePreference>("system");
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
+  const [desktop] = useState(() => getDesktopBridge());
+  const [theaters, setTheaters] = useState<Record<string, TheaterState>>({});
+  const [pinned, setPinned] = useState<string[]>([]);
   const { state, sessions, activeId, thinking, actions } = useSessionMachine(config);
 
   const scrollRef = useRef<HTMLElement>(null);
+  const reconciledRef = useRef(false);
 
   useEffect(() => {
     const stored = loadConfig();
     setConfig(stored);
     setThemePref(loadThemePreference());
+    setPinned(loadPinnedWorkspaces());
     setReady(true);
     if (!stored) setSettingsOpen(true);
   }, []);
+
+  // v0.6 Theater (S4): the desktop bridge pushes harness + file events here.
+  // The web build never subscribes (bridge is null) and stays unchanged.
+  const applyTheaterEvent = useCallback((sessionId: string, event: TheaterEvent) => {
+    setTheaters((current) => {
+      const existing = current[sessionId] ?? emptyTheater();
+      const events = [...existing.events, event];
+      const next: TheaterState = {
+        ...existing,
+        events:
+          events.length > MAX_THEATER_EVENTS
+            ? events.slice(-MAX_THEATER_EVENTS)
+            : events,
+        files:
+          event.kind === "file"
+            ? { ...existing.files, [event.path]: event.change }
+            : existing.files,
+        lastUrl: event.kind === "url" ? event.url : existing.lastUrl,
+      };
+      return { ...current, [sessionId]: next };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!desktop) return;
+    const offEvent = desktop.onTheaterEvent((payload: TheaterEventPayload) =>
+      applyTheaterEvent(payload.sessionId, payload.event),
+    );
+    const offExit = desktop.onTheaterExit((payload: TheaterExitPayload) => {
+      const { sessionId, code } = payload;
+      setTheaters((current) => {
+        const existing = current[sessionId];
+        if (!existing) return current;
+        return {
+          ...current,
+          [sessionId]: { ...existing, running: false, exitCode: code },
+        };
+      });
+      // S6: the run is over — record it, keeping an explicit user Stop.
+      actions.endSessionRun(sessionId);
+    });
+    return () => {
+      offEvent();
+      offExit();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop, applyTheaterEvent]);
+
+  // S6: after an app restart nothing is live — flip persisted "running" to
+  // "interrupted" so the session shows the explicit [Re-ignite] (no
+  // auto-spawn on boot, ever).
+  useEffect(() => {
+    if (!desktop || reconciledRef.current || sessions.length === 0) return;
+    reconciledRef.current = true;
+    void desktop.runningHarnesses().then((live) => {
+      for (const session of sessions) {
+        if (session.run?.status === "running" && !live.includes(session.id)) {
+          actions.interruptSessionRun(session.id);
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop, sessions]);
 
   // Dual theme (V2): the preference resolves to light/dark on <html> —
   // "system" follows the OS live via the media query.
@@ -70,6 +147,59 @@ export default function App() {
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
+  const togglePin = (key: string) => {
+    setPinned((current) => {
+      const next = current.includes(key)
+        ? current.filter((entry) => entry !== key)
+        : [...current, key];
+      savePinnedWorkspaces(next);
+      return next;
+    });
+  };
+
+  const previewUrlFor = (node: WorkspaceNode): string | null => {
+    for (const session of node.sessions) {
+      const url = theaters[session.id]?.lastUrl;
+      if (url) return url;
+    }
+    return null;
+  };
+
+  const activeTheater = activeId ? theaters[activeId] : undefined;
+  const activeSession = activeId ? sessions.find((entry) => entry.id === activeId) : undefined;
+  const busyAnywhere = Object.values(theaters).some((theater) => theater.running);
+
+  const igniteNode: ReactNode =
+    desktop && state.phase === "done" && state.artifact && activeId ? (
+      <IgniteCard
+        desktop={desktop}
+        sessionId={activeId}
+        artifactText={state.artifactMarkdown ?? ""}
+        slug={workspaceSlug(state.originalIdea ?? "")}
+        sessionRun={activeSession?.run ?? null}
+        liveRun={Boolean(activeTheater?.running)}
+        busyAnywhere={busyAnywhere}
+        config={config}
+        sessionWorkspacePath={activeSession?.workspacePath ?? null}
+        onIgnited={(workspacePath, harnessId) => {
+          setTheaters((current) => ({ ...current, [activeId]: emptyTheater() }));
+          actions.setSessionMeta(activeId, {
+            workspacePath,
+            run: { harnessId, status: "running", startedAt: new Date().toISOString() },
+          });
+        }}
+      />
+    ) : null;
+
+  const stopRun = () => {
+    if (!desktop || !activeId) return;
+    const run = activeSession?.run;
+    void desktop.killHarness(activeId);
+    if (run) {
+      actions.setSessionMeta(activeId, { run: { ...run, status: "stopped" } });
+    }
+  };
+
   const saveSettings = (next: LlmConfig) => {
     // saveConfig merges over the raw stored document, so ui.theme (and any
     // other unknown top-level keys) survive untouched.
@@ -87,10 +217,11 @@ export default function App() {
     : "New idea";
 
   return (
-    <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
+    <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}${activeTheater ? " theater-open" : ""}`}>
       <Sidebar
         sessions={sessions}
         activeId={activeId}
+        pinned={pinned}
         onNew={() => {
           setSidebarOpen(false);
           actions.goHome();
@@ -100,6 +231,10 @@ export default function App() {
           actions.openSession(id);
         }}
         onDelete={actions.deleteSession}
+        onTogglePin={togglePin}
+        onOpenFolder={(path) => desktop?.openPath(path)}
+        onOpenPreview={(sessionId, url) => desktop?.openPreview(sessionId, url)}
+        previewUrlFor={previewUrlFor}
       />
       <button
         type="button"
@@ -195,10 +330,24 @@ export default function App() {
               onRecompile={actions.recompile}
               onNewSession={actions.reset}
               onRetry={actions.retry}
+              ignite={igniteNode}
             />
           )}
         </main>
       </div>
+
+      {activeTheater && (
+        <Theater
+          state={activeTheater}
+          workspacePath={activeSession?.workspacePath ?? null}
+          desktopAvailable={Boolean(desktop)}
+          onStop={stopRun}
+          onOpenPreview={(url) => activeId && desktop?.openPreview(activeId, url)}
+          onOpenFolder={() =>
+            activeSession?.workspacePath && desktop?.openPath(activeSession.workspacePath)
+          }
+        />
+      )}
 
       {detailsOpen && <DetailsDrawer intent={state.intent} onClose={() => setDetailsOpen(false)} />}
 

@@ -19,11 +19,14 @@ import {
   normalizeArtifactResult,
   normalizeQuestionResult,
 } from "@/lib/schemas";
-import type { SessionsStore, StoredSession } from "@/lib/schemas";
+import type { SessionsStore, StoredSession, SessionRun } from "@/lib/schemas";
 import {
+  endSessionRun as endSessionRunInStore,
+  interruptSessionRun as interruptSessionRunInStore,
   isMeaningfulSession,
   loadSessionsStore,
   newSessionId,
+  patchSessionMeta as patchSessionMetaInStore,
   removeSession,
   saveSessionsStore,
   upsertSession,
@@ -353,6 +356,30 @@ export function useSessionMachine(config: LlmConfig | null) {
       },
       /** Back to the "New Idea" home view without deleting any history. */
       goHome,
+      /**
+       * v0.6 (S2/S6): attach the workspace anchor / run bookkeeping to a
+       * stored session without touching its state machine.
+       */
+      setSessionMeta: (id: string, patch: { workspacePath?: string; run?: SessionRun }) => {
+        const { store } = loadSessionsStore();
+        const next = patchSessionMetaInStore(store, id, patch);
+        saveSessionsStore(next);
+        setSessions(next.sessions);
+      },
+      /** v0.6 (S6): record a run's natural exit; an explicit Stop is kept. */
+      endSessionRun: (id: string) => {
+        const { store } = loadSessionsStore();
+        const next = endSessionRunInStore(store, id, new Date().toISOString());
+        saveSessionsStore(next);
+        setSessions(next.sessions);
+      },
+      /** v0.6 (S6): stale "running" after a restart → explicit [Re-ignite]. */
+      interruptSessionRun: (id: string) => {
+        const { store } = loadSessionsStore();
+        const next = interruptSessionRunInStore(store, id);
+        saveSessionsStore(next);
+        setSessions(next.sessions);
+      },
       selectOption: (option: { id: string; label: string; description?: string }) =>
         dispatch({
           type: "answer",
