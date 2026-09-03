@@ -73,6 +73,24 @@ export function resolveReasoningEffort(config: LlmConfig | null): "low" | "high"
   return raw === "low" || raw === "high" || raw === "max" ? raw : null;
 }
 
+/**
+ * Vision capability (v0.5, F4): openai/anthropic are capable by default and
+ * mock is capable; the openai-compatible provider needs the explicit
+ * user-visible toggle ("Model supports images", default off) because
+ * compatibility endpoints vary wildly in what they accept.
+ */
+export function resolveVisionCapability(config: LlmConfig | null): boolean {
+  if (!config) return false;
+  switch (config.provider) {
+    case "openai":
+    case "anthropic":
+    case "mock":
+      return true;
+    case "openai-compatible":
+      return config.supportsImages === true;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // UI theme (V2) — persisted at `ui.theme` inside the EXISTING config document.
 //

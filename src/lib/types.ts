@@ -7,6 +7,7 @@ import type {
   intentSchema,
   operationKindSchema,
   phaseSchema,
+  sourceRefSchema,
   testConnectionPayloadSchema,
   updateIntentPayloadSchema,
   llmConfigSchema,
@@ -23,6 +24,7 @@ export type IntentState = z.infer<typeof intentSchema>;
 export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
 export type AgentReadyArtifact = z.infer<typeof agentReadyArtifactSchema>;
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
+export type SourceRef = z.infer<typeof sourceRefSchema>;
 
 /** Operations of the LLM layer. The mock provider implements the same contract. */
 export type OperationPayload = {
@@ -34,7 +36,7 @@ export type OperationPayload = {
 };
 
 export type OperationResultMap = {
-  analyzeIdea: { intent: IntentState; gaps: GapAssessment };
+  analyzeIdea: { intent: IntentState; gaps: GapAssessment; sources?: SourceRef[] };
   generateQuestion: { question: import("./schemas").ClarificationQuestion };
   updateIntent: { intent: IntentState; gaps: GapAssessment };
   compileArtifact: { artifact: AgentReadyArtifact };
@@ -46,6 +48,7 @@ export function emptySession(): SessionState {
     phase: "idle",
     attempt: 0,
     originalIdea: null,
+    sources: [],
     intent: null,
     currentQuestion: null,
     pendingAnswer: null,

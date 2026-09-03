@@ -398,8 +398,7 @@ describe("tokenize", () => {
   });
 });
 
-describe("long-sentence rephrase dedup (v0.3 patch)", () => {
-  // The v0.2.5 failure: the same Remaining Uncertainty restated in different
+describe("long-sentence rephrase dedup (v0.3 patch)", () => {  // The v0.2.5 failure: the same Remaining Uncertainty restated in different
   // words — strict Jaccard is diluted by paraphrase filler (0.43 here) while
   // the content vocabulary is nearly identical.
   const cathodeStable =
@@ -471,5 +470,93 @@ describe("long-sentence rephrase dedup (v0.3 patch)", () => {
       intent,
     );
     expect(reconciled.expertDefaults.map((d) => d.statement)).toEqual([markdownExport]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v0.5 — Sources as an INFORMATIONAL "cited background" provenance class (F3/F6)
+// ---------------------------------------------------------------------------
+
+import { AUTHORITY_SOURCES_CLAUSE } from "@/lib/compiler/render";
+import type { SourceRef } from "@/lib/schemas";
+
+const sourcesFixture: SourceRef[] = [
+  {
+    id: "url-1",
+    kind: "url",
+    label: "https://github.com/owner/repo",
+    status: "ok",
+    note: "The repo README describes a CLI-first workflow.",
+  },
+  {
+    id: "url-2",
+    kind: "url",
+    label: "https://dead.example.com",
+    status: "failed",
+    reason: "The link returned HTTP 404.",
+  },
+  { id: "img-1", kind: "image", label: "shot-1.png", status: "ok", note: "A dashboard mockup." },
+];
+
+describe("renderArtifact — Sources (cited background) section (v0.5, F3)", () => {
+  it("renders every source with its [n] id, label and note — failed ones stay honest", () => {
+    const markdown = renderArtifact(artifact({}), sourcesFixture);
+    expect(markdown).toContain("## Sources (cited background)");
+    expect(markdown).toContain(
+      "- [1] https://github.com/owner/repo — The repo README describes a CLI-first workflow.",
+    );
+    expect(markdown).toContain("- [2] https://dead.example.com — The link returned HTTP 404.");
+    expect(markdown).toContain("- [3] shot-1.png — A dashboard mockup.");
+  });
+
+  it("appends the authority-protocol clause about cited background only when sources exist", () => {
+    const withoutSources = renderArtifact(artifact({}));
+    expect(withoutSources).not.toContain(AUTHORITY_SOURCES_CLAUSE);
+
+    const withSources = renderArtifact(artifact({}), sourcesFixture);
+    expect(withSources).toContain(`**Authority protocol:** ${AUTHORITY_PROTOCOL_LINE}`);
+    expect(withSources).toContain(AUTHORITY_SOURCES_CLAUSE);
+  });
+
+  it("keeps the two-normative-class invariant: sources are NOT a normative class", () => {
+    const markdown = renderArtifact(
+      artifact({
+        requirements: ["Organize materials by course"],
+        expertDefaults: [expertDefault({})],
+      }),
+      sourcesFixture,
+    );
+    // Exactly the two normative classes, unchanged.
+    expect(markdown).toContain("## Requirements (user-confirmed)");
+    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    expect(markdown).not.toContain("## Assumptions");
+    expect(markdown).not.toContain("(cited requirement)");
+    // The Sources section is informational and comes last.
+    const sourcesIndex = markdown.indexOf("## Sources (cited background)");
+    expect(sourcesIndex).toBeGreaterThan(markdown.indexOf("## Expert Recommendations"));
+    expect(sourcesIndex).toBeGreaterThan(markdown.indexOf("## Remaining Uncertainty"));
+  });
+
+  it("user-confirmed sections contain no source-derived lines", () => {
+    // The model tried to sneak a requirement that only traces to a source
+    // note, not to anything the user established → reconcile must demote it.
+    const reconciled = reconcileArtifact(
+      artifact({
+        requirements: ["Organize materials by course", "Adopt a CLI-first workflow per the README"],
+      }),
+      { ...emptyIntent(), requirements: ["Organize materials by course"] },
+    );
+    expect(reconciled.requirements).toEqual(["Organize materials by course"]);
+    expect(reconciled.expertDefaults.map((d) => d.statement)).toContain(
+      "Adopt a CLI-first workflow per the README",
+    );
+    // And the rendered artifact shows the source-derived line ONLY in the
+    // marked recommendation context, never as user-confirmed.
+    const markdown = renderArtifact(reconciled, sourcesFixture);
+    const confirmedSection = markdown.slice(
+      markdown.indexOf("## Requirements (user-confirmed)"),
+      markdown.indexOf("## Expert Recommendations"),
+    );
+    expect(confirmedSection).not.toContain("CLI-first");
   });
 });

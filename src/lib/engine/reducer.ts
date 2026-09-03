@@ -15,6 +15,7 @@ import type {
   OperationKind,
   Phase,
   SessionState,
+  SourceRef,
   UserAnswer,
 } from "../schemas";
 
@@ -35,8 +36,8 @@ import type {
 
 export type SessionAction =
   | { type: "rehydrate"; state: SessionState }
-  | { type: "start"; idea: string }
-  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap }
+  | { type: "start"; idea: string; sources?: SourceRef[]; notice?: string }
+  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap; sources?: SourceRef[]; notice?: string }
   | { type: "questionOk"; question: ClarificationQuestion }
   | { type: "answer"; answer: UserAnswer }
   | { type: "updateOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap }
@@ -197,6 +198,11 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     case "start": {
       const next = emptySession();
       next.originalIdea = action.idea.trim();
+      // v0.5: initial source refs (attachments visible in the thread right
+      // away); the analyze result replaces them with refined refs+notes. A
+      // vision-incapable provider leaves a visible notice but never blocks.
+      next.sources = action.sources ?? [];
+      next.notice = action.notice ?? null;
       return enterAsync(next, "analyzing");
     }
 
@@ -206,6 +212,9 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         ...state,
         intent: action.intent,
         gapAssessment: action.gaps,
+        // Refined refs (fetch status + per-source notes) replace the initial ones.
+        sources: action.sources ?? state.sources,
+        notice: action.notice ?? state.notice,
       };
       const cap = action.cap ?? DEFAULT_QUESTION_CAP;
       return decideNextAfterGaps(action.gaps, state.history.length, cap) === "ask"

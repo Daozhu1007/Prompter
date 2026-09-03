@@ -1,7 +1,9 @@
 import { ARTIFACT_SCHEMA_VERSION } from "../constants";
 import { fallbackObjective } from "../compiler/reconcile";
+import { buildSourceRefs } from "../sources/refs";
 import { emptyIntent } from "../schemas";
 import type { OperationKind, OperationPayload, OperationResultMap } from "../types";
+import type { FetchSourceResult, SourceFetcher } from "../sources/fetcher";
 
 /*
  * Operation-level mock provider: implements the same four operations as the
@@ -128,6 +130,35 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Scripted source fetcher for the mock provider (v0.5): deterministic, no
+ * network. Any url whose label contains "dead" (or that is not a valid
+ * http/https URL) fails, everything else yields canned README-ish text — so
+ * the GUI can exercise both the ok and the failed SourceRef paths.
+ */
+export const mockFetchSource: SourceFetcher = async (url: string): Promise<FetchSourceResult> => {
+  await sleep(120);
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, reason: "Only http(s) links can be read." };
+    }
+  } catch {
+    return { ok: false, reason: "The link is not a valid URL." };
+  }
+  if (/dead|broken|fail/i.test(url)) {
+    return { ok: false, reason: "Mock fetch: the scripted upstream is unreachable." };
+  }
+  return {
+    ok: true,
+    text:
+      `Mock fetched content for ${url}.\n` +
+      "Overview: this scripted source describes the project's purpose, main features, and setup steps. " +
+      "It mentions a goal, a couple of constraints, and pointers to the documentation.",
+    finalUrl: url,
+  };
+};
+
 function firstSentence(idea: string): string {
   const match = idea.match(/^[^.!?]*[.!?]/);
   return (match ? match[0] : idea).trim();
@@ -153,13 +184,35 @@ export async function runMockOperation<K extends OperationKind>(
 
   switch (operation) {
     case "analyzeIdea": {
-      const { idea } = payload as OperationPayload["analyzeIdea"];
+      const { idea, images, sources } = payload as OperationPayload["analyzeIdea"];
       const intent = emptyIntent();
       intent.goal = firstSentence(idea.trim()) || idea.trim();
       intent.unresolvedQuestions = GAP_LIBRARY.map((entry) => entry.gap);
       const sufficientlyClear = idea.trim().split(/\s+/).length >= 50;
       if (sufficientlyClear) intent.unresolvedQuestions = [];
       const remainingGaps = sufficientlyClear ? [] : intent.unresolvedQuestions.slice();
+
+      // v0.5 scripted provenance: every url source gets a note from its
+      // scripted fetch outcome; every image source gets the scripted vision
+      // note. buildSourceRefs applies the same never-invent rules as the
+      // real path (failed sources keep the failure reason verbatim).
+      const sourceNotes = (sources ?? []).map((source) => {
+        if (source.kind === "image") {
+          const count = images?.length ?? 0;
+          return {
+            id: source.id,
+            note: `Mock observed ${count} image(s); this is "${source.label}".`,
+          };
+        }
+        return {
+          id: source.id,
+          note: source.failure
+            ? source.failure
+            : `Mock: reviewed the fetched content of ${source.label} — key points recorded as cited background.`,
+        };
+      });
+      const sourceRefs = buildSourceRefs(sources, images, sourceNotes);
+
       return {
         intent,
         gaps: {
@@ -171,6 +224,7 @@ export async function runMockOperation<K extends OperationKind>(
             ? "Mock: the idea is detailed enough to compile."
             : "Mock: several high-impact unknowns remain.",
         },
+        ...(sourceRefs.length > 0 ? { sources: sourceRefs } : {}),
       } as OperationResultMap[K];
     }
 

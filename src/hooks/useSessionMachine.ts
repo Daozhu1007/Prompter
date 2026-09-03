@@ -1,10 +1,19 @@
 "use client";
 
 import { useEffect, useReducer, useRef, useState } from "react";
-import { resolveQuestionCap } from "@/lib/config";
+import { resolveQuestionCap, resolveVisionCapability } from "@/lib/config";
+import { VISION_OFF_NOTICE } from "@/lib/constants";
 import { renderArtifact } from "@/lib/compiler/render";
 import { prepareRestore, sessionReducer, type SessionAction } from "@/lib/engine/reducer";
 import { callLlmStream, LlmError } from "@/lib/llm/client";
+import { blobToDataUrl } from "@/lib/sources/imageUtils";
+import { deleteIdeaImages, getIdeaImage } from "@/lib/sources/imageStore";
+import {
+  initialSourceRefs,
+  selectAnalyzeImageIds,
+  sourceNotesForCompile,
+  type IdeaAttachment,
+} from "@/lib/sources/refs";
 import {
   normalizeAnalysisResult,
   normalizeArtifactResult,
@@ -20,7 +29,7 @@ import {
   upsertSession,
 } from "@/lib/persistence/storage";
 import { emptySession } from "@/lib/types";
-import type { LlmConfig, OperationKind, Phase } from "@/lib/types";
+import type { LlmConfig, OperationKind, Phase, SourceRef } from "@/lib/types";
 
 const OPERATION_FOR_PHASE: Partial<Record<Phase, OperationKind>> = {
   analyzing: "analyzeIdea",
@@ -35,6 +44,17 @@ const PHASE_TO_RETRY: Partial<Record<Phase, Phase>> = {
   updatingIntent: "updatingIntent",
   compiling: "compiling",
 };
+
+/** F5: one visible notice when url sources could not be read; never blocking. */
+function fetchFailureNotice(sources: SourceRef[] | undefined): string | undefined {
+  const failedUrls = (sources ?? []).filter((s) => s.kind === "url" && s.status === "failed");
+  if (failedUrls.length === 0) return undefined;
+  if (failedUrls.length === 1) {
+    return `One linked source could not be read — ${failedUrls[0].label}: ${failedUrls[0].reason ?? "unavailable"}. The run continued without it.`;
+  }
+  const labels = failedUrls.map((s) => s.label).join(", ");
+  return `${failedUrls.length} linked sources could not be read (${labels}). The run continued without them.`;
+}
 
 /**
  * Runs the clarification state machine across a persistent session history:
@@ -115,9 +135,26 @@ export function useSessionMachine(config: LlmConfig | null) {
         switch (phase) {
           case "analyzing": {
             if (!state.originalIdea) throw new Error("Missing original idea.");
+            // v0.5 (F2/F4): image bytes load from IndexedDB by ref id and
+            // ride as data URLs; a vision-incapable provider (or a missing
+            // blob) simply sends no image — never blocks the start.
+            const imageIds = selectAnalyzeImageIds(state.sources, resolveVisionCapability(config));
+            const images: string[] = [];
+            for (const id of imageIds) {
+              const blob = await getIdeaImage(id);
+              if (blob) images.push(await blobToDataUrl(blob));
+            }
             const result = await callLlmStream(
               "analyzeIdea",
-              { idea: state.originalIdea },
+              {
+                idea: state.originalIdea,
+                ...(state.sources.length > 0
+                  ? {
+                      sources: state.sources.map(({ id, kind, label }) => ({ id, kind, label })),
+                    }
+                  : {}),
+                ...(images.length > 0 ? { images } : {}),
+              },
               config,
               {
                 onReasoning: (delta) => {
@@ -127,6 +164,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               },
             );
             const normalized = normalizeAnalysisResult(result);
+            const sources = (result as { sources?: SourceRef[] }).sources;
             if (!cancelled) {
               dispatch({
                 type: "analysisOk",
@@ -135,6 +173,11 @@ export function useSessionMachine(config: LlmConfig | null) {
                 // Cap resolution at decision time (C1): the currently
                 // configured cap rides with the result into the reducer.
                 cap: resolveQuestionCap(config),
+                sources,
+                // F5: a failed url fetch leaves a visible notice; the loop
+                // continues without that source. (Image-vision failures
+                // already carry the start-time vision notice.)
+                notice: fetchFailureNotice(sources),
               });
             }
             break;
@@ -202,12 +245,16 @@ export function useSessionMachine(config: LlmConfig | null) {
             // C5: the compile payload carries the current gap assessment (so
             // Expert Defaults target judged-uncovered dimensions) and the
             // original idea (D3-consistent objective fallback in reconcile).
+            // v0.5: cited-background source NOTES so a rationale may cite a
+            // source — never raw fetched text.
+            const sourceNotes = sourceNotesForCompile(state.sources);
             const result = await callLlmStream(
               "compileArtifact",
               {
                 intent: state.intent,
                 gaps: state.gapAssessment,
                 originalIdea: state.originalIdea,
+                ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
               {
@@ -218,7 +265,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               },
             );
             const artifact = normalizeArtifactResult(result);
-            const markdown = renderArtifact(artifact);
+            const markdown = renderArtifact(artifact, state.sources);
             if (!cancelled) dispatch({ type: "compileOk", artifact, markdown });
             break;
           }
@@ -258,11 +305,20 @@ export function useSessionMachine(config: LlmConfig | null) {
     thinking,
     actions: {
       /** Starts a NEW session from the home view; it appears in the sidebar. */
-      start: (idea: string) => {
+      start: (idea: string, attachments: IdeaAttachment[] = []) => {
+        // v0.5 (F4): images on a vision-incapable provider start as failed
+        // refs with a visible notice — the run proceeds TEXT-ONLY.
+        const visionCapable = resolveVisionCapability(config);
+        const hasImages = attachments.some((attachment) => attachment.kind === "image");
         setActiveId(newSessionId());
         setRunEpoch((epoch) => epoch + 1);
         setThinking("");
-        dispatch({ type: "start", idea });
+        dispatch({
+          type: "start",
+          idea,
+          sources: initialSourceRefs(attachments, visionCapable),
+          notice: hasImages && !visionCapable ? VISION_OFF_NOTICE : undefined,
+        });
       },
       /** Opens a history entry; an interrupted transient phase self-heals. */
       openSession: (id: string) => {
@@ -279,6 +335,17 @@ export function useSessionMachine(config: LlmConfig | null) {
       },
       deleteSession: (id: string) => {
         const { store } = loadSessionsStore();
+        // v0.5 (F2): deleting a session deletes its image blobs — refs live
+        // in the store entry; bytes live in IndexedDB keyed by ref id.
+        const entry = store.sessions.find((session) => session.id === id);
+        if (entry) {
+          const imageIds = (entry.state.sources ?? [])
+            .filter((source) => source.kind === "image")
+            .map((source) => source.id);
+          void deleteIdeaImages(imageIds).catch(() => {
+            // Best-effort cleanup — the session is removed regardless.
+          });
+        }
         const next = removeSession(store, id);
         saveSessionsStore(next);
         setSessions(next.sessions);

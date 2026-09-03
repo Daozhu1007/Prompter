@@ -282,3 +282,67 @@ describe("streaming over a DeepSeek-style upstream (openai-compatible)", () => {
     expect(requests.every((r) => r.stream !== true)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// v0.5 — image parts over the wire (F2/F4): analyze payloads with images ride
+// as user-message parts; text-only payloads stay plain string prompts. The
+// reasoning stream keeps flowing with image parts present.
+// ---------------------------------------------------------------------------
+
+describe("analyze payload with image parts (v0.5)", () => {
+  it("sends image parts after the text prompt and keeps streaming reasoning", async () => {
+    requests = [];
+    contentChunks = [VALID_FENCED_JSON];
+    const deltas: string[] = [];
+
+    await runLlmOperationStream(
+      "analyzeIdea",
+      {
+        idea: IDEA,
+        images: ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"],
+        sources: [
+          { id: "i1", kind: "image", label: "shot-1.png" },
+          { id: "i2", kind: "image", label: "shot-2.png" },
+        ],
+      },
+      fakeConfig(),
+      undefined,
+      { onReasoning: (delta) => deltas.push(delta) },
+    );
+
+    expect(requests).toHaveLength(1);
+    const userMessage = requests[0].messages.find((m) => m.role === "user");
+    const content = userMessage?.content;
+    expect(Array.isArray(content)).toBe(true);
+    const parts = content as Array<{ type?: string; text?: string; image_url?: { url?: string } }>;
+    expect(parts[0].type).toBe("text");
+    expect(String(parts[0].text)).toContain("required JSON schema");
+    // The openai-compatible adapter serializes SDK image parts into the
+    // OpenAI wire format ({ type: "image_url", image_url: { url } }).
+    const imageParts = parts.filter(
+      (p) =>
+        p.type === "image" ||
+        (p.type === "image_url" && typeof p.image_url?.url === "string"),
+    );
+    expect(imageParts).toHaveLength(2);
+    expect(JSON.stringify(imageParts)).toContain("data:image/jpeg;base64,AAA");
+    // The reasoning stream still renders while image parts are present.
+    expect(deltas.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps a text-only payload as a plain string prompt (no image parts)", async () => {
+    requests = [];
+    contentChunks = [VALID_FENCED_JSON];
+
+    await runLlmOperationStream(
+      "analyzeIdea",
+      { idea: IDEA }, // no images — vision off / no attachments
+      fakeConfig(),
+    );
+
+    expect(requests).toHaveLength(1);
+    const userMessage = requests[0].messages.find((m) => m.role === "user");
+    expect(typeof userMessage?.content).toBe("string");
+    expect(JSON.stringify(requests[0])).not.toContain("image_url");
+  });
+});

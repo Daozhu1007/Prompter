@@ -1,4 +1,4 @@
-import { generateObject, generateText, NoObjectGeneratedError, type LanguageModel } from "ai";
+import { generateObject, generateText, NoObjectGeneratedError, type LanguageModel, type ModelMessage } from "ai";
 import { z } from "zod";
 import { reconcileArtifact } from "../compiler/reconcile";
 import {
@@ -9,9 +9,11 @@ import {
   wireArtifactResultSchema,
   wireQuestionResultSchema,
 } from "../schemas";
+import { fetchSource, resolveAnalyzeSources, type SourceFetcher } from "../sources/fetcher";
+import { buildSourceRefs } from "../sources/refs";
 import type { LlmConfig, OperationKind, OperationPayload, OperationResultMap } from "../types";
 import { resolveModel } from "./provider";
-import { runMockOperation } from "./mock";
+import { runMockOperation, mockFetchSource } from "./mock";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
 import { INTENT_ANALYSIS_SYSTEM, buildIntentAnalysisPrompt } from "./prompts/intent-analysis";
 import { INTENT_UPDATE_SYSTEM, buildIntentUpdatePrompt } from "./prompts/intent-update";
@@ -33,6 +35,45 @@ export const TEST_CONNECTION_TIMEOUT_MS = 30_000;
 /** Overrides for tests; production callers use the defaults. */
 export interface LlmOperationOptions {
   upstreamTimeoutMs?: number;
+  /** Test hook: replaces the server-side source fetcher (fake upstream). */
+  sourceFetcher?: SourceFetcher;
+}
+
+/** The fetcher matching the provider: scripted for mock, real otherwise. */
+function sourceFetcherFor(config: LlmConfig, options?: { sourceFetcher?: SourceFetcher }): SourceFetcher {
+  return options?.sourceFetcher ?? (config.provider === "mock" ? mockFetchSource : fetchSource);
+}
+
+/**
+ * A user message whose content is always a part array: one text part (the
+ * full prompt) plus optional image parts (v0.5, F2). Deliberately narrower
+ * than the AI SDK's UserModelMessage so the repair rewrite of the text part
+ * typechecks without casts.
+ */
+export interface ImagePromptMessage {
+  role: "user";
+  content: Array<{ type: "text"; text: string } | { type: "image"; image: string }>;
+}
+
+/**
+ * Image parts ride as a separate user-message part AFTER the full text prompt
+ * (v0.5, F2/F4) — only callers that resolved the payload's images pass them;
+ * undefined keeps the plain string-prompt path for text-only runs.
+ */
+export function buildMessagesWithImages(
+  prompt: string,
+  images: readonly string[] | null | undefined,
+): ImagePromptMessage[] | undefined {
+  if (!images || images.length === 0) return undefined;
+  return [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: prompt },
+        ...images.map((image) => ({ type: "image" as const, image })),
+      ],
+    },
+  ];
 }
 
 export async function runLlmOperation<K extends OperationKind>(
@@ -42,8 +83,18 @@ export async function runLlmOperation<K extends OperationKind>(
   signal?: AbortSignal,
   options?: LlmOperationOptions,
 ): Promise<OperationResultMap[K]> {
+  // v0.5: user-supplied url sources are fetched server-side BEFORE any
+  // provider branch (mock included) — failures become payload.failure refs
+  // and never block the loop (F5).
+  const resolved =
+    operation === "analyzeIdea"
+      ? ((await resolveAnalyzeSources(
+          payload as OperationPayload["analyzeIdea"],
+          sourceFetcherFor(config, options),
+        )) as OperationPayload[K])
+      : payload;
   if (config.provider === "mock") {
-    return runMockOperation(operation, payload) as Promise<OperationResultMap[K]>;
+    return runMockOperation(operation, resolved) as Promise<OperationResultMap[K]>;
   }
   const timeoutMs =
     options?.upstreamTimeoutMs ??
@@ -52,7 +103,7 @@ export async function runLlmOperation<K extends OperationKind>(
   const upstream = signal ? AbortSignal.any([signal, budget]) : budget;
   const result = await runRealOperation(
     operation,
-    payload as OperationPayload[OperationKind],
+    resolved as OperationPayload[OperationKind],
     config,
     upstream,
   );
@@ -121,7 +172,18 @@ export function finalizeOperationResult(
   payload: OperationPayload[OperationKind],
 ): unknown {
   switch (operation) {
-    case "analyzeIdea":
+    case "analyzeIdea": {
+      const input = payload as OperationPayload["analyzeIdea"];
+      const normalized = normalizeAnalysisResult(object);
+      // v0.5 (F3): merge the model's sourceNotes into the user's refs. The
+      // envelope stays { intent, gaps } plus `sources` only when present.
+      const sources = buildSourceRefs(input.sources, input.images, normalized.sourceNotes);
+      return {
+        intent: normalized.intent,
+        gaps: normalized.gaps,
+        ...(sources.length > 0 ? { sources } : {}),
+      };
+    }
     case "updateIntent":
       return normalizeAnalysisResult(object);
     case "generateQuestion":
@@ -156,11 +218,18 @@ async function runRealOperation(
     case "generateQuestion":
     case "updateIntent":
     case "compileArtifact": {
+      const prompt = buildOperationPrompt(operation, payload);
+      // v0.5 (F2): images travel as message parts with the analyze call only.
+      const images =
+        operation === "analyzeIdea"
+          ? (payload as OperationPayload["analyzeIdea"]).images
+          : undefined;
       const object = await generateWithRepair({
         model,
         schema: wireSchemaFor(operation),
         system: systemPromptFor(operation),
-        prompt: buildOperationPrompt(operation, payload),
+        prompt,
+        messages: buildMessagesWithImages(prompt, images),
         includeSchemaInPrompt,
         signal,
       });
@@ -247,23 +316,41 @@ async function generateWithRepair(options: {
   schema: z.ZodTypeAny;
   system: string;
   prompt: string;
+  /** Set when images ride along (analyzeIdea, vision-capable). */
+  messages?: ImagePromptMessage[];
   includeSchemaInPrompt: boolean;
   signal?: AbortSignal;
 }): Promise<unknown> {
   const prompt = options.includeSchemaInPrompt
     ? options.prompt + schemaPromptSuffix(options.schema)
     : options.prompt;
+  // With image parts, the (possibly repair-rewritten) prompt must stay in the
+  // SAME first text part so the schema suffix remains adjacent to the
+  // instructions; the image parts ride along unchanged.
+  const messagesFor = (text: string): ImagePromptMessage[] | undefined =>
+    options.messages?.map((message, index) =>
+      index === 0
+        ? {
+            role: "user" as const,
+            content: message.content.map((part) =>
+              part.type === "text" ? { ...part, text } : part,
+            ),
+          }
+        : message,
+    );
 
-  const doCall = (currentPrompt: string) =>
-    generateObject({
+  const doCall = (currentPrompt: string) => {
+    const messages = messagesFor(currentPrompt);
+    return generateObject({
       model: options.model,
       schema: options.schema,
       system: options.system,
-      prompt: currentPrompt,
+      ...(messages ? { messages } : { prompt: currentPrompt }),
       maxRetries: 1,
       abortSignal: options.signal,
       experimental_repairText: extractJsonRepair,
     }).then((r) => r.object);
+  };
 
   try {
     return await doCall(prompt);

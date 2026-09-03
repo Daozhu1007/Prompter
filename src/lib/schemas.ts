@@ -270,12 +270,37 @@ export function normalizeAgentReadyArtifact(
 }
 
 // ---------------------------------------------------------------------------
+// Sources — informational "cited background" provenance class (v0.5, F3)
+// ---------------------------------------------------------------------------
+
+/**
+ * A user-supplied input source (attached image or pasted link). The two
+ * NORMATIVE provenance classes (user-confirmed / Prompter-recommended) are
+ * unchanged; sources are cited background only: rendered in a "Sources
+ * (cited background)" section, citable in Expert-Default rationales, never
+ * presented as user-established requirements.
+ */
+export const sourceRefSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["image", "url"]),
+  label: z.string(),
+  status: z.enum(["ok", "failed"]),
+  reason: z.string().optional(),
+  note: z.string().optional(),
+});
+
+export type SourceRef = z.infer<typeof sourceRefSchema>;
+
+// ---------------------------------------------------------------------------
 // Operation result envelopes (what /api/llm returns per operation)
 // ---------------------------------------------------------------------------
 
 export const wireAnalysisResultSchema = z.object({
   intent: wireIntentSchema,
   gaps: wireGapAssessmentSchema,
+  // v0.5: the model's extracted summary per source id. Optional — a model
+  // that omits it just loses the per-source notes (fallbacks apply).
+  sourceNotes: z.array(z.object({ id: z.string(), note: z.string() })).nullish(),
 });
 
 export const wireQuestionResultSchema = z.object({
@@ -286,11 +311,19 @@ export const wireArtifactResultSchema = z.object({
   artifact: wireAgentReadyArtifactSchema,
 });
 
-export function normalizeAnalysisResult(raw: unknown): { intent: IntentState; gaps: GapAssessment } {
+export function normalizeAnalysisResult(raw: unknown): {
+  intent: IntentState;
+  gaps: GapAssessment;
+  /** v0.5: model-extracted per-source notes (cited background); may be []. */
+  sourceNotes: Array<{ id: string; note: string }>;
+} {
   const parsed = wireAnalysisResultSchema.parse(raw);
   return {
     intent: normalizeIntent(parsed.intent),
     gaps: normalizeGapAssessment(parsed.gaps),
+    sourceNotes: (parsed.sourceNotes ?? [])
+      .filter((note) => note.id.trim().length > 0 && note.note.trim().length > 0)
+      .map((note) => ({ id: note.id, note: note.note })),
   };
 }
 
@@ -363,6 +396,10 @@ export const sessionSchema = z.object({
   phase: phaseSchema,
   attempt: z.number(),
   originalIdea: z.string().nullable(),
+  // v0.5: cited-background source refs. Refs+notes only — raw fetched text
+  // and image bytes are NEVER persisted here (bytes live in IndexedDB keyed
+  // by ref id). Defaults keep pre-v0.5 sessions loading unchanged.
+  sources: z.array(sourceRefSchema).default([]),
   intent: intentSchema.nullable(),
   currentQuestion: clarificationQuestionSchema.nullable(),
   pendingAnswer: userAnswerSchema.nullable(),
@@ -441,6 +478,13 @@ export const llmConfigSchema = z.object({
    */
   thinkingMode: z.unknown().optional(),
   reasoningEffort: z.unknown().optional(),
+  /**
+   * Vision toggle (v0.5, F4) — openai-compatible only, user-visible in
+   * Settings ("Model supports images", default off). Lenient like the other
+   * extra fields: resolveVisionCapability() maps anything but `true` to
+   * "not capable", and openai/anthropic/mock are capable regardless.
+   */
+  supportsImages: z.unknown().optional(),
 });
 
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
@@ -449,8 +493,27 @@ export type LlmConfig = z.infer<typeof llmConfigSchema>;
 // API request payloads
 // ---------------------------------------------------------------------------
 
+/**
+ * analyzeIdea payload (v0.5): `images` are JPEG data URLs (≤ MAX_IDEA_IMAGES,
+ * client-downscaled — attach-time budget keeps the combined payload small).
+ * `sources` are user-supplied refs; the server fetches url refs (text lands
+ * in `text`, failures in `failure` — both filled server-side, the client
+ * never sends them) before the model sees the prompt.
+ */
 export const analyzeIdeaPayloadSchema = z.object({
   idea: z.string().min(1).max(8000),
+  images: z.array(z.string()).max(3).nullish(),
+  sources: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(["image", "url"]),
+        label: z.string(),
+        text: z.string().nullish(),
+        failure: z.string().nullish(),
+      }),
+    )
+    .nullish(),
 });
 
 export const generateQuestionPayloadSchema = z.object({
@@ -476,6 +539,11 @@ export const compileArtifactPayloadSchema = z.object({
   intent: intentSchema,
   gaps: gapAssessmentSchema.nullish(),
   originalIdea: z.string().nullish(),
+  // v0.5: cited-background source NOTES only (never raw fetched text) so an
+  // Expert-Default rationale may cite a source ("per README [1]").
+  sources: z
+    .array(z.object({ id: z.string(), label: z.string(), note: z.string() }))
+    .nullish(),
 });
 
 export const testConnectionPayloadSchema = z.object({}).optional();

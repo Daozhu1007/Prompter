@@ -1,6 +1,8 @@
-import { NoObjectGeneratedError, streamText } from "ai";
+import { NoObjectGeneratedError, streamText, type ModelMessage } from "ai";
 import type { LlmConfig, OperationKind, OperationPayload } from "../types";
+import { fetchSource, resolveAnalyzeSources, type SourceFetcher } from "../sources/fetcher";
 import {
+  buildMessagesWithImages,
   buildOperationPrompt,
   extractJsonObject,
   finalizeOperationResult,
@@ -10,9 +12,10 @@ import {
   systemPromptFor,
   TEST_CONNECTION_TIMEOUT_MS,
   wireSchemaFor,
+  type ImagePromptMessage,
 } from "./operations";
 import { resolveModel } from "./provider";
-import { runMockOperation } from "./mock";
+import { runMockOperation, mockFetchSource } from "./mock";
 
 /**
  * Streaming engine for the four clarification operations.
@@ -29,6 +32,9 @@ import { runMockOperation } from "./mock";
  *   for this app, so the Thinking Panel stays empty for them.
  * - mock: a short scripted reasoning trace so the Thinking Panel is
  *   testable without an API key.
+ *
+ * v0.5: user-supplied url sources are fetched before any branch (scripted
+ * fetcher for mock) and analyzeIdea may carry image message parts.
  */
 
 export interface LlmStreamOptions {
@@ -36,6 +42,8 @@ export interface LlmStreamOptions {
   upstreamTimeoutMs?: number;
   /** Test hook: delay between mock reasoning chunks (ms). */
   mockReasoningDelayMs?: number;
+  /** Test hook: replaces the server-side source fetcher (fake upstream). */
+  sourceFetcher?: SourceFetcher;
 }
 
 const MOCK_REASONING: Record<OperationKind, readonly string[]> = {
@@ -75,18 +83,30 @@ export async function runLlmOperationStream(
   const budget = AbortSignal.timeout(timeoutMs);
   const upstream = signal ? AbortSignal.any([signal, budget]) : budget;
 
+  // v0.5 (F5): url sources are fetched before any branch; failures ride in
+  // the payload as failure refs. Idempotent — already-filled refs are kept.
+  const resolved =
+    operation === "analyzeIdea"
+      ? ((await resolveAnalyzeSources(
+          payload as OperationPayload["analyzeIdea"],
+          options?.sourceFetcher ??
+            (config.provider === "mock" ? mockFetchSource : fetchSource),
+        )) as OperationPayload[OperationKind])
+      : payload;
+
   if (config.provider === "mock") {
-    return runMockStream(operation, payload, options?.onReasoning, options?.mockReasoningDelayMs);
+    return runMockStream(operation, resolved, options?.onReasoning, options?.mockReasoningDelayMs);
   }
-  // OpenAI and Anthropic keep the proven generateObject path, and the
-  // connection test needs no streaming — the stream contract is still
-  // honored: just one terminal result event, no reasoning deltas.
+  // OpenAI and Anthropic keep the proven generateObject path (already-fetched
+  // sources pass through untouched), and the connection test needs no
+  // streaming — the stream contract is still honored: just one terminal
+  // result event, no reasoning deltas.
   if (operation === "testConnection" || config.provider !== "openai-compatible") {
-    return runLlmOperation(operation, payload, config, upstream);
+    return runLlmOperation(operation, resolved, config, upstream);
   }
   return streamWithRepair(
     operation as Exclude<OperationKind, "testConnection">,
-    payload,
+    resolved,
     config,
     upstream,
     options?.onReasoning,
@@ -119,7 +139,11 @@ async function streamWithRepair(
   // The openai-compatible adapter has no native structured output, so the
   // schema travels in the prompt — same contract as the generateObject path.
   const basePrompt = buildOperationPrompt(operation, payload) + schemaPromptSuffix(schema);
-
+  // v0.5 (F2): image parts ride with the analyze call only.
+  const images =
+    operation === "analyzeIdea" ? (payload as OperationPayload["analyzeIdea"]).images : undefined;
+  const messagesFor = (prompt: string): ImagePromptMessage[] | undefined =>
+    buildMessagesWithImages(prompt, images);
   let lastText = "";
   let lastCause: Error | undefined;
 
@@ -136,7 +160,14 @@ async function streamWithRepair(
             .filter(Boolean)
             .join("\n\n");
     try {
-      lastText = await streamOnce({ model, system, prompt, signal, onReasoning });
+      lastText = await streamOnce({
+        model,
+        system,
+        prompt,
+        messages: messagesFor(prompt),
+        signal,
+        onReasoning,
+      });
     } catch (error) {
       // Transport-level failures are not repairable by re-asking — surface them.
       throw error;
@@ -169,13 +200,15 @@ async function streamOnce(options: {
   model: ReturnType<typeof resolveModel>;
   system: string;
   prompt: string;
+  /** Set when image parts ride along (analyzeIdea, vision-capable). */
+  messages?: ImagePromptMessage[];
   signal?: AbortSignal;
   onReasoning?: (delta: string) => void;
 }): Promise<string> {
   const result = streamText({
     model: options.model,
     system: options.system,
-    prompt: options.prompt,
+    ...(options.messages ? { messages: options.messages } : { prompt: options.prompt }),
     maxRetries: 1,
     abortSignal: options.signal,
   });

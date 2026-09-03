@@ -1,14 +1,16 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type {
   AgentReadyArtifact,
   AnswerRecord,
   ClarificationQuestion,
   LlmErrorInfo,
   Phase,
+  SourceRef,
   UserAnswer,
 } from "@/lib/schemas";
+import { getIdeaImage } from "@/lib/sources/imageStore";
 import { ArtifactView } from "./ArtifactView";
 import { ClarificationView } from "./ClarificationView";
 import { ErrorView } from "./ErrorView";
@@ -19,6 +21,8 @@ import { ThinkingPanel } from "./ThinkingPanel";
 type Props = {
   phase: Phase;
   originalIdea: string | null;
+  /** v0.5: cited-background source refs shown with the first user message. */
+  sources: SourceRef[];
   history: AnswerRecord[];
   /** Set during `updatingIntent`: the just-sent answer, not yet in history. */
   pendingAnswer: UserAnswer | null;
@@ -55,6 +59,44 @@ function AssistantEntry({ children }: { children: ReactNode }) {
 }
 
 /**
+ * v0.5: an attached image inside the first user message. Bytes live in
+ * IndexedDB keyed by the SourceRef id — the thumb resolves on mount and
+ * degrades to a labeled placeholder when the blob is gone.
+ */
+function ImageThumb({ id, label, failed }: { id: string; label: string; failed: boolean }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let revoked = false;
+    let objectUrl: string | null = null;
+    void getIdeaImage(id)
+      .then((blob) => {
+        if (!blob || revoked) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      revoked = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id]);
+
+  if (failed && !url) {
+    return (
+      <span className="msg-attachment-failed" title={label}>
+        {label} — unavailable
+      </span>
+    );
+  }
+  if (!url) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img className="msg-attachment-thumb" src={url} alt={label} title={label} />
+  );
+}
+
+/**
  * The session as a scrolling conversation thread (V3): the original idea is
  * the first user message, every past Q&A pair renders from session.history
  * (assistant question → user answer), and the live tail at the bottom is
@@ -64,6 +106,7 @@ function AssistantEntry({ children }: { children: ReactNode }) {
 export function ThreadView({
   phase,
   originalIdea,
+  sources,
   history,
   pendingAnswer,
   thinking,
@@ -88,9 +131,49 @@ export function ThreadView({
     phase === "updatingIntent" ||
     phase === "compiling";
 
+  const imageSources = sources.filter((source) => source.kind === "image");
+  const urlSources = sources.filter((source) => source.kind === "url");
+
   return (
     <div className="thread">
-      {originalIdea && <div className="msg-user">{originalIdea}</div>}
+      {originalIdea && (
+        <div className="msg-user">
+          {originalIdea}
+          {imageSources.length > 0 && (
+            <div className="msg-attachments">
+              {imageSources.map((source) => (
+                <ImageThumb
+                  key={source.id}
+                  id={source.id}
+                  label={source.label}
+                  failed={source.status === "failed"}
+                />
+              ))}
+            </div>
+          )}
+          {urlSources.length > 0 && (
+            <div className="msg-links">
+              {urlSources.map((source) => (
+                <a
+                  key={source.id}
+                  className={`link-chip${source.status === "failed" ? " link-chip-failed" : ""}`}
+                  href={source.status === "failed" ? undefined : source.label}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={
+                    source.status === "failed"
+                      ? `${source.label} — ${source.reason ?? "unavailable"}`
+                      : source.label
+                  }
+                >
+                  {source.status === "failed" ? "⚠ " : ""}
+                  {source.label}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {history.map((entry) => (
         <Fragment key={`${entry.questionId}-${entry.answeredAt}`}>

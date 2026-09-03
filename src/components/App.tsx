@@ -169,12 +169,15 @@ export default function App() {
           {!sessionActive ? (
             <IdeaInput
               disabled={needsConfig}
-              onStart={(idea) => (config ? actions.start(idea) : setSettingsOpen(true))}
+              onStart={(idea, attachments) =>
+                config ? actions.start(idea, attachments) : setSettingsOpen(true)
+              }
             />
           ) : (
             <ThreadView
               phase={state.phase}
               originalIdea={state.originalIdea}
+              sources={state.sources}
               history={state.history}
               pendingAnswer={state.pendingAnswer}
               thinking={thinking}

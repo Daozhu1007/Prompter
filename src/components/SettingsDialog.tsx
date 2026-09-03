@@ -5,6 +5,7 @@ import {
   resolveQuestionCap,
   resolveReasoningEffort,
   resolveThinkingMode,
+  resolveVisionCapability,
 } from "@/lib/config";
 import { QUESTION_CAP_PRESETS } from "@/lib/constants";
 import { callLlm, LlmError } from "@/lib/llm/client";
@@ -55,6 +56,11 @@ export function SettingsDialog({
   const [reasoningEffort, setReasoningEffort] = useState<string>(() =>
     resolveReasoningEffort(config) ?? "",
   );
+  // Vision toggle (v0.5, F4): openai-compatible only, default off. openai/
+  // anthropic/mock are vision-capable without a toggle.
+  const [supportsImages, setSupportsImages] = useState<boolean>(
+    () => resolveVisionCapability(config) && config?.provider === "openai-compatible",
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -70,6 +76,7 @@ export function SettingsDialog({
     // resolveThinkingMode/resolveReasoningEffort re-validate on load.
     thinkingMode: thinkingMode || undefined,
     reasoningEffort: reasoningEffort || undefined,
+    supportsImages: provider === "openai-compatible" && supportsImages ? true : undefined,
   };
 
   const validationError =
@@ -214,6 +221,19 @@ export function SettingsDialog({
               How hard the model reasons before answering. Higher effort is slower and more
               expensive.
             </p>
+
+            <label className="field field-check">
+              <input
+                type="checkbox"
+                checked={supportsImages}
+                onChange={(event) => setSupportsImages(event.target.checked)}
+              />
+              <span>Model supports images</span>
+            </label>
+            <p className="field-hint">
+              Enable only if this model accepts image input (vision). Off by default — with it
+              off, attached images are skipped and clarification continues text-only.
+            </p>
           </>
         )}
 
@@ -265,6 +285,7 @@ export function SettingsDialog({
                         maxQuestions: resolvedCap,
                         thinkingMode: undefined,
                         reasoningEffort: undefined,
+                        supportsImages: undefined,
                       }
                     : draft,
                 )

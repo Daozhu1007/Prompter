@@ -19,6 +19,7 @@ function session(id: string, updatedAt: Date): StoredSession {
       phase: "idle",
       attempt: 0,
       originalIdea: `idea ${id}`,
+      sources: [],
       intent: null,
       currentQuestion: null,
       pendingAnswer: null,

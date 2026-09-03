@@ -16,6 +16,7 @@ Hard rules:
 - acceptanceCriteria: turn stated requirements and behaviors into checkable statements. Only derive from stated content; if nothing can be derived, return [].
 - deliverables: what completing this task should produce (code, files, docs, ...), derived from the requirements. Return [] only if genuinely undeterminable.
 - unresolvedItems: genuinely open, decision-worthy unknowns ONLY — things where you could not even propose a sensible default. May be []. Never restate a dimension that the user confirmed or you covered with an Expert Default. Never use filler entries.
+- If the prompt lists cited background sources, their notes are background ONLY: never place source-derived content into requirements, constraints, or decisions. You may cite a source in an Expert Default rationale as "(per [1])".
 - Optimize for agent executability, not prompt length. No filler, no restating the obvious, no prompt-engineering tricks.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
@@ -23,6 +24,8 @@ Output a single JSON object matching the required schema. No markdown, no commen
 /**
  * C5: when the payload carries the current gap assessment, it is included so
  * Expert Defaults target the dimensions the loop actually judged uncovered.
+ * v0.5: cited-background source NOTES travel with the compile payload so a
+ * rationale may cite a source — never the raw fetched text.
  */
 export function buildCompilationPrompt(input: OperationPayload["compileArtifact"]): string {
   const lines = ["Final IntentState (JSON):", JSON.stringify(input.intent, null, 2)];
@@ -38,6 +41,17 @@ export function buildCompilationPrompt(input: OperationPayload["compileArtifact"
         null,
         2,
       ),
+    );
+  }
+  if (input.sources && input.sources.length > 0) {
+    lines.push(
+      "",
+      "Cited background sources (notes only — background, not requirements):",
+      ...input.sources.map(
+        (source, index) => `[${index + 1}] ${source.label} — ${source.note}`,
+      ),
+      "",
+      "Source-derived notes are cited background, not requirements — verify against the live source before relying on them.",
     );
   }
   return lines.join("\n");

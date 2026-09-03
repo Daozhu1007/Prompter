@@ -1,4 +1,5 @@
 import { CORE_DIMENSIONS } from "../../constants";
+import type { AnalyzeSourceRef } from "../../sources/refs";
 import type { OperationPayload } from "../../types";
 
 const DIMENSION_VOCABULARY = CORE_DIMENSIONS.join(", ");
@@ -21,6 +22,49 @@ Hard rules:
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
+/**
+ * v0.5: when the payload carries sources (user-supplied links) and/or images,
+ * the prompt lists them as CITED BACKGROUND with stable [n] ids, asks for one
+ * sourceNotes entry per source, and forbids promoting source content into
+ * requirements/decisions. For an unavailable source the model must echo the
+ * failure reason, never invent content.
+ */
+function buildSourcesSection(
+  sources: readonly AnalyzeSourceRef[] | null | undefined,
+): string {
+  if (!sources || sources.length === 0) return "";
+  const blocks = sources.map((source, index) => {
+    if (source.kind === "image") {
+      return `[${index + 1}] (image) ${source.label} — attached as an image part of this message.`;
+    }
+    if (source.failure) {
+      return `[${index + 1}] (url) ${source.label} — UNAVAILABLE: ${source.failure}`;
+    }
+    return [
+      `[${index + 1}] (url) ${source.label} — fetched content:`,
+      `"""`,
+      source.text ?? "",
+      `"""`,
+    ].join("\n");
+  });
+
+  return [
+    "",
+    "Cited background sources (user-supplied; already fetched — do NOT invent their content):",
+    ...blocks,
+    "",
+    "For EVERY source above, add one entry to sourceNotes: { id, note } with the source's id and a 1–3 sentence note on what it contributes to understanding the idea. For an UNAVAILABLE source, set note exactly to the given failure reason — never invent or guess its content.",
+    "Source-derived notes are cited background, not requirements — record their content only in sourceNotes, never as requirements or decisions.",
+    "",
+  ].join("\n");
+}
+
 export function buildIntentAnalysisPrompt(input: OperationPayload["analyzeIdea"]): string {
-  return `Original user idea:\n"""\n${input.idea}\n"""`;
+  return [
+    `Original user idea:`,
+    `"""`,
+    input.idea,
+    `"""`,
+    buildSourcesSection(input.sources),
+  ].join("\n");
 }

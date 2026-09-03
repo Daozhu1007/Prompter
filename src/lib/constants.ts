@@ -48,3 +48,29 @@ export const CORE_DIMENSIONS = [
 ] as const;
 
 export type CoreDimension = (typeof CORE_DIMENSIONS)[number];
+
+// ---------------------------------------------------------------------------
+// v0.5 Rich input — images + user-supplied URL sources (cited background)
+// ---------------------------------------------------------------------------
+
+/** Images attach to the IDEA (first message) only, at most this many. */
+export const MAX_IDEA_IMAGES = 3;
+/** Client-side downscale target: long edge ≤ 1568px, JPEG ~0.85. */
+export const IMAGE_LONG_EDGE = 1568;
+export const IMAGE_JPEG_QUALITY = 0.85;
+/**
+ * Combined base64 budget for the analyze payload (data URLs are ~4/3 of the
+ * binary size). Three downscaled screenshots land far below this; a larger
+ * attachment is rejected with a visible notice instead of shipping a payload
+ * that could break the API route.
+ */
+export const MAX_TOTAL_IMAGE_PAYLOAD_BYTES = 4_000_000;
+
+/** Server-side source fetcher budgets (Phase 2 spec): never block the loop. */
+export const SOURCE_FETCH_TIMEOUT_MS = 10_000;
+export const SOURCE_FETCH_MAX_BYTES = 500_000;
+export const SOURCE_TEXT_MAX_CHARS = 6000;
+
+/** F4: visible notice when images are attached but the model is not vision-capable. */
+export const VISION_OFF_NOTICE =
+  "The configured model does not support images — attached images were skipped and the run continues text-only.";
