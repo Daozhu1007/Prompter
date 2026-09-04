@@ -131,6 +131,20 @@ export function useSessionMachine(config: LlmConfig | null) {
     let cancelled = false;
     setThinking("");
 
+    // v0.7.1 transparent recovery: server repair/regeneration notices ride
+    // the same thinking stream as their own lines (plain language only).
+    // The session itself stays in the current async phase while the server
+    // recovers — only terminal result/error events change it.
+    const streamHandlers = {
+      onReasoning: (delta: string) => {
+        if (!cancelled) setThinking((current) => current + delta);
+      },
+      onStatus: (message: string) => {
+        if (!cancelled) setThinking((current) => `${current}\n${message}\n`);
+      },
+      signal: controller.signal,
+    };
+
     const fail = (message: string, code: string, retryable: boolean) => {
       if (cancelled) return;
       const action: SessionAction = {
@@ -170,12 +184,7 @@ export function useSessionMachine(config: LlmConfig | null) {
                 ...(images.length > 0 ? { images } : {}),
               },
               config,
-              {
-                onReasoning: (delta) => {
-                  if (!cancelled) setThinking((current) => current + delta);
-                },
-                signal: controller.signal,
-              },
+              streamHandlers,
             );
             const normalized = normalizeAnalysisResult(result);
             const sources = (result as { sources?: SourceRef[] }).sources;
@@ -219,12 +228,7 @@ export function useSessionMachine(config: LlmConfig | null) {
                 ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
-              {
-                onReasoning: (delta) => {
-                  if (!cancelled) setThinking((current) => current + delta);
-                },
-                signal: controller.signal,
-              },
+              streamHandlers,
             );
             const question = normalizeQuestionResult(result);
             if (!cancelled) dispatch({ type: "questionOk", question });
@@ -255,12 +259,7 @@ export function useSessionMachine(config: LlmConfig | null) {
                 ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
-              {
-                onReasoning: (delta) => {
-                  if (!cancelled) setThinking((current) => current + delta);
-                },
-                signal: controller.signal,
-              },
+              streamHandlers,
             );
             const normalized = normalizeAnalysisResult(result);
             if (!cancelled) {
@@ -294,12 +293,7 @@ export function useSessionMachine(config: LlmConfig | null) {
                 ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
-              {
-                onReasoning: (delta) => {
-                  if (!cancelled) setThinking((current) => current + delta);
-                },
-                signal: controller.signal,
-              },
+              streamHandlers,
             );
             const artifact = normalizeArtifactResult(result);
             const markdown = renderArtifact(artifact, state.sources);

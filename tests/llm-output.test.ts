@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { NoObjectGeneratedError } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isTimeoutAbort } from "@/lib/llm/abort";
 import { extractJsonObject, runLlmOperation } from "@/lib/llm/operations";
@@ -50,7 +51,9 @@ describe("extractJsonObject", () => {
 
 // ---------------------------------------------------------------------------
 // Integration: the real (non-mock) path against a fake OpenAI-compatible
-// endpoint, exercising schema injection, JSON extraction, and the repair retry.
+// endpoint, exercising schema injection, JSON extraction, and the v0.7.1
+// transparent-recovery ladder (normal → targeted repair → clean regeneration),
+// driven deterministically with per-request scripted responses.
 // ---------------------------------------------------------------------------
 
 interface RecordedRequest {
@@ -60,12 +63,21 @@ interface RecordedRequest {
 
 let server: http.Server;
 let baseUrl = "";
-let requests: RecordedRequest[];
-let modelOutput: string;
+let requests: RecordedRequest[] = [];
+/** Scripted assistant content per request; the last entry repeats for extras. */
+let scriptedResponses: string[] = [];
 
 /** Default: valid JSON wrapped in a markdown fence with chatty prose. */
 const FENCED_JSON =
   'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"The user wants a study tool and has already established its direction.","decisionFrontier":[]},"gaps":{"sufficientlyClear":true}}\n```';
+
+/** A valid wire-envelope response for the repair attempts. */
+const REPAIR_VALID_JSON =
+  '{"intent":{},"understanding":{"workingTheory":"The task direction still needs one user decision.","decisionFrontier":[{"id":"direction","decision":"Choose the primary direction","whyItMatters":"It changes the result.","competingDirections":["Direction A","Direction B"]}]},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]}}';
+
+/** Valid JSON that violates the wire schema: intent.goal is a number, not a string. */
+const SCHEMA_INVALID_JSON =
+  '{"intent":{"goal":123},"understanding":{"workingTheory":"The user wants a study tool.","decisionFrontier":[]},"gaps":{"sufficientlyClear":true}}';
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -74,8 +86,7 @@ beforeAll(async () => {
     req.on("end", () => {
       const parsed = JSON.parse(body) as RecordedRequest;
       requests.push(parsed);
-      // Once the repair marker is seen, return a clean parseable response.
-      const isRepair = JSON.stringify(parsed.messages).includes("could not be parsed");
+      const response = scriptedResponses[Math.min(requests.length - 1, scriptedResponses.length - 1)];
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
@@ -86,12 +97,7 @@ beforeAll(async () => {
           choices: [
             {
               index: 0,
-              message: {
-                role: "assistant",
-                content: isRepair
-                  ? '{"intent":{},"understanding":{"workingTheory":"The task direction still needs one user decision.","decisionFrontier":[{"id":"direction","decision":"Choose the primary direction","whyItMatters":"It changes the result.","competingDirections":["Direction A","Direction B"]}]},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]}}'
-                  : modelOutput,
-              },
+              message: { role: "assistant", content: response },
               finish_reason: "stop",
             },
           ],
@@ -112,35 +118,77 @@ function fakeConfig(): LlmConfig {
   return { provider: "openai-compatible", model: "test-model", apiKey: "test-key", baseURL: baseUrl };
 }
 
+function userPrompt(request: RecordedRequest): string {
+  return String(request.messages.find((m) => m.role === "user")?.content);
+}
+
 const IDEA = "Build a tool that helps students manage study materials.";
 
 describe("real structured output over openai-compatible", () => {
   it("sends the wire schema in the prompt and parses fenced JSON output", async () => {
     requests = [];
-    modelOutput = FENCED_JSON;
+    scriptedResponses = [FENCED_JSON];
 
     const result = await runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig());
 
     expect(result.intent.goal).toBe("a study tool");
     expect(requests).toHaveLength(1);
     expect(requests[0].response_format).toEqual({ type: "json_object" });
-    const userMessage = requests[0].messages.find((m) => m.role === "user");
-    expect(String(userMessage?.content)).toContain("required JSON schema");
-    expect(String(userMessage?.content)).toContain('"sufficientlyClear"');
+    expect(userPrompt(requests[0])).toContain("required JSON schema");
+    expect(userPrompt(requests[0])).toContain('"sufficientlyClear"');
   });
 
-  it("repairs with a retry when the first response is unparseable", async () => {
+  it("repairs unparseable output with a targeted prompt carrying the actual failure", async () => {
     requests = [];
-    modelOutput = "Sorry, I cannot help with that.";
+    scriptedResponses = ["Sorry, I cannot help with that.", REPAIR_VALID_JSON];
 
     const result = await runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig());
 
     expect(result.gaps.sufficientlyClear).toBe(false);
     expect(requests).toHaveLength(2);
-    const secondPrompt = String(requests[1].messages.find((m) => m.role === "user")?.content);
-    expect(secondPrompt).toContain("could not be parsed");
+    const repairPrompt = userPrompt(requests[1]);
+    expect(repairPrompt).toContain("did not match the required JSON structure");
+    expect(repairPrompt).toContain("Validation failure:");
     // The repair prompt keeps the schema so the retry can actually conform.
-    expect(secondPrompt).toContain("required JSON schema");
+    expect(repairPrompt).toContain("required JSON schema");
+  });
+
+  it("repairs schema-invalid JSON with the condensed Zod issues", async () => {
+    requests = [];
+    scriptedResponses = [SCHEMA_INVALID_JSON, REPAIR_VALID_JSON];
+
+    const result = await runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig());
+
+    expect(result.gaps.sufficientlyClear).toBe(false);
+    expect(requests).toHaveLength(2);
+    const repairPrompt = userPrompt(requests[1]);
+    // The condensed Zod issue names the exact offending field.
+    expect(repairPrompt).toContain("Validation failure:");
+    expect(repairPrompt).toContain("intent.goal");
+  });
+
+  it("falls back to a clean regeneration from the original prompt after a failed repair", async () => {
+    requests = [];
+    scriptedResponses = ["no JSON at all", "still no JSON {", REPAIR_VALID_JSON];
+
+    const result = await runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig());
+
+    expect(result.gaps.sufficientlyClear).toBe(false);
+    expect(requests).toHaveLength(3);
+    expect(userPrompt(requests[1])).toContain("Validation failure");
+    // The third attempt is a clean regeneration: byte-identical to the
+    // original prompt, with no bad-output baggage attached.
+    expect(userPrompt(requests[2])).toBe(userPrompt(requests[0]));
+  });
+
+  it("surfaces NoObjectGeneratedError only after all three attempts fail", async () => {
+    requests = [];
+    scriptedResponses = ["nope 1", "nope 2", "nope 3"];
+
+    await expect(
+      runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig()),
+    ).rejects.toThrow(NoObjectGeneratedError);
+    expect(requests).toHaveLength(3);
   });
 });
 
@@ -202,7 +250,7 @@ const QUESTION_PAYLOAD = {
 describe("real generateQuestion keeps the { question } result envelope", () => {
   it("returns the envelope and re-validates through normalizeQuestionResult", async () => {
     requests = [];
-    modelOutput = QUESTION_MODEL_OUTPUT;
+    scriptedResponses = [QUESTION_MODEL_OUTPUT];
 
     const result = await runLlmOperation("generateQuestion", QUESTION_PAYLOAD, fakeConfig());
 
@@ -227,7 +275,7 @@ describe("real generateQuestion keeps the { question } result envelope", () => {
 
   it("sends the question wire schema in the prompt for openai-compatible providers", async () => {
     requests = [];
-    modelOutput = QUESTION_MODEL_OUTPUT;
+    scriptedResponses = [QUESTION_MODEL_OUTPUT];
 
     await runLlmOperation("generateQuestion", QUESTION_PAYLOAD, fakeConfig());
 
@@ -286,6 +334,38 @@ describe("upstream timeout budget", () => {
       expect(isTimeoutAbort(error)).toBe(true);
     } finally {
       // The stalled request never completes, so force-destroy its socket.
+      stalled.closeAllConnections();
+      await new Promise<void>((resolve) => stalled.close(() => resolve()));
+    }
+  });
+
+  it("slices the budget per recovery attempt so repairs never inherit a spent timer", async () => {
+    let attempts = 0;
+    const stalled = http.createServer(() => {
+      attempts += 1; // Never respond — simulate a hung upstream gateway.
+    });
+    await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+    const stalledBaseUrl = `http://127.0.0.1:${(stalled.address() as AddressInfo).port}/v1`;
+
+    const startedAt = Date.now();
+    try {
+      const outcome = await runLlmOperation(
+        "analyzeIdea",
+        { idea: "A study tool for students." },
+        { provider: "openai-compatible", model: "test-model", apiKey: "k", baseURL: stalledBaseUrl },
+        undefined,
+        { upstreamTimeoutMs: 3000 },
+      ).then(() => null, (error) => error);
+
+      const elapsed = Date.now() - startedAt;
+      expect(outcome).toBeInstanceOf(Error);
+      // A stalled provider is a timeout, not a structured-output failure.
+      expect(NoObjectGeneratedError.isInstance(outcome)).toBe(false);
+      // Three attempts, each aborted by its own ~1s slice (total/3) — with a
+      // shared timer the repairs would have inherited a spent budget.
+      expect(attempts).toBe(3);
+      expect(elapsed).toBeLessThan(10_000);
+    } finally {
       stalled.closeAllConnections();
       await new Promise<void>((resolve) => stalled.close(() => resolve()));
     }

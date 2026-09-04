@@ -567,6 +567,57 @@ describe("error handling & recovery (§33)", () => {
     expect(state.error).toBeNull();
   });
 
+  it("v0.7.1 transparent recovery: an invalid_output failure keeps originalIdea, intent, understanding, history and the pending answer intact", () => {
+    const intent = { ...emptyIntent(), goal: "Goal" } as never;
+    const understanding = {
+      workingTheory: "A working theory.",
+      decisionFrontier: [
+        { id: "d1", decision: "Which direction?", whyItMatters: "It changes the outcome.", competingDirections: ["A", "B"] },
+      ],
+    } as never;
+    let state = run(startedSession(), [
+      { type: "analysisOk", intent, understanding, gaps: gapsOpen },
+      { type: "questionOk", question },
+      { type: "answer", answer: { kind: "option", text: "A — Categorize.", optionLabel: "A" } },
+      { type: "updateOk", intent, understanding, gaps: gapsOpen, cap: 5 },
+    ]);
+    expect(state.phase).toBe("questionGenerating");
+    expect(state.history).toHaveLength(1);
+    const historyBefore = JSON.stringify(state.history);
+    const understandingBefore = JSON.stringify(state.understanding);
+
+    state = run(state, [
+      {
+        type: "llmFailed",
+        operation: "generateQuestion",
+        phaseToRetry: "questionGenerating",
+        code: "invalid_output",
+        message: "The model's response could not be parsed into the required structure. You can retry.",
+        retryable: true,
+      },
+    ]);
+
+    expect(state.phase).toBe("error");
+    expect(state.error?.code).toBe("invalid_output");
+    expect(state.error?.retryable).toBe(true);
+    // Everything the user (and the loop) accumulated survives untouched.
+    expect(state.originalIdea).toBe("A vague idea");
+    expect(state.intent?.goal).toBe("Goal");
+    expect(JSON.stringify(state.understanding)).toBe(understandingBefore);
+    expect(JSON.stringify(state.history)).toBe(historyBefore);
+    expect(state.currentQuestion).toBeNull(); // consumed by the answered round
+    expect(state.pendingAnswer).toBeNull(); // recorded into history
+
+    // Retry re-enters the SAME async phase with a fresh attempt — no state loss.
+    const attemptBefore = state.attempt;
+    state = run(state, [{ type: "retry" }]);
+    expect(state.phase).toBe("questionGenerating");
+    expect(state.attempt).toBe(attemptBefore + 1);
+    expect(state.error).toBeNull();
+    expect(state.originalIdea).toBe("A vague idea");
+    expect(JSON.stringify(state.history)).toBe(historyBefore);
+  });
+
   it("start over resets to a clean idle session", () => {
     let state = run(startedSession(), [
       { type: "analysisOk", intent: { ...emptyIntent() } as never, gaps: gapsOpen },

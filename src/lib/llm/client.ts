@@ -67,6 +67,12 @@ export async function callLlm<K extends OperationKind>(
 export interface LlmStreamHandlers {
   /** Receives reasoning/thinking deltas as they arrive from the provider. */
   onReasoning?: (delta: string) => void;
+  /**
+   * Receives plain-language recovery notices (transparent structured-output
+   * repair/regeneration on the server) so the UI can show what is happening
+   * without exposing schema/debug details.
+   */
+  onStatus?: (message: string) => void;
   /** Aborts the request when the caller leaves the phase (session switch/reset). */
   signal?: AbortSignal;
 }
@@ -119,7 +125,13 @@ export async function callLlmStream<K extends OperationKind>(
   const handleEvent = (rawEvent: string): OperationResultMap[K] | null => {
     for (const line of rawEvent.split("\n")) {
       if (!line.startsWith("data: ")) continue;
-      let event: { type?: string; delta?: string; data?: unknown; error?: { code?: string; message?: string; retryable?: boolean } };
+      let event: {
+        type?: string;
+        delta?: string;
+        message?: string;
+        data?: unknown;
+        error?: { code?: string; message?: string; retryable?: boolean };
+      };
       try {
         event = JSON.parse(line.slice(6));
       } catch {
@@ -127,6 +139,8 @@ export async function callLlmStream<K extends OperationKind>(
       }
       if (event.type === "reasoning" && typeof event.delta === "string") {
         handlers?.onReasoning?.(event.delta);
+      } else if (event.type === "status" && typeof event.message === "string") {
+        handlers?.onStatus?.(event.message);
       } else if (event.type === "result") {
         return event.data as OperationResultMap[K];
       } else if (event.type === "error") {

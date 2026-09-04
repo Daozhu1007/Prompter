@@ -12,6 +12,15 @@ import {
 import { fetchSource, resolveAnalyzeSources, type SourceFetcher } from "../sources/fetcher";
 import { buildSourceRefs } from "../sources/refs";
 import type { LlmConfig, OperationKind, OperationPayload, OperationResultMap } from "../types";
+import { isTimeoutAbort } from "./abort";
+import {
+  attemptBudgetMs,
+  buildRepairPrompt,
+  failureFromCause,
+  StructuredOutputFailure,
+  STRUCTURED_ATTEMPT_COUNT,
+  TIMEOUT_FAILURE_DETAIL,
+} from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
@@ -25,9 +34,10 @@ import {
 /**
  * Server-side upstream budgets. The browser gives up at 180s with only a
  * vague timeout message, so the server must abort a stalled provider first
- * and surface a structured, retryable error. The connection test is a single
- * tiny completion; the structured operations may spend the budget on an
- * original call plus a repair retry.
+ * and surface a structured, retryable error. Structured operations run up to
+ * three transparent recovery attempts (normal + targeted repair + clean
+ * regeneration); each attempt owns an equal slice of this total budget, so a
+ * slow first generation never starves the repairs (recovery.ts).
  */
 export const OPERATION_TIMEOUT_MS = 150_000;
 export const TEST_CONNECTION_TIMEOUT_MS = 30_000;
@@ -99,13 +109,15 @@ export async function runLlmOperation<K extends OperationKind>(
   const timeoutMs =
     options?.upstreamTimeoutMs ??
     (operation === "testConnection" ? TEST_CONNECTION_TIMEOUT_MS : OPERATION_TIMEOUT_MS);
-  const budget = AbortSignal.timeout(timeoutMs);
-  const upstream = signal ? AbortSignal.any([signal, budget]) : budget;
+  // `signal` stays a pure caller-abort channel; the structured ladder slices
+  // the total budget per attempt (recovery.ts), and testConnection applies
+  // the whole budget itself.
   const result = await runRealOperation(
     operation,
     resolved as OperationPayload[OperationKind],
     config,
-    upstream,
+    signal,
+    timeoutMs,
   );
   return result as OperationResultMap[K];
 }
@@ -223,6 +235,7 @@ async function runRealOperation(
   payload: OperationPayload[OperationKind],
   config: LlmConfig,
   signal?: AbortSignal,
+  totalTimeoutMs: number = OPERATION_TIMEOUT_MS,
 ): Promise<unknown> {
   const model = resolveModel(config);
   // The openai-compatible adapter sends plain json_object mode and drops the
@@ -248,16 +261,19 @@ async function runRealOperation(
         messages: buildMessagesWithImages(prompt, images),
         includeSchemaInPrompt,
         signal,
+        totalTimeoutMs,
       });
       return finalizeOperationResult(operation, object, payload);
     }
 
     case "testConnection": {
+      // Single tiny completion: the total budget aborts a stalled provider.
+      const budget = AbortSignal.timeout(totalTimeoutMs);
       await generateText({
         model,
         prompt: "Reply with the single word: ready.",
         maxOutputTokens: 200,
-        abortSignal: signal,
+        abortSignal: signal ? AbortSignal.any([signal, budget]) : budget,
       });
       return { message: `Connected to ${config.model}.` };
     }
@@ -323,9 +339,13 @@ export function schemaPromptSuffix(schema: z.ZodTypeAny): string {
 
 /**
  * generateObject hardened for providers that only support plain JSON mode:
- * the wire schema is appended to the prompt, noisy output is repaired via the
- * AI SDK's repairText hook, and one final retry re-asks with the raw bad
- * output attached. Failures surface as NoObjectGeneratedError.
+ * the wire schema is appended to the prompt and noisy output is repaired via
+ * the AI SDK's repairText hook. v0.7.1: the same transparent recovery ladder
+ * as the streaming path — up to three attempts (normal generation, targeted
+ * repair with the condensed actual failure, clean regeneration from the
+ * original prompt), each with its own timeout slice. Transport, provider and
+ * config errors are never "repaired" — they surface immediately. Failures
+ * surface as NoObjectGeneratedError.
  */
 async function generateWithRepair(options: {
   model: LanguageModel;
@@ -336,8 +356,9 @@ async function generateWithRepair(options: {
   messages?: ImagePromptMessage[];
   includeSchemaInPrompt: boolean;
   signal?: AbortSignal;
+  totalTimeoutMs: number;
 }): Promise<unknown> {
-  const prompt = options.includeSchemaInPrompt
+  const basePrompt = options.includeSchemaInPrompt
     ? options.prompt + schemaPromptSuffix(options.schema)
     : options.prompt;
   // With image parts, the (possibly repair-rewritten) prompt must stay in the
@@ -355,7 +376,7 @@ async function generateWithRepair(options: {
         : message,
     );
 
-  const doCall = (currentPrompt: string) => {
+  const doCall = (currentPrompt: string, signal: AbortSignal) => {
     const messages = messagesFor(currentPrompt);
     return generateObject({
       model: options.model,
@@ -363,27 +384,68 @@ async function generateWithRepair(options: {
       system: options.system,
       ...(messages ? { messages } : { prompt: currentPrompt }),
       maxRetries: 1,
-      abortSignal: options.signal,
+      abortSignal: signal,
       experimental_repairText: extractJsonRepair,
     }).then((r) => r.object);
   };
 
-  try {
-    return await doCall(prompt);
-  } catch (error) {
-    if (!NoObjectGeneratedError.isInstance(error)) throw error;
-    const raw =
-      typeof (error as { text?: unknown }).text === "string"
-        ? ((error as { text: string }).text ?? "")
-        : "";
-    const repairPrompt = [
-      prompt,
-      "Your previous response could not be parsed into the required JSON schema.",
-      raw ? `Previous response (truncated): ${raw.slice(0, 1500)}` : "",
-      "Respond again with a single JSON object that exactly matches the required schema. No markdown fences, no commentary.",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    return doCall(repairPrompt);
+  const attemptBudget = attemptBudgetMs(options.totalTimeoutMs);
+  let lastRaw = "";
+  let lastFailure: StructuredOutputFailure | undefined;
+  let lastError: NoObjectGeneratedError | undefined;
+  let lastTimeoutError: unknown;
+
+  for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
+    // Attempt 1 targets the reported failure; attempt 2 regenerates cleanly
+    // from the original prompt (no bad-output baggage in the conversation).
+    const prompt =
+      attempt === 1 && lastFailure
+        ? buildRepairPrompt(basePrompt, lastRaw, lastFailure)
+        : basePrompt;
+    // Each attempt owns a fresh budget slice — repairs never inherit a
+    // budget already spent by the first generation.
+    const attemptSignal = AbortSignal.any(
+      options.signal
+        ? [options.signal, AbortSignal.timeout(attemptBudget)]
+        : [AbortSignal.timeout(attemptBudget)],
+    );
+    try {
+      return await doCall(prompt, attemptSignal);
+    } catch (error) {
+      // Caller disconnect: nothing to recover with.
+      if (options.signal?.aborted) throw error;
+      if (isTimeoutAbort(error) || attemptSignal.aborted) {
+        // Our own per-attempt slice expired — the slice signal's abort reason
+        // is the TimeoutError DOMException the route maps to upstream_timeout.
+        lastTimeoutError = attemptSignal.reason instanceof Error ? attemptSignal.reason : error;
+        lastRaw = "";
+        lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+        continue;
+      }
+      if (!NoObjectGeneratedError.isInstance(error)) throw error;
+      lastError = error;
+      lastRaw =
+        typeof (error as { text?: unknown }).text === "string"
+          ? ((error as { text: string }).text ?? "")
+          : "";
+      lastFailure = failureFromCause(error);
+    }
   }
+
+  // A timeout on the final attempt means the provider never delivered —
+  // surface it as upstream_timeout; otherwise re-throw the structured-output
+  // failure (invalid_output for the routes).
+  if (lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
+    throw lastTimeoutError;
+  }
+  throw (
+    lastError ??
+    new NoObjectGeneratedError({
+      message: "The model's response could not be parsed into the required structure.",
+      text: lastRaw,
+      response: { id: "", modelId: "", timestamp: new Date() },
+      usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
+      finishReason: "unknown",
+    })
+  );
 }

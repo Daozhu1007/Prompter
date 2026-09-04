@@ -16,6 +16,9 @@ const bodySchema = z.object({
 
 type StreamEvent =
   | { type: "reasoning"; delta: string }
+  // v0.7.1 transparent recovery: plain-language notices (no schema/debug
+  // details) while the server repairs or regenerates structured output.
+  | { type: "status"; message: string }
   | { type: "result"; data: unknown }
   | { type: "error"; error: { code: string; message: string; retryable: boolean } };
 
@@ -71,6 +74,9 @@ export async function POST(request: NextRequest) {
           {
             onReasoning: (delta) => {
               if (delta) push({ type: "reasoning", delta });
+            },
+            onStatus: (message) => {
+              if (message) push({ type: "status", message });
             },
           },
         );
