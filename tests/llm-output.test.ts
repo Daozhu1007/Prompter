@@ -65,7 +65,7 @@ let modelOutput: string;
 
 /** Default: valid JSON wrapped in a markdown fence with chatty prose. */
 const FENCED_JSON =
-  'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"gaps":{"sufficientlyClear":true}}\n```';
+  'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"The user wants a study tool and has already established its direction.","decisionFrontier":[]},"gaps":{"sufficientlyClear":true}}\n```';
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -86,7 +86,12 @@ beforeAll(async () => {
           choices: [
             {
               index: 0,
-              message: { role: "assistant", content: isRepair ? '{"intent":{},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]}}' : modelOutput },
+              message: {
+                role: "assistant",
+                content: isRepair
+                  ? '{"intent":{},"understanding":{"workingTheory":"The task direction still needs one user decision.","decisionFrontier":[{"id":"direction","decision":"Choose the primary direction","whyItMatters":"It changes the result.","competingDirections":["Direction A","Direction B"]}]},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]}}'
+                  : modelOutput,
+              },
               finish_reason: "stop",
             },
           ],
@@ -164,6 +169,7 @@ const QUESTION_MODEL_OUTPUT = JSON.stringify({
 });
 
 const QUESTION_PAYLOAD = {
+  originalIdea: IDEA,
   intent: {
     schemaVersion: "1",
     goal: "A study-material manager for students",
@@ -177,8 +183,19 @@ const QUESTION_PAYLOAD = {
     decisions: [],
     unresolvedQuestions: ["Primary objective orientation"],
   },
+  understanding: {
+    workingTheory: "The user wants a study tool, but its primary learning outcome is unresolved.",
+    decisionFrontier: [
+      {
+        id: "primary-outcome",
+        decision: "Choose the primary learning outcome",
+        whyItMatters: "It changes the product direction.",
+        competingDirections: ["Organize material", "Retrieve material", "Understand material"],
+      },
+    ],
+  },
   gaps: { sufficientlyClear: false, remainingGaps: ["Primary objective orientation"] },
-  askedQuestions: [],
+  history: [],
   reshuffle: false,
 };
 

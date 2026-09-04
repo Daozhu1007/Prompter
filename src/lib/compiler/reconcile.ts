@@ -1,4 +1,10 @@
-import type { AgentReadyArtifact, ExpertDefault, IntentState } from "../schemas";
+import type {
+  AgentReadyArtifact,
+  AnswerRecord,
+  ExpertDefault,
+  IntentState,
+  UnderstandingState,
+} from "../schemas";
 
 /*
  * Traceability + quality guard for compilation (§25, D3/G2).
@@ -243,8 +249,16 @@ export function reconcileArtifact(
   candidate: AgentReadyArtifact,
   intent: IntentState,
   originalIdea?: string | null,
+  understanding?: UnderstandingState | null,
+  history?: AnswerRecord[],
 ): AgentReadyArtifact {
+  // Provenance evidence is intentionally limited to what the user actually
+  // supplied or confirmed. Prompter-authored question text and the provisional
+  // working theory are context for reasoning, never evidence that a normative
+  // requirement came from the user.
   const userContent = [
+    originalIdea ?? "",
+    ...(history ?? []).map((entry) => entry.answer.text),
     intent.goal ?? "",
     intent.context ?? "",
     intent.environment ?? "",
@@ -261,31 +275,57 @@ export function reconcileArtifact(
   const requirements = mergeTraceable(candidate.requirements, intent.requirements, userContent, demoted);
   const constraints = mergeTraceable(candidate.constraints, intent.constraints, userContent, demoted);
   const decisions = mergeTraceable(candidate.decisions, intent.decisions, userContent, demoted);
+  const acceptanceCriteria = mergeTraceable(
+    candidate.acceptanceCriteria,
+    intent.acceptanceCriteria,
+    userContent,
+    demoted,
+  );
 
   const expertDefaults = dedupeExpertDefaults([...demoted, ...candidate.expertDefaults]);
+  // Execution guidance is explicitly Prompter-authored. Keep it useful and
+  // dense, but never run it through a path that could promote it into a
+  // user-confirmed section.
+  const executionStrategy = dedupeNear(candidate.executionStrategy ?? []);
+
+  const workingTheory = understanding?.workingTheory;
+  const prompterInterpretation =
+    workingTheory && workingTheory.trim().length > 0
+      ? workingTheory
+      : (candidate.prompterInterpretation ?? "").trim();
 
   // Unresolved questions are authoritative: the agent must see what the user
   // never specified, even if the model dropped them — minus entries the
   // confirmed sections already settle.
   const confirmedTokens = new Set(
-    [...requirements, ...constraints, ...decisions, ...candidate.acceptanceCriteria].flatMap(
+    [...requirements, ...constraints, ...decisions, ...acceptanceCriteria].flatMap(
       (item) => tokenize(item),
     ),
   );
   const unresolvedItems = dedupeNear([
     ...intent.unresolvedQuestions,
+    ...(understanding?.decisionFrontier ?? []).map((item) => item.decision),
     ...candidate.unresolvedItems,
   ]).filter((item) => !isContradictedByConfirmed(item, confirmedTokens));
+
+  // Context is rendered as user-established, so only authoritative intent
+  // fields may populate it. Provisional interpretation belongs in the
+  // separately labelled prompterInterpretation field above.
+  const context = [intent.context, intent.environment]
+    .filter((item): item is string => Boolean(item?.trim()))
+    .join(" — ");
 
   return {
     schemaVersion: candidate.schemaVersion,
     objective: candidate.objective.trim() || intent.goal || fallbackObjective(originalIdea),
-    context: candidate.context,
+    prompterInterpretation,
+    context,
     requirements,
     constraints,
-    acceptanceCriteria: candidate.acceptanceCriteria,
+    acceptanceCriteria,
     deliverables: candidate.deliverables,
     decisions,
+    executionStrategy,
     expertDefaults,
     unresolvedItems,
   };

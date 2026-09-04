@@ -183,6 +183,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               dispatch({
                 type: "analysisOk",
                 intent: normalized.intent,
+                understanding: normalized.understanding,
                 gaps: normalized.gaps,
                 // Cap resolution at decision time (C1): the currently
                 // configured cap rides with the result into the reducer.
@@ -198,17 +199,24 @@ export function useSessionMachine(config: LlmConfig | null) {
           }
 
           case "questionGenerating": {
-            if (!state.intent || !state.gapAssessment) throw new Error("Missing intent state.");
+            if (!state.originalIdea || !state.intent || !state.gapAssessment) {
+              throw new Error("Missing question-generation context.");
+            }
             // A pending question means this entry regenerates alternatives
             // (Reshuffle); the normal loop always clears the question first.
             const reshuffle = state.currentQuestion !== null;
+            const sourceNotes = sourceNotesForCompile(state.sources);
             const result = await callLlmStream(
               "generateQuestion",
               {
+                originalIdea: state.originalIdea,
                 intent: state.intent,
+                understanding: state.understanding,
                 gaps: state.gapAssessment,
-                askedQuestions: state.history.map((entry) => entry.questionText),
+                history: state.history,
                 reshuffle,
+                ...(state.currentQuestion ? { currentQuestion: state.currentQuestion } : {}),
+                ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
               {
@@ -224,15 +232,27 @@ export function useSessionMachine(config: LlmConfig | null) {
           }
 
           case "updatingIntent": {
-            if (!state.intent || !state.currentQuestion || !state.pendingAnswer) {
+            if (
+              !state.originalIdea ||
+              !state.intent ||
+              !state.gapAssessment ||
+              !state.currentQuestion ||
+              !state.pendingAnswer
+            ) {
               throw new Error("Missing answer context.");
             }
+            const sourceNotes = sourceNotesForCompile(state.sources);
             const result = await callLlmStream(
               "updateIntent",
               {
+                originalIdea: state.originalIdea,
                 intent: state.intent,
+                understanding: state.understanding,
+                gaps: state.gapAssessment,
+                history: state.history,
                 question: state.currentQuestion,
                 answer: state.pendingAnswer,
+                ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),
               },
               config,
               {
@@ -247,6 +267,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               dispatch({
                 type: "updateOk",
                 intent: normalized.intent,
+                understanding: normalized.understanding,
                 gaps: normalized.gaps,
                 cap: resolveQuestionCap(config),
               });
@@ -266,6 +287,8 @@ export function useSessionMachine(config: LlmConfig | null) {
               "compileArtifact",
               {
                 intent: state.intent,
+                understanding: state.understanding,
+                history: state.history,
                 gaps: state.gapAssessment,
                 originalIdea: state.originalIdea,
                 ...(sourceNotes.length > 0 ? { sources: sourceNotes } : {}),

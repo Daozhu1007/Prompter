@@ -359,7 +359,13 @@ export default function App() {
         />
       )}
 
-      {detailsOpen && <DetailsDrawer intent={state.intent} onClose={() => setDetailsOpen(false)} />}
+      {detailsOpen && (
+        <DetailsDrawer
+          intent={state.intent}
+          understanding={state.understanding}
+          onClose={() => setDetailsOpen(false)}
+        />
+      )}
 
       {settingsOpen && <SettingsDialog config={config} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />}
     </div>

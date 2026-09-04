@@ -50,7 +50,7 @@ const question: ClarificationQuestion = {
 };
 
 const artifact: AgentReadyArtifact = {
-  schemaVersion: "2",
+  schemaVersion: "3",
   objective: "Goal",
   context: "",
   requirements: [],
@@ -58,6 +58,8 @@ const artifact: AgentReadyArtifact = {
   acceptanceCriteria: [],
   deliverables: [],
   decisions: [],
+  prompterInterpretation: "A provisional interpretation of the goal.",
+  executionStrategy: ["Inspect the task evidence first.", "Verify the completed result."],
   expertDefaults: [],
   unresolvedItems: [],
 };

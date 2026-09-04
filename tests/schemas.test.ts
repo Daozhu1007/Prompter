@@ -220,7 +220,11 @@ describe("gap assessment + artifact schemas", () => {
 
   it("normalizes an artifact that omits list fields", () => {
     const artifact = normalizeAgentReadyArtifact(
-      wireAgentReadyArtifactSchema.parse({ objective: "Do the thing" }),
+      wireAgentReadyArtifactSchema.parse({
+        objective: "Do the thing",
+        prompterInterpretation: "The task is to do the thing safely.",
+        executionStrategy: ["Inspect the current state.", "Verify the result."],
+      }),
     );
     expect(artifact.objective).toBe("Do the thing");
     expect(artifact.expertDefaults).toEqual([]);
@@ -231,6 +235,8 @@ describe("gap assessment + artifact schemas", () => {
     const artifact = normalizeAgentReadyArtifact(
       wireAgentReadyArtifactSchema.parse({
         objective: "Do the thing",
+        prompterInterpretation: "The task is to do the thing safely.",
+        executionStrategy: ["Inspect the current state.", "Verify the result."],
         expertDefaults: [
           {
             dimension: "  edge-cases  ",
@@ -253,6 +259,8 @@ describe("gap assessment + artifact schemas", () => {
     expect(() =>
       wireAgentReadyArtifactSchema.parse({
         objective: "Do the thing",
+        prompterInterpretation: "The task is to do the thing safely.",
+        executionStrategy: ["Inspect the current state.", "Verify the result."],
         expertDefaults: [{ statement: "Some default" }],
       }),
     ).toThrow();

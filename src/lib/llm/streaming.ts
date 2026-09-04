@@ -48,24 +48,24 @@ export interface LlmStreamOptions {
 
 const MOCK_REASONING: Record<OperationKind, readonly string[]> = {
   analyzeIdea: [
-    "Reading the idea and separating stated goals from implied constraints…",
-    "Checking the understanding against the core dimensions (goal, scope, environment, behaviors)…",
-    "Judging which unknowns would change the final artifact the most…",
+    "Separating user-established intent from Prompter's provisional interpretation…",
+    "Forming a working theory from the complete evidence…",
+    "Finding only unresolved decisions that could materially change the outcome…",
   ],
   generateQuestion: [
-    "Reviewing the gaps that are still open…",
-    "Eliminating questions already answered in the history…",
-    "Drafting concrete, mutually exclusive choices for the highest-value uncertainty…",
+    "Re-reading the original idea and complete clarification history…",
+    "Ranking the current decision frontier by impact on the artifact…",
+    "Drafting distinct choices for the single highest-value decision…",
   ],
   updateIntent: [
-    "Folding the answer into the structured intent…",
-    "Re-checking completeness and which critical dimensions remain…",
-    "Deciding whether another question would still change the outcome…",
+    "Re-evaluating all evidence in light of the new answer…",
+    "Updating confirmed intent without promoting interpretation into requirements…",
+    "Revising the working theory and rebuilding the decision frontier…",
   ],
   compileArtifact: [
-    "Turning the intent into an Agent-ready task…",
-    "Marking which sections the user confirmed and which stay Prompter suggestions…",
-    "Keeping genuinely open questions visible instead of inventing answers…",
+    "Turning confirmed intent and working understanding into an Agent-ready task…",
+    "Keeping interpretation and execution guidance separate from user requirements…",
+    "Adding a task-specific execution and verification strategy…",
   ],
   testConnection: [],
 };

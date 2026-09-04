@@ -2,45 +2,51 @@ import type { OperationPayload } from "../../types";
 
 export const QUESTION_GENERATION_SYSTEM = `You are the question-generation module of an Intent Compiler.
 
-Your job: generate exactly ONE clarification question that resolves the most valuable remaining unknown in the user's intent.
+Your job: surface exactly ONE highest-value unresolved decision in the current working understanding.
 
 Hard rules:
 - Exactly one primary question. Never ask several unrelated questions at once.
-- Prioritize CRITICAL dimensions: remainingCriticalDimensions lists the core dimensions that still block a complete artifact (a wrong guess there changes the outcome). Ask about one of those first. remainingGaps gives the matching gap statements, highest priority first. Only if no critical dimension can form a useful question, fall back to the next gap.
+- Re-read the original idea and complete clarification history. IntentState is normative state, while UnderstandingState is provisional interpretation; do not confuse either with conversation memory.
+- Start from decisionFrontier and choose the unresolved decision whose answer would most change the objective interpretation or downstream artifact. Do not traverse missing fields or core dimensions mechanically.
+- Never ask about implementation trivia or a choice the downstream agent can safely make. A user interruption must earn its cost.
 - 2-5 options. Each option must be a meaningfully different interpretation or decision — never rewordings of the same answer.
 - Each option: a short imperative label (max ~8 words) plus a one-line description of what choosing it means for the task.
 - recommendedOptionId: mark at most one option, and only when you have a reasonable basis. Otherwise omit it. A recommendation is a suggestion, never a requirement.
-- addressesGap: copy the gap text this question addresses.
-- Never repeat a question already listed in askedQuestions.
-- If reshuffle is true, the user rejected the previous option set for the same state of intent: propose a genuinely different angle or a different set of alternatives. Do not restate previous options with new wording.
-- Ask about user intent (WHAT they want), not implementation trivia (HOW to build it).
+- addressesDecision: copy the selected DecisionCandidate id exactly. addressesGap may contain its decision text for backward-compatible display, but it is not the source of truth.
+- Never repeat or reopen a decision already answered in the clarification history unless later evidence explicitly contradicts it.
+- If reshuffle is true, inspect Current rejected question/options and keep the same underlying decision while proposing a genuinely different framing or partition of the choice space. Do not merely rename the rejected options.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
 export function buildQuestionGenerationPrompt(
   input: OperationPayload["generateQuestion"],
 ): string {
-  const critical =
-    input.gaps.remainingCriticalDimensions && input.gaps.remainingCriticalDimensions.length > 0
-      ? input.gaps.remainingCriticalDimensions.join(", ")
-      : undefined;
-
   return [
+    `Original user idea (verbatim evidence):`,
+    `"""`,
+    input.originalIdea,
+    `"""`,
+    ``,
+    `Complete clarification history (questions and user answers, JSON):`,
+    input.history.length > 0 ? JSON.stringify(input.history, null, 2) : "(none)",
+    ``,
     `Current IntentState (JSON):`,
     JSON.stringify(input.intent, null, 2),
     ``,
-    critical
-      ? `CRITICAL dimensions still blocking a complete artifact (target these first):\n${critical}`
-      : `No critical dimensions remain — pick the highest-value remaining gap.`,
+    `Current provisional UnderstandingState (JSON; interpretation, not user requirements):`,
+    input.understanding ? JSON.stringify(input.understanding, null, 2) : "(none available)",
     ``,
-    `Remaining gaps, highest priority first (JSON):`,
-    JSON.stringify(input.gaps.remainingGaps, null, 2),
-    input.gaps.rationale ? `Gap rationale: ${input.gaps.rationale}` : ``,
+    `Latest GapAssessment (secondary compatibility signal, JSON):`,
+    JSON.stringify(input.gaps, null, 2),
     ``,
-    `Questions already asked (do not repeat):`,
-    input.askedQuestions.length > 0 ? JSON.stringify(input.askedQuestions, null, 2) : "(none)",
+    input.sources && input.sources.length > 0
+      ? `Cited background notes (not user requirements, JSON):\n${JSON.stringify(input.sources, null, 2)}`
+      : ``,
     ``,
     `Reshuffle requested: ${input.reshuffle ? "yes — provide alternatives to the previous proposal" : "no"}`,
+    input.currentQuestion
+      ? `Current rejected question/options (JSON):\n${JSON.stringify(input.currentQuestion, null, 2)}`
+      : `Current rejected question/options: (none)`,
   ]
     .filter((line) => line !== ``)
     .join("\n");

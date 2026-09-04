@@ -163,7 +163,8 @@ export function wireSchemaFor(operation: OperationKind): z.ZodTypeAny {
 /**
  * Wire object → normalized OperationResultMap envelope. Shared by the
  * generateObject path and the streaming path so both operations return the
- * exact same envelope shape ({ intent, gaps } / { question } / { artifact }).
+ * exact same envelope shape ({ intent, understanding, gaps } / { question } /
+ * { artifact }).
  * testConnection is excluded: it returns no model object to finalize.
  */
 export function finalizeOperationResult(
@@ -180,12 +181,19 @@ export function finalizeOperationResult(
       const sources = buildSourceRefs(input.sources, input.images, normalized.sourceNotes);
       return {
         intent: normalized.intent,
+        understanding: normalized.understanding,
         gaps: normalized.gaps,
         ...(sources.length > 0 ? { sources } : {}),
       };
     }
-    case "updateIntent":
-      return normalizeAnalysisResult(object);
+    case "updateIntent": {
+      const normalized = normalizeAnalysisResult(object);
+      return {
+        intent: normalized.intent,
+        understanding: normalized.understanding,
+        gaps: normalized.gaps,
+      };
+    }
     case "generateQuestion":
       return { question: normalizeQuestionResult(object) };
     case "compileArtifact": {
@@ -196,7 +204,15 @@ export function finalizeOperationResult(
       // Traceability guard (G2): demote invented "requirements" into marked
       // Expert Recommendations and restore everything the user actually
       // established (§25). The original idea backs the objective fallback.
-      return { artifact: reconcileArtifact(artifact, input.intent, input.originalIdea) };
+      return {
+        artifact: reconcileArtifact(
+          artifact,
+          input.intent,
+          input.originalIdea,
+          input.understanding,
+          input.history ?? undefined,
+        ),
+      };
     }
   }
 }

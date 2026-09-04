@@ -16,14 +16,15 @@ import type {
   Phase,
   SessionState,
   SourceRef,
+  UnderstandingState,
   UserAnswer,
 } from "../schemas";
 
 /*
  * Clarification state machine.
  *
- *   idle → analyzing → (gap decision) → questionGenerating → waitingForUser
- *     → updatingIntent → (gap decision) → … loop … → compiling → done
+ *   idle → analyzing → (decision frontier) → questionGenerating → waitingForUser
+ *     → updatingIntent → (decision frontier) → … loop … → compiling → done
  *   error is recoverable from any async phase via `retry`.
  *
  * `attempt` increases every time the machine ENTERS an async phase, so the
@@ -37,10 +38,10 @@ import type {
 export type SessionAction =
   | { type: "rehydrate"; state: SessionState }
   | { type: "start"; idea: string; sources?: SourceRef[]; notice?: string }
-  | { type: "analysisOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap; sources?: SourceRef[]; notice?: string }
+  | { type: "analysisOk"; intent: IntentState; understanding?: UnderstandingState; gaps: GapAssessment; cap?: QuestionCap; sources?: SourceRef[]; notice?: string }
   | { type: "questionOk"; question: ClarificationQuestion }
   | { type: "answer"; answer: UserAnswer }
-  | { type: "updateOk"; intent: IntentState; gaps: GapAssessment; cap?: QuestionCap }
+  | { type: "updateOk"; intent: IntentState; understanding?: UnderstandingState; gaps: GapAssessment; cap?: QuestionCap }
   | { type: "reshuffle" }
   | { type: "finish" }
   | { type: "compileOk"; artifact: AgentReadyArtifact; markdown: string }
@@ -81,6 +82,25 @@ export function decideNextAfterGaps(
   return "ask";
 }
 
+/**
+ * Intent Core vNext termination: once a working understanding exists, the
+ * decision frontier is the sole semantic reason to keep interrupting the
+ * user. A null understanding is a backward-compatible restored-session path
+ * and deliberately falls back to the legacy gap assessment.
+ */
+export function decideNextAfterUnderstanding(
+  understanding: UnderstandingState | null,
+  gaps: GapAssessment | null,
+  answeredCount: number,
+  cap: QuestionCap = DEFAULT_QUESTION_CAP,
+): "ask" | "compile" {
+  if (cap !== "unlimited" && answeredCount >= cap) return "compile";
+  if (understanding !== null) {
+    return understanding.decisionFrontier.length > 0 ? "ask" : "compile";
+  }
+  return decideNextAfterGaps(gaps, answeredCount, cap);
+}
+
 const SCALAR_INTENT_FIELDS = ["goal", "context", "environment"] as const;
 const LIST_INTENT_FIELDS = [
   "requirements",
@@ -113,6 +133,39 @@ export function intentHasDelta(before: IntentState | null, after: IntentState): 
   return false;
 }
 
+/** Working-theory/frontier changes count as progress even when no new
+ * normative requirement was established in IntentState. */
+export function understandingHasDelta(
+  before: UnderstandingState | null,
+  after: UnderstandingState | null,
+): boolean {
+  if (before === null && after === null) return false;
+  if (before === null || after === null) return true;
+  if (before.workingTheory.trim() !== after.workingTheory.trim()) return true;
+  if (before.decisionFrontier.length !== after.decisionFrontier.length) return true;
+
+  for (let index = 0; index < before.decisionFrontier.length; index += 1) {
+    const previous = before.decisionFrontier[index];
+    const next = after.decisionFrontier[index];
+    if (
+      previous.id.trim() !== next.id.trim() ||
+      previous.decision.trim() !== next.decision.trim() ||
+      previous.whyItMatters.trim() !== next.whyItMatters.trim()
+    ) {
+      return true;
+    }
+    const previousDirections = previous.competingDirections.map((entry) => entry.trim());
+    const nextDirections = next.competingDirections.map((entry) => entry.trim());
+    if (
+      previousDirections.length !== nextDirections.length ||
+      previousDirections.some((entry, directionIndex) => entry !== nextDirections[directionIndex])
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export type UpdateOutcome = {
   decision: "ask" | "compile";
   /** Streak of consecutive no-delta update rounds AFTER this round. */
@@ -128,22 +181,32 @@ export type UpdateOutcome = {
  *    with a visible notice (asking is no longer productive).
  * 2. Cap modes enforce the configured count cap; Unlimited mode enforces the
  *    absolute thermal ceiling with the same visible notice.
- * 3. Otherwise the completeness rules decide.
+ * 3. Otherwise the decision frontier decides (legacy null understanding falls
+ *    back to the completeness rules).
  * Deterministic and pure — every forced termination sets a visible notice.
  */
 export function decideNextAfterUpdate(options: {
   intentBefore: IntentState | null;
   intentAfter: IntentState;
+  understandingBefore?: UnderstandingState | null;
+  understandingAfter?: UnderstandingState | null;
   gaps: GapAssessment;
   answeredCount: number;
   cap: QuestionCap;
   noDeltaStreak: number;
 }): UpdateOutcome {
-  const delta = intentHasDelta(options.intentBefore, options.intentAfter);
+  const understandingBefore = options.understandingBefore ?? null;
+  const understandingAfter = options.understandingAfter ?? null;
+  const delta =
+    intentHasDelta(options.intentBefore, options.intentAfter) ||
+    understandingHasDelta(understandingBefore, understandingAfter);
   const noDeltaStreak = delta ? 0 : options.noDeltaStreak + 1;
-  const claimsCriticalDimensions = (options.gaps.remainingCriticalDimensions?.length ?? 0) > 0;
+  const claimsMaterialDecision =
+    options.understandingAfter !== undefined && options.understandingAfter !== null
+      ? options.understandingAfter.decisionFrontier.length > 0
+      : (options.gaps.remainingCriticalDimensions?.length ?? 0) > 0;
 
-  if (noDeltaStreak >= STALL_BREAKER_ROUNDS && claimsCriticalDimensions) {
+  if (noDeltaStreak >= STALL_BREAKER_ROUNDS && claimsMaterialDecision) {
     return { decision: "compile", noDeltaStreak, notice: STALL_NOTICE };
   }
   if (options.cap === "unlimited") {
@@ -154,7 +217,12 @@ export function decideNextAfterUpdate(options: {
     return { decision: "compile", noDeltaStreak, notice: null };
   }
   return {
-    decision: decideNextAfterGaps(options.gaps, options.answeredCount, options.cap),
+    decision: decideNextAfterUnderstanding(
+      options.understandingAfter ?? null,
+      options.gaps,
+      options.answeredCount,
+      options.cap,
+    ),
     noDeltaStreak,
     notice: null,
   };
@@ -211,13 +279,19 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       const withIntent: SessionState = {
         ...state,
         intent: action.intent,
+        understanding: action.understanding ?? state.understanding,
         gapAssessment: action.gaps,
         // Refined refs (fetch status + per-source notes) replace the initial ones.
         sources: action.sources ?? state.sources,
         notice: action.notice ?? state.notice,
       };
       const cap = action.cap ?? DEFAULT_QUESTION_CAP;
-      return decideNextAfterGaps(action.gaps, state.history.length, cap) === "ask"
+      return decideNextAfterUnderstanding(
+        withIntent.understanding,
+        action.gaps,
+        state.history.length,
+        cap,
+      ) === "ask"
         ? enterAsync(withIntent, "questionGenerating")
         : enterAsync(withIntent, "compiling");
     }
@@ -257,12 +331,15 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         answer: state.pendingAnswer,
         answeredAt: new Date().toISOString(),
       };
+      const nextUnderstanding = action.understanding ?? state.understanding;
       // Stall breaker + cap resolution at decision time (C1/C3): the hook
       // passes the currently configured cap with every dispatched result, so
       // restored sessions pick up the user's latest setting immediately.
       const outcome = decideNextAfterUpdate({
         intentBefore: state.intent,
         intentAfter: action.intent,
+        understandingBefore: state.understanding,
+        understandingAfter: nextUnderstanding,
         gaps: action.gaps,
         answeredCount: state.history.length + 1,
         cap: action.cap ?? DEFAULT_QUESTION_CAP,
@@ -271,6 +348,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       const next: SessionState = {
         ...state,
         intent: action.intent,
+        understanding: nextUnderstanding,
         gapAssessment: action.gaps,
         history: [...state.history, record],
         currentQuestion: null,

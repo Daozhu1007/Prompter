@@ -5,6 +5,7 @@ import type {
   generateQuestionPayloadSchema,
   gapAssessmentSchema,
   intentSchema,
+  understandingStateSchema,
   operationKindSchema,
   phaseSchema,
   sourceRefSchema,
@@ -21,6 +22,7 @@ export type { QuestionCap } from "./constants";
 export type Phase = z.infer<typeof phaseSchema>;
 export type OperationKind = z.infer<typeof operationKindSchema>;
 export type IntentState = z.infer<typeof intentSchema>;
+export type UnderstandingState = z.infer<typeof understandingStateSchema>;
 export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
 export type AgentReadyArtifact = z.infer<typeof agentReadyArtifactSchema>;
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
@@ -36,9 +38,14 @@ export type OperationPayload = {
 };
 
 export type OperationResultMap = {
-  analyzeIdea: { intent: IntentState; gaps: GapAssessment; sources?: SourceRef[] };
+  analyzeIdea: {
+    intent: IntentState;
+    understanding: UnderstandingState;
+    gaps: GapAssessment;
+    sources?: SourceRef[];
+  };
   generateQuestion: { question: import("./schemas").ClarificationQuestion };
-  updateIntent: { intent: IntentState; gaps: GapAssessment };
+  updateIntent: { intent: IntentState; understanding: UnderstandingState; gaps: GapAssessment };
   compileArtifact: { artifact: AgentReadyArtifact };
   testConnection: { message: string };
 };
@@ -50,6 +57,7 @@ export function emptySession(): SessionState {
     originalIdea: null,
     sources: [],
     intent: null,
+    understanding: null,
     currentQuestion: null,
     pendingAnswer: null,
     history: [],

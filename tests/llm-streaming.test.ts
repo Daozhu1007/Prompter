@@ -18,7 +18,7 @@ import type { LlmConfig } from "@/lib/schemas";
 const IDEA = "Build a tool that helps students manage study materials.";
 
 const VALID_FENCED_JSON =
-  'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"gaps":{"sufficientlyClear":true}}\n```';
+  'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"A student wants one place to manage study materials.","decisionFrontier":[{"id":"d1","decision":"Which management failure comes first?","whyItMatters":"It changes what the tool optimizes for.","competingDirections":["Organize materials","Plan study time"]}]},"gaps":{"sufficientlyClear":true}}\n```';
 
 describe("mock provider streams reasoning then the envelope", () => {
   it("emits reasoning deltas before resolving with the normalized result", async () => {

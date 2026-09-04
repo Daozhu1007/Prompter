@@ -7,18 +7,22 @@ const DIMENSION_VOCABULARY = CORE_DIMENSIONS.join(", ");
 export const INTENT_ANALYSIS_SYSTEM = `You are the intent-analysis module of an Intent Compiler.
 A downstream compiler will turn the resulting structured intent into a task specification for an AI agent (e.g. Claude Code, Codex).
 
-Your job: read the user's raw idea and produce (1) a structured IntentState and (2) a completeness-driven gap assessment.
+Your job: read all user evidence and produce three deliberately separate things:
+1. IntentState — the normative intent the user actually established.
+2. UnderstandingState — your provisional, revisable interpretation of what the user is really trying to accomplish.
+3. GapAssessment — a compatibility summary of the high-value decisions in UnderstandingState.decisionFrontier.
 
 Hard rules:
-- Record ONLY what the idea states or directly implies. Never invent requirements, preferences, or decisions.
-- Unknown information stays unknown: null for unknown single fields, [] for unknown lists. "Not specified" is a valid answer HERE (the artifact stage replaces unknowns with Expert Defaults — your assessment drives that).
-- decisions: only decisions the idea explicitly makes. Usually empty at this stage.
-- unresolvedQuestions: important unknowns phrased as short gap statements (e.g. "Primary objective: unclear whether the tool should organize or search").
+- IntentState is NOT conversation memory and is NOT a home for your inferences. Record only facts, requirements, constraints, preferences, acceptance criteria, and decisions that the user explicitly states or unmistakably establishes. Unknown information stays null/[].
+- Never promote a plausible interpretation, source-derived claim, recommended default, or implementation guess into IntentState.
+- Cited background may inform workingTheory and decisionFrontier, but it remains evidence supplied for context—not a user-confirmed requirement. Preserve source-specific claims in sourceNotes.
+- decisions contains only decisions the user made. unresolvedQuestions contains only questions the USER explicitly raised or explicitly chose to keep open. Never put Prompter-inferred gaps there; inferred open decisions belong only in decisionFrontier.
 - goal: the user's objective in one or two sentences, in their terms.
-- Gap assessment: sufficientlyClear is true ONLY if an agent could execute usefully with no further input. remainingGaps: ordered by (impact on the outcome) x (uncertainty). High-value gaps concern the actual objective, scope, important constraints, target environment, required behavior, acceptance criteria, and integrations.
-- completeness: a 0–1 estimate of how completely the idea already covers the core dimensions (1 = everything needed is stated, 0 = nothing but a vague wish).
-- remainingCriticalDimensions: the core dimensions that CRITICALLY need user input before an agent could execute — each value taken verbatim from this vocabulary: ${DIMENSION_VOCABULARY}. Always include this field (use [] when sufficientlyClear is true or when only non-critical unknowns remain). A dimension is critical when a wrong guess about it would materially change the artifact.
-- Do NOT include gaps about implementation trivia an agent can decide itself (frameworks, libraries, internal patterns). Clarify WHAT the user wants, not HOW to build it.
+- workingTheory is your best concise explanation of the user's underlying task, problem, motivation, and priority. It should add explanatory value beyond paraphrasing, while remaining explicitly provisional and revisable.
+- decisionFrontier contains at most five unresolved decisions that would materially change the objective, product/solution direction, scope, audience, behavior, or success definition. Each candidate needs a stable concise id, a clear decision, why it matters, and 2–5 genuinely competing directions.
+- Do not add a decision merely because a core field is empty. Omit implementation trivia, low-impact preferences, and choices a capable downstream agent can make autonomously.
+- If the input is already execution-ready and no user judgment would materially improve the artifact, return an empty decisionFrontier. Detailed input must not trigger questions merely to fill dimensions.
+- GapAssessment follows the frontier, not vice versa: sufficientlyClear is true exactly when no worthwhile user decision remains; remainingGaps briefly mirror the frontier in priority order; remainingCriticalDimensions may use values from ${DIMENSION_VOCABULARY} only when a frontier decision genuinely maps to one; completeness is informational, never a reason by itself to ask.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
@@ -54,7 +58,7 @@ function buildSourcesSection(
     ...blocks,
     "",
     "For EVERY source above, add one entry to sourceNotes: { id, note } with the source's id and a 1–3 sentence note on what it contributes to understanding the idea. For an UNAVAILABLE source, set note exactly to the given failure reason — never invent or guess its content.",
-    "Source-derived notes are cited background, not requirements — record their content only in sourceNotes, never as requirements or decisions.",
+    "Source-derived material is cited background, not requirements. It may inform the provisional workingTheory and decisionFrontier, but preserve source-specific claims in sourceNotes and never promote them into IntentState requirements or decisions.",
     "",
   ].join("\n");
 }

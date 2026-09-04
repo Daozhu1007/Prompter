@@ -13,7 +13,7 @@ import type { AgentReadyArtifact, ExpertDefault } from "@/lib/schemas";
 
 function artifact(partial: Partial<AgentReadyArtifact>): AgentReadyArtifact {
   return {
-    schemaVersion: "2",
+    schemaVersion: "3",
     objective: "Build a study-material manager",
     context: "For university students.",
     requirements: [],
@@ -21,6 +21,11 @@ function artifact(partial: Partial<AgentReadyArtifact>): AgentReadyArtifact {
     acceptanceCriteria: [],
     deliverables: [],
     decisions: [],
+    prompterInterpretation: "The user wants a dependable way to manage study material.",
+    executionStrategy: [
+      "Inspect the current workflow before changing it.",
+      "Verify the result against the confirmed acceptance criteria.",
+    ],
     expertDefaults: [],
     unresolvedItems: [],
     ...partial,
@@ -81,14 +86,12 @@ describe("renderArtifact — provenance marking (G2, section-level per C4)", () 
     // The honesty section stays, phrased without blanks.
     expect(markdown).toContain("## Remaining Uncertainty");
     // With no Expert Defaults the boilerplate must not reference that (omitted) section.
-    expect(markdown).toContain("None identified — every core dimension is user-confirmed.");
+    expect(markdown).toContain("No decision-worthy uncertainty remains.");
     // With Expert Defaults present it names the authority class honestly.
     const withDefaults = renderArtifact(
       artifact({ context: "  ", expertDefaults: [expertDefault({})] }),
     );
-    expect(withDefaults).toContain(
-      "None identified — every core dimension above is either user-confirmed or covered by an Expert Recommendation.",
-    );
+    expect(withDefaults).toContain("No decision-worthy uncertainty remains.");
   });
 
   it("renders recommendations as binding defaults WITHOUT per-item tags, rationale kept", () => {

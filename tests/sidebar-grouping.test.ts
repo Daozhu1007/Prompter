@@ -28,6 +28,7 @@ function session(id: string, updatedAt: Date, workspacePath?: string): StoredSes
       originalIdea: `idea ${id}`,
       sources: [],
       intent: null,
+      understanding: null,
       currentQuestion: null,
       pendingAnswer: null,
       history: [],

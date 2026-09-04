@@ -81,6 +81,59 @@ export function normalizeIntent(raw: z.infer<typeof wireIntentSchema>): IntentSt
 }
 
 // ---------------------------------------------------------------------------
+// Working understanding (provisional, revisable, and non-normative)
+// ---------------------------------------------------------------------------
+
+export const decisionCandidateSchema = z.object({
+  id: z.string(),
+  decision: z.string(),
+  whyItMatters: z.string(),
+  competingDirections: z.array(z.string()).min(2).max(5),
+});
+
+export type DecisionCandidate = z.infer<typeof decisionCandidateSchema>;
+
+export const understandingStateSchema = z.object({
+  workingTheory: z.string(),
+  decisionFrontier: z.array(decisionCandidateSchema).max(5),
+});
+
+export type UnderstandingState = z.infer<typeof understandingStateSchema>;
+
+/** Plain wire schemas remain JSON-Schema-compatible for structured output. */
+export const wireDecisionCandidateSchema = z.object({
+  id: z.string().min(1),
+  decision: z.string().min(1),
+  whyItMatters: z.string().min(1),
+  competingDirections: z.array(z.string().min(1)).min(2).max(5),
+});
+
+export const wireUnderstandingStateSchema = z.object({
+  workingTheory: z.string().min(1),
+  decisionFrontier: z.array(wireDecisionCandidateSchema).max(5),
+});
+
+export function normalizeDecisionCandidate(
+  raw: z.infer<typeof wireDecisionCandidateSchema>,
+): DecisionCandidate {
+  return {
+    id: raw.id.trim(),
+    decision: raw.decision.trim(),
+    whyItMatters: raw.whyItMatters.trim(),
+    competingDirections: raw.competingDirections.map((direction) => direction.trim()),
+  };
+}
+
+export function normalizeUnderstandingState(
+  raw: z.infer<typeof wireUnderstandingStateSchema>,
+): UnderstandingState {
+  return {
+    workingTheory: raw.workingTheory.trim(),
+    decisionFrontier: raw.decisionFrontier.map(normalizeDecisionCandidate),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Gap assessment (result of analyzing / updating)
 // ---------------------------------------------------------------------------
 
@@ -145,6 +198,7 @@ export const clarificationQuestionSchema = z
     options: z.array(clarificationOptionSchema),
     recommendedOptionId: z.string().optional(),
     addressesGap: z.string().optional(),
+    addressesDecision: z.string().optional(),
   })
   .refine(
     (q) => q.recommendedOptionId == null || q.options.some((o) => o.id === q.recommendedOptionId),
@@ -166,6 +220,7 @@ export const wireClarificationQuestionSchema = z.object({
   options: z.array(wireClarificationOptionSchema).min(2).max(5),
   recommendedOptionId: z.string().nullish(),
   addressesGap: z.string().nullish(),
+  addressesDecision: z.string().nullish(),
 });
 
 export function normalizeClarificationQuestion(
@@ -185,6 +240,7 @@ export function normalizeClarificationQuestion(
         ? raw.recommendedOptionId
         : undefined,
     addressesGap: raw.addressesGap?.trim() ? raw.addressesGap : undefined,
+    addressesDecision: raw.addressesDecision?.trim() ? raw.addressesDecision : undefined,
   };
 }
 
@@ -231,6 +287,8 @@ export const agentReadyArtifactSchema = z.object({
   acceptanceCriteria: z.array(z.string()),
   deliverables: z.array(z.string()),
   decisions: z.array(z.string()),
+  prompterInterpretation: z.string().default(""),
+  executionStrategy: z.array(z.string()).default([]),
   expertDefaults: z.array(expertDefaultSchema),
   unresolvedItems: z.array(z.string()),
 });
@@ -246,6 +304,8 @@ export const wireAgentReadyArtifactSchema = z.object({
   acceptanceCriteria: z.array(z.string()).nullish(),
   deliverables: z.array(z.string()).nullish(),
   decisions: z.array(z.string()).nullish(),
+  prompterInterpretation: z.string().min(1),
+  executionStrategy: z.array(z.string().min(1)).min(2).max(8),
   expertDefaults: z.array(wireExpertDefaultSchema).nullish(),
   unresolvedItems: z.array(z.string()).nullish(),
 });
@@ -262,6 +322,8 @@ export function normalizeAgentReadyArtifact(
     acceptanceCriteria: raw.acceptanceCriteria ?? [],
     deliverables: raw.deliverables ?? [],
     decisions: raw.decisions ?? [],
+    prompterInterpretation: raw.prompterInterpretation.trim(),
+    executionStrategy: raw.executionStrategy.map((step) => step.trim()),
     expertDefaults: (raw.expertDefaults ?? [])
       .map(normalizeExpertDefault)
       .filter((d) => d.statement.length > 0),
@@ -297,6 +359,9 @@ export type SourceRef = z.infer<typeof sourceRefSchema>;
 
 export const wireAnalysisResultSchema = z.object({
   intent: wireIntentSchema,
+  // Fresh analysis/update output must always include a current interpretation.
+  // Persistence remains nullable separately so pre-vNext sessions still load.
+  understanding: wireUnderstandingStateSchema,
   gaps: wireGapAssessmentSchema,
   // v0.5: the model's extracted summary per source id. Optional — a model
   // that omits it just loses the per-source notes (fallbacks apply).
@@ -313,6 +378,7 @@ export const wireArtifactResultSchema = z.object({
 
 export function normalizeAnalysisResult(raw: unknown): {
   intent: IntentState;
+  understanding: UnderstandingState;
   gaps: GapAssessment;
   /** v0.5: model-extracted per-source notes (cited background); may be []. */
   sourceNotes: Array<{ id: string; note: string }>;
@@ -320,6 +386,7 @@ export function normalizeAnalysisResult(raw: unknown): {
   const parsed = wireAnalysisResultSchema.parse(raw);
   return {
     intent: normalizeIntent(parsed.intent),
+    understanding: normalizeUnderstandingState(parsed.understanding),
     gaps: normalizeGapAssessment(parsed.gaps),
     sourceNotes: (parsed.sourceNotes ?? [])
       .filter((note) => note.id.trim().length > 0 && note.note.trim().length > 0)
@@ -401,6 +468,8 @@ export const sessionSchema = z.object({
   // by ref id). Defaults keep pre-v0.5 sessions loading unchanged.
   sources: z.array(sourceRefSchema).default([]),
   intent: intentSchema.nullable(),
+  // Added additively: old persisted sessions have no interpretation state.
+  understanding: understandingStateSchema.nullable().default(null),
   currentQuestion: clarificationQuestionSchema.nullable(),
   pendingAnswer: userAnswerSchema.nullable(),
   history: z.array(answerRecordSchema),
@@ -547,17 +616,33 @@ export const analyzeIdeaPayloadSchema = z.object({
     .nullish(),
 });
 
+/** Compact cited-background evidence safe to reuse after initial analysis. */
+export const sourceNotePayloadSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  note: z.string(),
+});
+
 export const generateQuestionPayloadSchema = z.object({
+  originalIdea: z.string().min(1).max(8000),
   intent: intentSchema,
+  understanding: understandingStateSchema.nullable(),
   gaps: gapAssessmentSchema,
-  askedQuestions: z.array(z.string()),
+  history: z.array(answerRecordSchema),
   reshuffle: z.boolean(),
+  currentQuestion: clarificationQuestionSchema.optional(),
+  sources: z.array(sourceNotePayloadSchema).optional(),
 });
 
 export const updateIntentPayloadSchema = z.object({
+  originalIdea: z.string().min(1).max(8000),
   intent: intentSchema,
+  understanding: understandingStateSchema.nullable(),
+  gaps: gapAssessmentSchema,
+  history: z.array(answerRecordSchema),
   question: clarificationQuestionSchema,
   answer: userAnswerSchema,
+  sources: z.array(sourceNotePayloadSchema).optional(),
 });
 
 /**
@@ -568,13 +653,13 @@ export const updateIntentPayloadSchema = z.object({
  */
 export const compileArtifactPayloadSchema = z.object({
   intent: intentSchema,
+  understanding: understandingStateSchema.nullish(),
+  history: z.array(answerRecordSchema).nullish(),
   gaps: gapAssessmentSchema.nullish(),
   originalIdea: z.string().nullish(),
   // v0.5: cited-background source NOTES only (never raw fetched text) so an
   // Expert-Default rationale may cite a source ("per README [1]").
-  sources: z
-    .array(z.object({ id: z.string(), label: z.string(), note: z.string() }))
-    .nullish(),
+  sources: z.array(sourceNotePayloadSchema).nullish(),
 });
 
 export const testConnectionPayloadSchema = z.object({}).optional();

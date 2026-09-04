@@ -1,5 +1,5 @@
 export const INTENT_SCHEMA_VERSION = "1";
-export const ARTIFACT_SCHEMA_VERSION = "2";
+export const ARTIFACT_SCHEMA_VERSION = "3";
 
 /**
  * G1 safety cap, not a target: clarification terminates on completeness

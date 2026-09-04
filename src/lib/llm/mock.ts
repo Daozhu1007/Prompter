@@ -13,117 +13,28 @@ import type { FetchSourceResult, SourceFetcher } from "../sources/fetcher";
  * key. It is clearly labeled "Mock (offline)" in the provider settings —
  * it is a development/testing aid, not a product feature.
  *
- * The gap library covers 7 critical dimensions so a full mock loop can
- * legitimately exceed the old 5-question habit and exercise the new
- * completeness-driven termination (D2) end to end.
+ * Intent Core vNext deliberately keeps this mock semantic-neutral: it never
+ * guesses a domain from keywords or treats input length as understanding. It
+ * runs one generic, deterministic high-value direction decision and then
+ * compiles, which exercises the real evidence/understanding contracts without
+ * pretending an offline script can reproduce model reasoning.
  */
 
-const GAP_LIBRARY = [
-  {
-    dimension: "goal",
-    gap: "Primary objective orientation",
-    question: "What is the main thing this should help you accomplish?",
-    options: [
-      { label: "Organize and structure", description: "Focus on collecting and categorizing existing material." },
-      { label: "Faster retrieval", description: "Focus on quickly finding what you already have." },
-      { label: "Deeper understanding", description: "Focus on summarizing and explaining the content." },
-    ],
-    alt: [
-      { label: "Automate the busywork", description: "Recurring upkeep should happen without manual effort." },
-      { label: "Collaborate with others", description: "Several people should work with the same material." },
-      { label: "Track progress over time", description: "The tool should remember status and history." },
-    ],
-  },
-  {
-    dimension: "audience-environment",
-    gap: "Target platform",
-    question: "Where should this primarily live and run?",
-    options: [
-      { label: "Web app", description: "Runs in the browser, usable from any device." },
-      { label: "Local CLI tool", description: "Runs in the terminal next to your files." },
-      { label: "Desktop app", description: "A standalone installed application." },
-    ],
-    alt: [
-      { label: "Browser extension", description: "Lives where the material already is: the browser." },
-      { label: "Mobile app", description: "Always with you, on the phone." },
-      { label: "No preference", description: "Let the executing agent choose the most practical form." },
-    ],
-  },
-  {
-    dimension: "key-behaviors",
-    gap: "Data persistence",
-    question: "Should the data survive across sessions and restarts?",
-    options: [
-      { label: "Persistent storage", description: "Everything is saved and still there next time." },
-      { label: "Session-only", description: "Nothing is kept after the app is closed." },
-      { label: "Local files", description: "Data lives in plain files the user controls." },
-    ],
-    alt: [
-      { label: "Cloud sync", description: "Data follows the user across devices." },
-      { label: "Persistent, with export", description: "Saved locally, plus a manual backup/export option." },
-      { label: "Not important", description: "Whichever is simplest to build." },
-    ],
-  },
-  {
-    dimension: "integrations",
-    gap: "Integrations with existing tools",
-    question: "Which existing tools or files must this work with?",
-    options: [
-      { label: "Plain files and folders", description: "Reads and writes ordinary local files." },
-      { label: "A specific service", description: "Must connect to one named external service." },
-      { label: "None — standalone", description: "No external integrations required." },
-    ],
-    alt: [
-      { label: "Browser bookmarks", description: "Works with what the browser already saved." },
-      { label: "Import existing exports", description: "Accepts CSV/JSON exports from other tools." },
-      { label: "Decide later", description: "Leave integrations unspecified for now." },
-    ],
-  },
-  {
-    dimension: "scope",
-    gap: "Scope of the first version",
-    question: "How much should the first version cover?",
-    options: [
-      { label: "Minimal core", description: "One focused workflow, polished end to end." },
-      { label: "Full feature set", description: "Everything described, even if rougher around the edges." },
-      { label: "Core plus one extra", description: "The main workflow plus the single most-wanted extra." },
-    ],
-    alt: [
-      { label: "Prototype only", description: "A throwaway sketch to validate the idea first." },
-      { label: "Foundation first", description: "Infrastructure and structure before visible features." },
-      { label: "You decide", description: "Let the executing agent pick a sensible scope." },
-    ],
-  },
-  {
-    dimension: "constraints",
-    gap: "Hard constraints and boundaries",
-    question: "Are there hard constraints the result must respect?",
-    options: [
-      { label: "Offline and local", description: "No network access, no external accounts." },
-      { label: "Free of paid services", description: "Only free tools and services may be used." },
-      { label: "No hard constraints", description: "Anything goes as long as it works." },
-    ],
-    alt: [
-      { label: "Privacy first", description: "No data ever leaves the user's device." },
-      { label: "Must stay simple", description: "No configuration, no setup steps for the user." },
-      { label: "Team-ready", description: "Several people must be able to use it together." },
-    ],
-  },
-  {
-    dimension: "acceptance-criteria",
-    gap: "How success is measured",
-    question: "What outcome would make this a success for you?",
-    options: [
-      { label: "It just works", description: "The main workflow completes without errors." },
-      { label: "Saves real time", description: "The old way took minutes; the new way takes seconds." },
-      { label: "Enjoyable to use", description: "It feels clean and pleasant, not just functional." },
-    ],
-    alt: [
-      { label: "Nothing breaks", description: "Edge cases handled, no data ever lost." },
-      { label: "Others can use it", description: "A stranger succeeds without explanation." },
-      { label: "You decide", description: "Let the executing agent define reasonable criteria." },
-    ],
-  },
+const MOCK_DECISION = {
+  id: "mock-primary-direction",
+  decision: "Choose the outcome direction that should anchor the task",
+  whyItMatters: "A different direction changes whether the agent should execute immediately, investigate first, or stage the work.",
+  competingDirections: [
+    "Produce the smallest useful result now",
+    "Investigate and compare directions before execution",
+    "Create a phased plan with an initial deliverable",
+  ],
+} as const;
+
+const MOCK_RESHUFFLED_DIRECTIONS = [
+  "Optimize for the fastest real-world validation",
+  "Optimize for the strongest evidence before acting",
+  "Optimize for flexibility as the task evolves",
 ] as const;
 
 function sleep(ms: number): Promise<void> {
@@ -159,20 +70,9 @@ export const mockFetchSource: SourceFetcher = async (url: string): Promise<Fetch
   };
 };
 
-function firstSentence(idea: string): string {
-  const match = idea.match(/^[^.!?]*[.!?]/);
-  return (match ? match[0] : idea).trim();
-}
-
-function dimensionsFor(gaps: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const gap of gaps) {
-    const dimension = (GAP_LIBRARY as readonly { dimension: string; gap: string }[]).find(
-      (entry) => entry.gap === gap,
-    )?.dimension;
-    if (typeof dimension === "string") out.push(dimension);
-  }
-  return out;
+function concise(text: string, max = 240): string {
+  const trimmed = text.trim().replace(/\s+/g, " ");
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max).trimEnd()}…`;
 }
 
 export async function runMockOperation<K extends OperationKind>(
@@ -186,11 +86,14 @@ export async function runMockOperation<K extends OperationKind>(
     case "analyzeIdea": {
       const { idea, images, sources } = payload as OperationPayload["analyzeIdea"];
       const intent = emptyIntent();
-      intent.goal = firstSentence(idea.trim()) || idea.trim();
-      intent.unresolvedQuestions = GAP_LIBRARY.map((entry) => entry.gap);
-      const sufficientlyClear = idea.trim().split(/\s+/).length >= 50;
-      if (sufficientlyClear) intent.unresolvedQuestions = [];
-      const remainingGaps = sufficientlyClear ? [] : intent.unresolvedQuestions.slice();
+      // Preserve the user's evidence rather than pretending an offline keyword
+      // parser can identify domain-specific normative fields.
+      intent.goal = idea.trim();
+      intent.unresolvedQuestions = [];
+      const understanding = {
+        workingTheory: `Mock provisional understanding: the user wants an execution-capable result for “${concise(idea)}”.`,
+        decisionFrontier: [{ ...MOCK_DECISION, competingDirections: [...MOCK_DECISION.competingDirections] }],
+      };
 
       // v0.5 scripted provenance: every url source gets a note from its
       // scripted fetch outcome; every image source gets the scripted vision
@@ -215,14 +118,13 @@ export async function runMockOperation<K extends OperationKind>(
 
       return {
         intent,
+        understanding,
         gaps: {
-          sufficientlyClear,
-          remainingGaps,
-          remainingCriticalDimensions: dimensionsFor(remainingGaps),
-          completeness: sufficientlyClear ? 1 : 0.15,
-          rationale: sufficientlyClear
-            ? "Mock: the idea is detailed enough to compile."
-            : "Mock: several high-impact unknowns remain.",
+          sufficientlyClear: false,
+          remainingGaps: [MOCK_DECISION.decision],
+          remainingCriticalDimensions: ["goal"],
+          completeness: 0.5,
+          rationale: "Mock: one generic direction decision remains; no domain understanding is simulated offline.",
         },
         ...(sourceRefs.length > 0 ? { sources: sourceRefs } : {}),
       } as OperationResultMap[K];
@@ -230,20 +132,25 @@ export async function runMockOperation<K extends OperationKind>(
 
     case "generateQuestion": {
       const input = payload as OperationPayload["generateQuestion"];
-      const index = Math.min(input.askedQuestions.length, GAP_LIBRARY.length - 1);
-      const entry = GAP_LIBRARY[index];
-      const variant = input.reshuffle && entry.alt ? entry.alt : entry.options;
+      const candidate = input.understanding?.decisionFrontier[0] ?? {
+        ...MOCK_DECISION,
+        competingDirections: [...MOCK_DECISION.competingDirections],
+      };
+      const directions = input.reshuffle
+        ? [...MOCK_RESHUFFLED_DIRECTIONS]
+        : candidate.competingDirections;
       const suffix = input.reshuffle ? "alt" : "std";
       const question = {
-        id: `mock-q-${index}-${suffix}-${input.askedQuestions.length}`,
-        question: entry.question,
-        options: variant.map((o, i) => ({
-          id: `mock-opt-${index}-${suffix}-${i + 1}`,
-          label: o.label,
-          description: o.description,
+        id: `mock-q-${candidate.id}-${suffix}`,
+        question: "Which direction should anchor the outcome?",
+        options: directions.map((direction, index) => ({
+          id: `mock-opt-${candidate.id}-${suffix}-${index + 1}`,
+          label: concise(direction, 56),
+          description: `Use this as the governing direction: ${direction}.`,
         })),
-        recommendedOptionId: `mock-opt-${index}-${suffix}-1`,
-        addressesGap: entry.gap,
+        recommendedOptionId: `mock-opt-${candidate.id}-${suffix}-1`,
+        addressesGap: candidate.decision,
+        addressesDecision: candidate.id,
       };
       return { question } as OperationResultMap[K];
     }
@@ -255,53 +162,57 @@ export async function runMockOperation<K extends OperationKind>(
         input.answer.kind === "option"
           ? (input.answer.optionLabel ?? input.answer.text)
           : input.answer.text;
-      intent.decisions.push(`Q: ${input.question.question} → ${answerText}`);
-      if (input.question.addressesGap) {
-        intent.unresolvedQuestions = intent.unresolvedQuestions.filter(
-          (gap) => gap !== input.question.addressesGap,
-        );
-      }
-      const remainingGaps = intent.unresolvedQuestions.slice();
-      const remainingCriticalDimensions = dimensionsFor(remainingGaps);
-      const total = GAP_LIBRARY.length;
+      intent.decisions.push(`Outcome direction: ${answerText} — chosen by user.`);
+      const resolvedId = input.question.addressesDecision;
+      const previousFrontier = input.understanding?.decisionFrontier ?? [];
+      const decisionFrontier = resolvedId
+        ? previousFrontier.filter((candidate) => candidate.id !== resolvedId)
+        : [];
+      const understanding = {
+        workingTheory: `${input.understanding?.workingTheory ?? `The task is based on “${concise(input.originalIdea)}”.`} The user chose “${concise(answerText, 120)}” as the outcome direction.`,
+        decisionFrontier,
+      };
       return {
         intent,
+        understanding,
         gaps: {
-          sufficientlyClear: remainingCriticalDimensions.length === 0,
-          remainingGaps,
-          remainingCriticalDimensions,
-          completeness: (total - remainingGaps.length) / total,
-          rationale: "Mock: recomputed from remaining unresolved questions.",
+          sufficientlyClear: decisionFrontier.length === 0,
+          remainingGaps: decisionFrontier.map((candidate) => candidate.decision),
+          remainingCriticalDimensions: decisionFrontier.length > 0 ? ["goal"] : [],
+          completeness: decisionFrontier.length > 0 ? 0.5 : 1,
+          rationale: "Mock: recomputed from the deterministic decision frontier.",
         },
       } as OperationResultMap[K];
     }
 
     case "compileArtifact": {
-      const { intent, originalIdea } = payload as OperationPayload["compileArtifact"];
+      const { intent, originalIdea, understanding } = payload as OperationPayload["compileArtifact"];
       const context = [intent.context, intent.environment].filter(Boolean).join(" — ");
+      const objective = intent.goal ?? fallbackObjective(originalIdea);
       const artifact = {
         schemaVersion: ARTIFACT_SCHEMA_VERSION,
-        // D3: fall back to the user's original idea, never a blank placeholder.
-        objective: intent.goal ?? fallbackObjective(originalIdea),
-        context: context || "No dedicated context was given — the Expert Recommendations below define the operating assumptions.",
-        requirements: [...intent.requirements, ...intent.preferences],
+        objective,
+        context,
+        requirements: intent.requirements,
         constraints: intent.constraints,
-        acceptanceCriteria:
-          intent.acceptanceCriteria.length > 0
-            ? intent.acceptanceCriteria
-            : ["The delivered result satisfies every stated requirement and decision."],
-        deliverables: ["A working implementation addressing the objective"],
+        acceptanceCriteria: intent.acceptanceCriteria,
+        deliverables: [`An execution-ready result that advances: ${concise(objective, 160)}`],
         decisions: intent.decisions,
-        expertDefaults: [
-          {
-            dimension: "key-behaviors",
-            statement: "Leave implementation details (framework, libraries, internal structure) to the executing agent.",
-            rationale: "Mock compile: no expert knowledge is available offline — WHAT-not-HOW only.",
-          },
+        prompterInterpretation:
+          understanding?.workingTheory ??
+          `Mock provisional interpretation: turn “${concise(objective)}” into a concrete, verifiable result.`,
+        executionStrategy: [
+          `Re-read the original evidence for “${concise(objective, 120)}” and map every explicit commitment to the work before acting.`,
+          "Execute the smallest coherent slice that advances the chosen outcome direction, leaving unconfirmed implementation choices to the downstream agent.",
+          "Verify the result against every user-established requirement and decision, and report unresolved high-impact choices without inventing requirements.",
         ],
-        unresolvedItems: [...intent.unresolvedQuestions],
+        expertDefaults: [],
+        unresolvedItems: [
+          ...intent.unresolvedQuestions,
+          ...(understanding?.decisionFrontier.map((candidate) => candidate.decision) ?? []),
+        ],
       };
-      return { artifact } as OperationResultMap[K];
+      return { artifact } as unknown as OperationResultMap[K];
     }
 
     case "testConnection": {

@@ -50,23 +50,26 @@ describe("buildCompilationPrompt consumes remainingCriticalDimensions (C5)", () 
         completeness: 0.6,
       },
     });
-    expect(prompt).toContain("Latest gap assessment (JSON):");
+    expect(prompt).toContain("Latest gap assessment (secondary compatibility signal, JSON):");
     expect(prompt).toContain('"audience-environment"');
     expect(prompt).toContain('"key-behaviors"');
     expect(prompt).toContain("0.6");
   });
 
-  it("normalizes an absent remainingCriticalDimensions to [] in the payload echo", () => {
+  it("does not fabricate an absent remainingCriticalDimensions as an empty list", () => {
+    // Absence means "unknown", not "nothing critical" (schemas.ts D2 note) —
+    // the echo must preserve absence instead of asserting [].
     const prompt = buildCompilationPrompt({
       intent,
       gaps: { sufficientlyClear: false, remainingGaps: ["Something?"] },
     });
-    expect(prompt).toContain('"remainingCriticalDimensions": []');
+    expect(prompt).toContain('"remainingGaps"');
+    expect(prompt).not.toContain('"remainingCriticalDimensions"');
   });
 
   it("omits the gap section entirely when no assessment is available", () => {
     const prompt = buildCompilationPrompt({ intent });
     expect(prompt).not.toContain("Latest gap assessment");
-    expect(prompt).toContain("Final IntentState (JSON):");
+    expect(prompt).toContain("Final IntentState (user-established normative content, JSON):");
   });
 });

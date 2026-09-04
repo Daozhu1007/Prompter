@@ -5,11 +5,10 @@ import type { AgentReadyArtifact, SourceRef } from "../schemas";
  * Rendering is kept separate from the artifact representation (§26).
  *
  * Provenance contract (G2, section-level per C4): provenance is conveyed by
- * SECTION headers only — user-confirmed sections say "(user-confirmed)", the
- * Expert Recommendations section says "(binding defaults)". There are NO
- * per-item provenance tags; instead, a one-line authority protocol at the top
- * tells the downstream agent how to weigh each class. Empty sections are
- * omitted — never filled with "Not specified" placeholders (D3).
+ * section headers and the authority protocol. User-established content,
+ * Prompter interpretation, Prompter recommendations, and remaining
+ * uncertainty stay visibly distinct. There are no noisy per-item tags. Empty
+ * sections are omitted — never filled with "Not specified" placeholders.
  *
  * v0.5 (F3/F6): user-supplied sources render as an INFORMATIONAL "cited
  * background" class at the end of the artifact. The two NORMATIVE classes
@@ -19,7 +18,7 @@ import type { AgentReadyArtifact, SourceRef } from "../schemas";
 
 /** The exact one-line authority protocol rendered at the top of every artifact. */
 export const AUTHORITY_PROTOCOL_LINE =
-  "User-confirmed sections are hard constraints; Expert Recommendations are binding defaults — apply unless the user explicitly overrides; implementation details may be adapted as long as objective and acceptance criteria hold.";
+  "User-established sections are hard constraints; Prompter interpretation is provisional and revisable; Prompter recommendations are non-user-authored guidance that may be adapted while preserving confirmed intent; Remaining Uncertainty records open decisions and must not be treated as permission to invent requirements.";
 
 /** The F6 clause, appended to the authority protocol only when sources exist. */
 export const AUTHORITY_SOURCES_CLAUSE =
@@ -46,8 +45,13 @@ export function renderArtifact(artifact: AgentReadyArtifact, sources?: SourceRef
     "",
   );
 
+  const interpretation = (artifact.prompterInterpretation ?? "").trim();
+  if (interpretation) {
+    out.push("## Working Understanding (Prompter interpretation)", "", interpretation, "");
+  }
+
   const context = artifact.context.trim();
-  if (context) out.push("## Context", "", context, "");
+  if (context) out.push("## Context (user-established)", "", context, "");
 
   bulletSection(out, "Requirements (user-confirmed)", artifact.requirements);
   bulletSection(out, "Constraints (user-confirmed)", artifact.constraints);
@@ -58,6 +62,11 @@ export function renderArtifact(artifact: AgentReadyArtifact, sources?: SourceRef
   );
   bulletSection(out, "Deliverables (derived by Prompter)", artifact.deliverables);
   bulletSection(out, "Decisions (user-confirmed)", artifact.decisions);
+  bulletSection(
+    out,
+    "Recommended Execution Strategy (Prompter recommendation)",
+    artifact.executionStrategy ?? [],
+  );
 
   if (artifact.expertDefaults.length > 0) {
     out.push("## Expert Recommendations (binding defaults)", "");
@@ -70,19 +79,11 @@ export function renderArtifact(artifact: AgentReadyArtifact, sources?: SourceRef
 
   if (artifact.unresolvedItems.length > 0) {
     bulletSection(out, "Remaining Uncertainty", artifact.unresolvedItems);
-  } else if (artifact.expertDefaults.length > 0) {
-    out.push(
-      "## Remaining Uncertainty",
-      "",
-      "None identified — every core dimension above is either user-confirmed or covered by an Expert Recommendation.",
-      "",
-    );
   } else {
-    // No Expert Defaults exist, so the boilerplate must not reference that section.
     out.push(
       "## Remaining Uncertainty",
       "",
-      "None identified — every core dimension is user-confirmed.",
+      "No decision-worthy uncertainty remains.",
       "",
     );
   }

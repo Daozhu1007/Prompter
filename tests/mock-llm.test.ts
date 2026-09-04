@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { runMockOperation } from "@/lib/llm/mock";
-import { DEFAULT_QUESTION_CAP } from "@/lib/constants";
 import {
+  emptyIntent,
   normalizeAgentReadyArtifact,
   normalizeAnalysisResult,
   normalizeQuestionResult,
   wireArtifactResultSchema,
 } from "@/lib/schemas";
-import { emptyIntent } from "@/lib/schemas";
-import type { ClarificationQuestion, GapAssessment, IntentState } from "@/lib/schemas";
+import type {
+  AnswerRecord,
+  ClarificationQuestion,
+  GapAssessment,
+  IntentState,
+  UnderstandingState,
+} from "@/lib/schemas";
 
 const IDEA = "I want to build a tool that helps students manage their study materials.";
 
@@ -17,149 +22,215 @@ async function analyze(idea: string) {
   return normalizeAnalysisResult(result);
 }
 
-async function ask(intent: IntentState, gaps: GapAssessment, asked: string[], reshuffle = false) {
-  const result = await runMockOperation("generateQuestion", {
-    intent,
-    gaps,
-    askedQuestions: asked,
-    reshuffle,
-  });
+async function ask(input: {
+  originalIdea: string;
+  intent: IntentState;
+  understanding: UnderstandingState | null;
+  gaps: GapAssessment;
+  history: AnswerRecord[];
+}, reshuffle = false) {
+  const result = await runMockOperation("generateQuestion", { ...input, reshuffle });
   return normalizeQuestionResult(result);
 }
 
-async function answer(
-  intent: IntentState,
-  question: ClarificationQuestion,
-  answer: { kind: "option" | "custom"; text: string; optionLabel?: string },
-) {
-  const result = await runMockOperation("updateIntent", { intent, question, answer });
+async function answer(input: {
+  originalIdea: string;
+  intent: IntentState;
+  understanding: UnderstandingState | null;
+  gaps: GapAssessment;
+  history: AnswerRecord[];
+  question: ClarificationQuestion;
+}, userAnswer: { kind: "option" | "custom"; text: string; optionLabel?: string }) {
+  const result = await runMockOperation("updateIntent", { ...input, answer: userAnswer });
   return normalizeAnalysisResult(result);
 }
 
 describe("mock analyzeIdea", () => {
-  it("creates an intent state with the goal and seeded gaps", async () => {
-    const { intent, gaps } = await analyze(IDEA);
-    expect(intent.goal).toContain("study materials");
+  it("preserves the original evidence and seeds one generic decision", async () => {
+    const { intent, understanding, gaps } = await analyze(IDEA);
+    // Evidence preservation, not keyword-parsed fields (§12: the offline mock
+    // must not pretend to understand the domain).
+    expect(intent.goal).toBe(IDEA);
+    expect(understanding.workingTheory).toContain("study materials");
+    expect(understanding.decisionFrontier).toHaveLength(1);
     expect(gaps.sufficientlyClear).toBe(false);
-    expect(gaps.remainingGaps.length).toBeGreaterThanOrEqual(3);
-    expect(intent.unresolvedQuestions).toEqual(gaps.remainingGaps);
-    // Completeness-driven termination fields (D2).
+    expect(gaps.remainingGaps).toHaveLength(1);
     expect(gaps.remainingCriticalDimensions?.length).toBeGreaterThan(0);
-    expect(gaps.completeness).toBeLessThan(0.5);
   });
 
-  it("marks a long, detailed idea as sufficiently clear", async () => {
-    const { intent, gaps } = await analyze(
+  it("is semantic-neutral: the same generic decision for vague and detailed input", async () => {
+    const vague = await analyze(IDEA);
+    const detailed = await analyze(
       "I want a local CLI tool that scans my courses folder each morning, indexes every PDF and note by course and week, " +
         "lets me search with fuzzy matching, keeps an index cache between runs, and exports a daily digest as markdown — " +
         "no GUI is needed and it must run offline on Windows without any external services or accounts.",
     );
-    expect(gaps.sufficientlyClear).toBe(true);
-    expect(gaps.remainingGaps).toHaveLength(0);
-    expect(gaps.remainingCriticalDimensions).toEqual([]);
-    // No contradiction between gaps and the intent's own open questions (D3).
-    expect(intent.unresolvedQuestions).toHaveLength(0);
+    // Input length/detail must NOT change the mock's judgment (no length
+    // heuristic masquerading as understanding).
+    expect(detailed.gaps.sufficientlyClear).toBe(vague.gaps.sufficientlyClear);
+    expect(detailed.understanding.decisionFrontier[0].id).toBe(
+      vague.understanding.decisionFrontier[0].id,
+    );
   });
 });
 
 describe("mock question generation", () => {
   it("produces a valid question with 2–5 options and a recommendation", async () => {
-    const { intent, gaps } = await analyze(IDEA);
-    const question = await ask(intent, gaps, []);
+    const first = await analyze(IDEA);
+    const question = await ask({
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [],
+    });
     expect(question.question.length).toBeGreaterThan(0);
     expect(question.options.length).toBeGreaterThanOrEqual(2);
     expect(question.options.length).toBeLessThanOrEqual(5);
     expect(question.recommendedOptionId).toBeDefined();
-    expect(question.addressesGap).toBeDefined();
+    expect(question.addressesDecision).toBe(first.understanding.decisionFrontier[0].id);
   });
 
-  it("rotates to the next gap after each answer and never repeats", async () => {
-    const { intent, gaps } = await analyze(IDEA);
-    const q1 = await ask(intent, gaps, []);
-    const update1 = await answer(intent, q1, {
-      kind: "option",
-      text: "Organize and structure",
-      optionLabel: "Organize and structure",
+  it("does not repeat a decision the user already resolved", async () => {
+    const first = await analyze(IDEA);
+    const q1 = await ask({
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [],
     });
-    const q2 = await ask(update1.intent, update1.gaps, [q1.question]);
-    expect(q2.question).not.toBe(q1.question);
-    expect(q2.addressesGap).not.toBe(q1.addressesGap);
+    const updated = await answer(
+      {
+        originalIdea: IDEA,
+        intent: first.intent,
+        understanding: first.understanding,
+        gaps: first.gaps,
+        history: [],
+        question: q1,
+      },
+      { kind: "option", text: q1.options[0].label, optionLabel: q1.options[0].label },
+    );
+    expect(updated.understanding.decisionFrontier.map((d) => d.id)).not.toContain(q1.addressesDecision);
+    expect(updated.understanding.decisionFrontier).toHaveLength(0);
+    expect(updated.gaps.sufficientlyClear).toBe(true);
   });
 
-  it("reshuffle returns different options while the gap is unchanged", async () => {
-    const { intent, gaps } = await analyze(IDEA);
-    const q1 = await ask(intent, gaps, []);
-    const alt = await ask(intent, gaps, [], true);
-    expect(alt.addressesGap).toBe(q1.addressesGap);
+  it("reshuffle returns different options while the decision is unchanged", async () => {
+    const first = await analyze(IDEA);
+    const context = {
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [] as AnswerRecord[],
+    };
+    const q1 = await ask(context);
+    const alt = await ask(context, true);
+    expect(alt.addressesDecision).toBe(q1.addressesDecision);
     expect(alt.options.map((o) => o.label)).not.toEqual(q1.options.map((o) => o.label));
   });
 });
 
 describe("mock intent update", () => {
-  it("records the decision and resolves the addressed gap", async () => {
-    const { intent, gaps } = await analyze(IDEA);
-    const question = await ask(intent, gaps, []);
-    const updated = await answer(intent, question, {
-      kind: "custom",
-      text: "It should mainly organize PDFs by course",
+  it("records the decision, extends the theory, and clears the frontier", async () => {
+    const first = await analyze(IDEA);
+    const question = await ask({
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [],
     });
-    expect(updated.intent.decisions.length).toBe(1);
-    expect(updated.intent.decisions[0]).toContain("organize PDFs by course");
-    expect(updated.intent.unresolvedQuestions).not.toContain(question.addressesGap);
-    expect(updated.gaps.remainingGaps).not.toContain(question.addressesGap);
-    expect(updated.gaps.remainingCriticalDimensions).not.toContain(
-      gaps.remainingCriticalDimensions?.[0],
+    const updated = await answer(
+      {
+        originalIdea: IDEA,
+        intent: first.intent,
+        understanding: first.understanding,
+        gaps: first.gaps,
+        history: [],
+        question,
+      },
+      { kind: "custom", text: "It should mainly organize PDFs by course" },
     );
+    expect(updated.intent.decisions).toHaveLength(1);
+    expect(updated.intent.decisions[0]).toContain("organize PDFs by course");
+    // The chosen direction is user-established; the theory stays provisional.
+    expect(updated.understanding.workingTheory).toContain("organize PDFs by course");
+    expect(updated.gaps.remainingGaps).not.toContain(question.addressesGap);
+    expect(updated.gaps.remainingCriticalDimensions).toEqual([]);
   });
 });
 
 describe("mock full loop", () => {
-  it(
-    "stops after all gaps are resolved and compiles a valid artifact",
-    async () => {
-      const first = await analyze(IDEA);
-      let intent = first.intent;
-      let gaps = first.gaps;
-      const asked: string[] = [];
+  it("resolves the frontier decision and compiles a valid artifact with vNext provenance", async () => {
+    const first = await analyze(IDEA);
+    const question = await ask({
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [],
+    });
+    const updated = await answer(
+      {
+        originalIdea: IDEA,
+        intent: first.intent,
+        understanding: first.understanding,
+        gaps: first.gaps,
+        history: [],
+        question,
+      },
+      { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label },
+    );
 
-      while (!gaps.sufficientlyClear) {
-        // Sanity: the completeness-driven loop must stay under the safety cap.
-        expect(asked.length).toBeLessThan(DEFAULT_QUESTION_CAP);
-        const question = await ask(intent, gaps, asked);
-        asked.push(question.question);
-        const updated = await answer(intent, question, {
-          kind: "option",
-          text: question.options[0].label,
-          optionLabel: question.options[0].label,
-        });
-        intent = updated.intent;
-        gaps = updated.gaps;
-      }
+    // The deterministic loop terminates: no unresolved decision left to ask.
+    expect(updated.understanding.decisionFrontier).toHaveLength(0);
+    expect(updated.gaps.sufficientlyClear).toBe(true);
 
-      expect(gaps.remainingGaps).toHaveLength(0);
-      expect(gaps.remainingCriticalDimensions).toEqual([]);
-      expect(asked.length).toBeGreaterThan(5); // the mock library now spans >5 critical dimensions
-
-      const compiled = await runMockOperation("compileArtifact", { intent });
-      const artifact = normalizeAgentReadyArtifact(wireArtifactResultSchema.parse(compiled).artifact);
-      expect(artifact.objective.length).toBeGreaterThan(0);
-      expect(artifact.expertDefaults.length).toBeGreaterThan(0);
-      expect(artifact.unresolvedItems).toHaveLength(0);
-    },
-    15000, // 7 mock round-trips at ~350ms each exceed the 5s default
-  );
+    const compiled = await runMockOperation("compileArtifact", {
+      intent: updated.intent,
+      understanding: updated.understanding,
+      history: [
+        {
+          questionId: question.id,
+          questionText: question.question,
+          answer: { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label },
+          answeredAt: "2026-09-04T00:00:00.000Z",
+        },
+      ],
+      gaps: updated.gaps,
+      originalIdea: IDEA,
+    });
+    const artifact = normalizeAgentReadyArtifact(wireArtifactResultSchema.parse(compiled).artifact);
+    expect(artifact.objective).toBe(IDEA);
+    expect(artifact.prompterInterpretation).toBe(updated.understanding.workingTheory);
+    expect(artifact.executionStrategy.length).toBeGreaterThanOrEqual(2);
+    expect(artifact.decisions).toHaveLength(1);
+    // Every fronted decision was answered → nothing left unresolved.
+    expect(artifact.unresolvedItems).toHaveLength(0);
+  });
 
   it("keeps genuinely open items when the user stops early (Done)", async () => {
     const first = await analyze(IDEA);
-    const q1 = await ask(first.intent, first.gaps, []);
-    const updated = await answer(first.intent, q1, {
-      kind: "option",
-      text: q1.options[0].label,
-      optionLabel: q1.options[0].label,
+    // Done from the question screen: the frontier was never resolved.
+    const question = await ask({
+      originalIdea: IDEA,
+      intent: first.intent,
+      understanding: first.understanding,
+      gaps: first.gaps,
+      history: [],
     });
-    const compiled = await runMockOperation("compileArtifact", { intent: updated.intent });
+    const compiled = await runMockOperation("compileArtifact", {
+      intent: first.intent,
+      understanding: first.understanding,
+      history: [],
+      gaps: first.gaps,
+      originalIdea: IDEA,
+    });
     const artifact = normalizeAgentReadyArtifact(wireArtifactResultSchema.parse(compiled).artifact);
-    expect(artifact.unresolvedItems.length).toBeGreaterThan(0);
+    expect(artifact.unresolvedItems).toContain(first.understanding.decisionFrontier[0].decision);
+    expect(question.addressesDecision).toBeDefined();
   });
 });
 

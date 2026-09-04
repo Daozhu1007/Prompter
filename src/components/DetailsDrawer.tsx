@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import type { IntentState } from "@/lib/schemas";
+import type { IntentState, UnderstandingState } from "@/lib/schemas";
 import { IntentInspector } from "./IntentInspector";
 import { CloseIcon } from "./icons";
 
@@ -11,9 +11,11 @@ import { CloseIcon } from "./icons";
  */
 export function DetailsDrawer({
   intent,
+  understanding,
   onClose,
 }: {
   intent: IntentState | null;
+  understanding?: UnderstandingState | null;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -27,9 +29,9 @@ export function DetailsDrawer({
   return (
     <>
       <div className="drawer-overlay" onClick={onClose} aria-hidden="true" />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label="Session details">
+      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="session-details-title">
         <div className="drawer-head">
-          <h2>Details</h2>
+          <h2 id="session-details-title">Details</h2>
           <button
             type="button"
             className="btn btn-ghost btn-icon"
@@ -40,7 +42,7 @@ export function DetailsDrawer({
           </button>
         </div>
         <div className="drawer-body">
-          <IntentInspector intent={intent} />
+          <IntentInspector intent={intent} understanding={understanding} />
         </div>
       </aside>
     </>
