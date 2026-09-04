@@ -80,14 +80,14 @@ export const VISION_OFF_NOTICE =
 // ---------------------------------------------------------------------------
 
 /**
- * Sidebar v3 responsive breakpoints (px). Single source of truth for the JS
- * matchMedia listeners in the sidebar; the media queries in globals.css keep
- * the same literals in sync (CSS cannot read TS constants).
+ * Sidebar drawer breakpoint (px). Single source of truth for the JS matchMedia
+ * listener in the sidebar; the media query in globals.css keeps the same
+ * literal in sync (CSS cannot read TS constants).
  *
- * - ≤ SIDEBAR_AUTO_RAIL_MAX_WIDTH (and above the drawer breakpoint): the
- *   sidebar auto-collapses to the 56px icon rail.
- * - ≤ SIDEBAR_DRAWER_MAX_WIDTH: the existing off-canvas drawer takes over
- *   (hamburger in the main header).
+ * - ≤ SIDEBAR_DRAWER_MAX_WIDTH: the off-canvas drawer takes over (hamburger in
+ *   the main header); the rail never renders here.
+ * - Above it the sidebar is user-controlled (v0.7.4 removed the forced
+ *   ≤900px auto-rail): expanded by default, the 56px icon rail only when the
+ *   persisted sidebarCollapsed preference is set.
  */
-export const SIDEBAR_AUTO_RAIL_MAX_WIDTH = 900;
 export const SIDEBAR_DRAWER_MAX_WIDTH = 640;

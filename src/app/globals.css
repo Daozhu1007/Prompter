@@ -55,9 +55,10 @@
   /* Overlays (drawer/dialog). Light value mirrors --shadow-pop exactly. */
   --shadow-overlay: 0 16px 48px rgba(2, 12, 10, 0.22);
 
-  /* Sidebar v3 (v0.6.1): expanded vs rail widths. The responsive breakpoints
-     live in src/lib/constants.ts (SIDEBAR_AUTO_RAIL_MAX_WIDTH = 900,
-     SIDEBAR_DRAWER_MAX_WIDTH = 640) — keep the media queries in sync. */
+  /* Sidebar v3 (v0.6.1): expanded vs rail widths. The responsive breakpoint
+     lives in src/lib/constants.ts (SIDEBAR_DRAWER_MAX_WIDTH = 640) — keep the
+     media query in sync. v0.7.4 removed the ≤900px auto-rail: the rail is
+     user-controlled (persisted sidebarCollapsed preference). */
   --sidebar-width: 260px;
   --sidebar-rail-width: 56px;
 }
@@ -2135,12 +2136,38 @@ button {
   background: var(--surface-2);
 }
 
-/* Collapsed rail (§6.8 / A1): 56px — New Idea +, pinned initials, current
-   session initial, current session title on top. */
+/* Collapsed rail (§6.8 / A1): 56px — Expand control, New Idea +, pinned
+   initials, current session initial, current session title on top. */
 .sidebar.sidebar-rail {
   flex: 0 0 var(--sidebar-rail-width);
   width: var(--sidebar-rail-width);
   padding: 12px 6px;
+}
+
+/* v0.7.4: the rail's explicit Expand control (no Ctrl+B knowledge required).
+   Chevron points right (») toward the expanding sidebar; bordered like the
+   pinned initials so it reads as a button, not decoration. */
+.sidebar-rail-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.sidebar-rail-expand:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 
 .sidebar-rail-head {

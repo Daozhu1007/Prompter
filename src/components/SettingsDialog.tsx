@@ -253,8 +253,8 @@ export function SettingsDialog({
           </select>
         </label>
         <p className="field-hint">
-          Safety cap — completeness-driven termination still applies. Unlimited removes the cap
-          but keeps the stall breaker.
+          Safety cap only — Prompter normally stops when no decision worth asking remains.
+          Unlimited removes the cap but keeps the stall breaker.
         </p>
 
         <div className="dialog-actions">

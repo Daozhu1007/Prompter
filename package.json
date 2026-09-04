@@ -1,6 +1,6 @@
 {
   "name": "prompter",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "private": true,
   "description": "Prompter — turns a vague idea into an Agent-ready task through choice-first AI clarification (the Intent Compiler).",
   "main": "dist-electron/electron/main.js",

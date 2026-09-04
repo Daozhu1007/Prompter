@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SIDEBAR_AUTO_RAIL_MAX_WIDTH, SIDEBAR_DRAWER_MAX_WIDTH } from "@/lib/constants";
+import { SIDEBAR_DRAWER_MAX_WIDTH } from "@/lib/constants";
 import {
   loadKnownWorkspaces,
   loadSidebarCollapsed,
@@ -43,8 +43,8 @@ import {
  *   Brand + collapse toggle (« / Ctrl+B)
  *   [+ New Idea]
  *   Pinned            — pinnedWorkspaces rows, hidden when empty; click
- *                       expands + scrolls to the group (rail fallback: opens
- *                       the group's latest session)
+ *                       expands + scrolls to the group (drawer fallback:
+ *                       opens the group's latest session)
  *   [Grouped|Projects] [+] — view toggle (config sidebarView; grouped = the
  *                       global time flow, projects = workspace groups) plus
  *                       Add workspace (config knownWorkspaces via the
@@ -52,6 +52,11 @@ import {
  *                       sessions)
  *   Projects / time flow
  *   Settings          — bottom sticky
+ *
+ * Rail mode (v0.7.4): purely user-controlled — the persisted sidebarCollapsed
+ * preference, toggled by the expanded sidebar's collapse button or Ctrl/Cmd+B.
+ * No width breakpoint forces it anymore (≤640px is the off-canvas drawer, not
+ * a rail). The rail's top chevron is the explicit Expand control.
  *
  * Rows carry a leading StatusDot (run.status × phase mapping in grouping.ts),
  * an always-visible relative time and a hover-only delete; the old text pills
@@ -88,11 +93,10 @@ function toggleSet(set: Set<string>, key: string): Set<string> {
   return next;
 }
 
-/** SSR-safe viewport band; the media queries live in constants + globals.css. */
-function measureViewport(): "wide" | "narrow" | "drawer" {
+/** SSR-safe viewport band; the drawer media query lives in constants + globals.css. */
+function measureViewport(): "wide" | "drawer" {
   if (typeof window === "undefined") return "wide";
   if (window.matchMedia(`(max-width: ${SIDEBAR_DRAWER_MAX_WIDTH}px)`).matches) return "drawer";
-  if (window.matchMedia(`(max-width: ${SIDEBAR_AUTO_RAIL_MAX_WIDTH}px)`).matches) return "narrow";
   return "wide";
 }
 
@@ -186,7 +190,7 @@ export function Sidebar({
   const [view, setView] = useState<SidebarView>(() => loadSidebarView());
   const [userCollapsed, setUserCollapsed] = useState(() => loadSidebarCollapsed());
   const [known, setKnown] = useState<string[]>(() => loadKnownWorkspaces());
-  const [viewport, setViewport] = useState<"wide" | "narrow" | "drawer">(() => measureViewport());
+  const [viewport, setViewport] = useState<"wide" | "drawer">(() => measureViewport());
   const [desktopAvailable] = useState(() => getDesktopBridge() !== null);
   const [pendingLocate, setPendingLocate] = useState<string | null>(null);
   const groupRefs = useRef(new Map<string, HTMLDivElement>());
@@ -197,9 +201,11 @@ export function Sidebar({
   const pinnedNodes = nodes.filter((node) => node.pinned);
   const activeSession = activeId ? (sessions.find((entry) => entry.id === activeId) ?? null) : null;
   const showEmptyState = sorted.length === 0 && known.length === 0;
-  // Drawer viewport renders the full sidebar (off-canvas); only ≤900px forces
-  // the rail, ≥900px follows the persisted preference.
-  const rail = viewport === "narrow" || (viewport === "wide" && userCollapsed);
+  // v0.7.4: the rail is user-controlled, never forced by a width breakpoint —
+  // desktop/tablet-ish widths default to the full sidebar and the rail only
+  // appears via the persisted sidebarCollapsed preference. The ≤640px drawer
+  // viewport keeps rendering the full sidebar off-canvas (no rail).
+  const rail = viewport === "wide" && userCollapsed;
 
   const changeView = useCallback((next: SidebarView) => {
     setView(next);
@@ -214,20 +220,22 @@ export function Sidebar({
     });
   }, []);
 
+  /** Rail's explicit Expand control (v0.7.4) — deterministic, always expands. */
+  const expandSidebar = useCallback(() => {
+    setUserCollapsed(false);
+    saveSidebarCollapsed(false);
+  }, []);
+
   useEffect(() => {
-    const railMq = window.matchMedia(`(max-width: ${SIDEBAR_AUTO_RAIL_MAX_WIDTH}px)`);
     const drawerMq = window.matchMedia(`(max-width: ${SIDEBAR_DRAWER_MAX_WIDTH}px)`);
     const apply = () => setViewport(measureViewport());
     apply();
-    railMq.addEventListener("change", apply);
     drawerMq.addEventListener("change", apply);
-    return () => {
-      railMq.removeEventListener("change", apply);
-      drawerMq.removeEventListener("change", apply);
-    };
+    return () => drawerMq.removeEventListener("change", apply);
   }, []);
 
-  // A1: Ctrl+B (Cmd+B on mac) collapses/expands the sidebar.
+  // A1: Ctrl+B (Cmd+B on mac) collapses/expands the sidebar — kept as a
+  // convenience; the rail's Expand button is the discoverable affordance.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
@@ -255,8 +263,8 @@ export function Sidebar({
 
   const locateNode = (key: string) => {
     if (viewport !== "wide") {
-      // Forced rail cannot expand — fall back to the spec's alternative:
-      // open the group's most recent session.
+      // Drawer viewport: scroll-into-view is moot while off-canvas — fall
+      // back to the spec's alternative of opening the latest session.
       const latest = nodes.find((node) => node.key === key)?.sessions[0];
       if (latest) onOpen(latest.id);
       return;
@@ -307,6 +315,15 @@ export function Sidebar({
     const activeTitle = activeSession ? titleOf(activeSession) : null;
     return (
       <nav className="sidebar sidebar-rail" aria-label="Session history">
+        <button
+          type="button"
+          className="sidebar-rail-expand"
+          aria-label="Expand sidebar"
+          title="Expand sidebar (Ctrl+B)"
+          onClick={expandSidebar}
+        >
+          <ChevronIcon width={14} height={14} />
+        </button>
         <div className="sidebar-rail-head" title={activeTitle ?? "Prompter"}>
           {activeTitle ?? <TargetIcon className="brand-icon" width={16} height={16} />}
         </div>
