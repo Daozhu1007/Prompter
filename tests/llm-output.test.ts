@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { NoObjectGeneratedError } from "ai";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { isTimeoutAbort } from "@/lib/llm/abort";
 import { extractJsonObject, runLlmOperation } from "@/lib/llm/operations";
 import {
@@ -51,7 +51,7 @@ describe("extractJsonObject", () => {
 
 // ---------------------------------------------------------------------------
 // Integration: the real (non-mock) path against a fake OpenAI-compatible
-// endpoint, exercising schema injection, JSON extraction, and the v0.7.1
+// endpoint, exercising schema injection, JSON extraction, and the v0.7.2
 // transparent-recovery ladder (normal → targeted repair → clean regeneration),
 // driven deterministically with per-request scripted responses.
 // ---------------------------------------------------------------------------
@@ -66,6 +66,12 @@ let baseUrl = "";
 let requests: RecordedRequest[] = [];
 /** Scripted assistant content per request; the last entry repeats for extras. */
 let scriptedResponses: string[] = [];
+/** Request indices answered with a stalled connection (never responds). */
+let hangAt = new Set<number>();
+
+beforeEach(() => {
+  hangAt = new Set();
+});
 
 /** Default: valid JSON wrapped in a markdown fence with chatty prose. */
 const FENCED_JSON =
@@ -86,6 +92,7 @@ beforeAll(async () => {
     req.on("end", () => {
       const parsed = JSON.parse(body) as RecordedRequest;
       requests.push(parsed);
+      if (hangAt.has(requests.length - 1)) return; // stalled provider: never responds
       const response = scriptedResponses[Math.min(requests.length - 1, scriptedResponses.length - 1)];
       res.setHeader("content-type", "application/json");
       res.end(
@@ -339,7 +346,14 @@ describe("upstream timeout budget", () => {
     }
   });
 
-  it("slices the budget per recovery attempt so repairs never inherit a spent timer", async () => {
+  // -----------------------------------------------------------------------
+  // v0.7.2 non-streaming timeout budget. There are no live reasoning/text
+  // deltas to observe here, so each attempt carries a generous bounded
+  // wall-clock cap within the shared operation ceiling, and a genuine stall
+  // is retried at most once — never through the JSON-repair path.
+  // -----------------------------------------------------------------------
+
+  it("aborts a stalled provider at the operation ceiling without entering the repair ladder", async () => {
     let attempts = 0;
     const stalled = http.createServer(() => {
       attempts += 1; // Never respond — simulate a hung upstream gateway.
@@ -361,13 +375,69 @@ describe("upstream timeout budget", () => {
       expect(outcome).toBeInstanceOf(Error);
       // A stalled provider is a timeout, not a structured-output failure.
       expect(NoObjectGeneratedError.isInstance(outcome)).toBe(false);
-      // Three attempts, each aborted by its own ~1s slice (total/3) — with a
-      // shared timer the repairs would have inherited a spent budget.
-      expect(attempts).toBe(3);
+      expect(isTimeoutAbort(outcome)).toBe(true);
+      // The spent ceiling is the terminal decision: no retry was started and
+      // no repair prompt was ever sent.
+      expect(attempts).toBe(1);
+      expect(elapsed).toBeGreaterThanOrEqual(2_900);
       expect(elapsed).toBeLessThan(10_000);
     } finally {
       stalled.closeAllConnections();
       await new Promise<void>((resolve) => stalled.close(() => resolve()));
     }
-  });
+  }, 15_000);
+
+  it("gives each non-streaming attempt a generous cap and retries a stall at most once", async () => {
+    let attempts = 0;
+    const stalled = http.createServer(() => {
+      attempts += 1; // Never respond.
+    });
+    await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+    const stalledBaseUrl = `http://127.0.0.1:${(stalled.address() as AddressInfo).port}/v1`;
+
+    const startedAt = Date.now();
+    try {
+      const outcome = await runLlmOperation(
+        "analyzeIdea",
+        { idea: "A study tool for students." },
+        { provider: "openai-compatible", model: "test-model", apiKey: "k", baseURL: stalledBaseUrl },
+        undefined,
+        { upstreamTimeoutMs: 6_000, attemptTimeoutMs: 1_200 },
+      ).then(() => null, (error) => error);
+
+      const elapsed = Date.now() - startedAt;
+      expect(isTimeoutAbort(outcome)).toBe(true);
+      // Attempt 1 died at its own ~1.2s cap; the one justified clean retry
+      // died at its own cap too — then the timeout surfaced (no repair).
+      expect(attempts).toBe(2);
+      expect(elapsed).toBeGreaterThanOrEqual(2_300);
+      expect(elapsed).toBeLessThan(5_800);
+    } finally {
+      stalled.closeAllConnections();
+      await new Promise<void>((resolve) => stalled.close(() => resolve()));
+    }
+  }, 15_000);
+
+  it("recovers a stalled non-streaming attempt with one clean retry", async () => {
+    requests = [];
+    scriptedResponses = [FENCED_JSON];
+    hangAt = new Set([0]);
+
+    try {
+      const result = await runLlmOperation("analyzeIdea", { idea: IDEA }, fakeConfig(), undefined, {
+        upstreamTimeoutMs: 10_000,
+        attemptTimeoutMs: 800,
+      });
+
+      expect(result.intent.goal).toBe("a study tool");
+      // Attempt 1 stalled (progress is not observable on this path, so the
+      // cap decided) → one clean retry from the original prompt — the retry
+      // prompt carries no repair baggage.
+      expect(requests).toHaveLength(2);
+      expect(userPrompt(requests[1])).toBe(userPrompt(requests[0]));
+      expect(userPrompt(requests[1])).not.toContain("Validation failure");
+    } finally {
+      hangAt = new Set();
+    }
+  }, 15_000);
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Shared transparent-recovery primitives for structured LLM output (v0.7.1).
+ * Shared transparent-recovery primitives for structured LLM output (v0.7.2).
  *
  * Both the streaming path (streamWithRepair) and the non-streaming
  * generateObject path (generateWithRepair) run the same three-attempt ladder:
@@ -12,38 +12,48 @@ import { z } from "zod";
  *   3. clean regeneration from the original prompt/schema, so a hopeless
  *      repair conversation does not keep circling bad output
  *
- * Only structured-output failures (no JSON found, invalid JSON, schema
- * violations) and per-attempt budget timeouts enter the ladder; transport,
- * provider and config errors surface immediately. The schemas themselves are
- * untouched — recovery never relaxes validation.
+ * v0.7.2 progress-aware timeouts: only structured-output failures (no JSON
+ * found, invalid JSON, schema violations) drive the repair ladder. A
+ * streaming attempt is aborted solely by the idle watchdog (no provider
+ * output at all) or the absolute operation ceiling — never because a fixed
+ * wall-clock slice expired — and a genuine stall or deadline is retried at
+ * most once, cleanly, never through the JSON-repair path. The non-streaming
+ * path has no observable progress, so its attempts carry a generous bounded
+ * cap instead of pretending deltas can be watched. Transport, provider and
+ * config errors surface immediately. The schemas themselves are untouched —
+ * recovery never relaxes validation.
  */
 
 /** Total attempts per structured operation: normal + targeted repair + clean regeneration. */
 export const STRUCTURED_ATTEMPT_COUNT = 3;
 
 /**
- * Each attempt owns an equal slice of the operation's total budget instead of
- * all attempts sharing one deadline: a first generation that consumes most of
- * the budget must not starve the repair attempts of their own time. The sum
- * of the slices equals the total, so the operation stays strictly bounded —
- * no infinite waiting.
+ * Streaming (openai-compatible) stall watchdog: an attempt counts as stalled
+ * only after this long with NO provider output at all. Every reasoning or
+ * text delta resets it, so a model that is actively producing output — even
+ * for minutes — is never killed.
  */
-export function attemptBudgetMs(totalTimeoutMs: number): number {
-  return Math.ceil(totalTimeoutMs / STRUCTURED_ATTEMPT_COUNT);
-}
+export const STREAM_IDLE_TIMEOUT_MS = 90_000;
+
+/**
+ * Non-streaming attempts (generateObject) have no live deltas to observe, so
+ * instead of pretending progress can be detected, each attempt carries this
+ * generous wall-clock cap — still bounded by the shared operation ceiling.
+ */
+export const NON_STREAMING_ATTEMPT_TIMEOUT_MS = 180_000;
 
 /** User-comprehensible recovery statuses for the reasoning/status stream. */
 export const REPAIR_STATUS_MESSAGE = "Response structure incomplete — repairing automatically…";
 export const REGEN_STATUS_MESSAGE = "Still incomplete — regenerating the response automatically…";
 export const TIMEOUT_RETRY_STATUS_MESSAGE =
-  "The response attempt was too slow — trying again automatically…";
+  "The response attempt stalled — trying again automatically…";
 
 /** How a structured attempt failed; drives the condensed repair detail. */
 export type StructuredFailureStage =
   | "extract" // no complete JSON object could be located (e.g. truncated output)
   | "json" // a JSON object was located but JSON.parse rejected it
   | "schema" // valid JSON that violated the wire schema
-  | "timeout"; // the attempt did not finish within its own budget slice
+  | "timeout"; // the attempt stalled (idle watchdog) or hit the operation ceiling
 
 /**
  * The reason the last structured attempt failed. An Error subclass so it can
@@ -168,4 +178,60 @@ export function buildRepairPrompt(
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/**
+ * What the next structured attempt should be, given how the previous one
+ * failed. Timeout failures always retry CLEAN from the original prompt — a
+ * stall or deadline says nothing about the JSON structure, so carrying the
+ * previous response into a "repair" would only add bad baggage. Structured
+ * failures get one targeted repair carrying the condensed actual failure,
+ * then a clean regeneration if the repair also failed.
+ */
+export function planStructuredAttempt(
+  lastFailure: StructuredOutputFailure | undefined,
+  repairedOnce: boolean,
+): { prompt: "original" | "repair"; status?: string } {
+  if (!lastFailure) return { prompt: "original" };
+  if (lastFailure.stage === "timeout") {
+    return { prompt: "original", status: TIMEOUT_RETRY_STATUS_MESSAGE };
+  }
+  return repairedOnce
+    ? { prompt: "original", status: REGEN_STATUS_MESSAGE }
+    : { prompt: "repair", status: REPAIR_STATUS_MESSAGE };
+}
+
+export interface TimeoutRecovery {
+  /** The raw timeout error to surface (upstream_timeout) when no retry remains. */
+  lastTimeoutError: unknown;
+  /**
+   * Records a timeout failure and reports whether a retry is still allowed:
+   * at most ONE explicitly-justified clean retry per operation, and none once
+   * the absolute ceiling has expired (its budget is spent by definition).
+   * Returning false means the timeout surfaces immediately.
+   */
+  note(reason: unknown, deadlineSpent: boolean): boolean;
+}
+
+/**
+ * Shared timeout-recovery state for both structured ladders: a genuine stall
+ * or ceiling expiry may be retried at most once (cleanly, from the original
+ * prompt) — a second timeout surfaces as upstream_timeout instead of blindly
+ * re-entering the recovery ladder.
+ */
+export function createTimeoutRecovery(): TimeoutRecovery {
+  let lastTimeoutError: unknown;
+  let retryUsed = false;
+  return {
+    get lastTimeoutError() {
+      return lastTimeoutError;
+    },
+    note(reason: unknown, deadlineSpent: boolean): boolean {
+      lastTimeoutError =
+        reason instanceof Error ? reason : new DOMException("The operation timed out.", "TimeoutError");
+      const mayRetry = !deadlineSpent && !retryUsed;
+      retryUsed = true;
+      return mayRetry;
+    },
+  };
 }

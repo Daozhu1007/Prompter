@@ -17,7 +17,13 @@ export class LlmError extends Error {
   }
 }
 
-const DEFAULT_TIMEOUT_MS = 180_000;
+/**
+ * Browser-side budget. Must exceed the server's absolute operation ceiling
+ * (OPERATION_TIMEOUT_MS = 300s) so the server — not the browser — owns the
+ * terminal decision and surfaces a structured, retryable upstream_timeout
+ * before the browser gives up with a vague timeout.
+ */
+export const DEFAULT_TIMEOUT_MS = 360_000;
 
 type JsonEnvelope =
   | { ok?: boolean; data?: unknown; error?: { code?: string; message?: string; retryable?: boolean } }

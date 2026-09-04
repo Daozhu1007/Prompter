@@ -8,13 +8,16 @@ import { collectStreamedReasoning, runLlmOperationStream } from "@/lib/llm/strea
 import type { LlmConfig } from "@/lib/schemas";
 
 /*
- * The streaming engine (v0.3 Transparent Thinking, v0.7.1 transparent recovery):
+ * The streaming engine (v0.3 Transparent Thinking, v0.7.2 progress-aware
+ * recovery):
  * - the mock provider streams a scripted reasoning trace before its result;
  * - openai-compatible providers stream reasoning deltas (reasoning_content)
  *   while the JSON payload is buffered server-side and validated against the
  *   wire schema — structured-output failures enter the three-attempt ladder
  *   (normal generation → targeted repair with the condensed actual failure →
- *   clean regeneration), each attempt with its own timeout slice;
+ *   clean regeneration). Timeouts are progress-aware: an attempt is aborted
+ *   only by the idle watchdog (no output at all) or the absolute operation
+ *   ceiling, and a genuine stall is retried at most once, cleanly;
  * - openai/anthropic stay on the proven generateObject path.
  */
 
@@ -127,6 +130,8 @@ describe("createDeepSeekBodyFetch — extra_body injection", () => {
 // reasoning_content deltas and the JSON payload split across content deltas.
 // Responses are scripted PER REQUEST so the recovery ladder can be driven
 // deterministically (attempt 1 = normal, 2 = repair, 3 = clean regeneration).
+// Timed timelines script chunk PACING so the idle-watchdog and operation-
+// ceiling semantics can be tested deterministically.
 // ---------------------------------------------------------------------------
 
 interface RecordedRequest {
@@ -136,22 +141,33 @@ interface RecordedRequest {
   messages: Array<{ role: string; content: unknown }>;
 }
 
+/** One scripted SSE chunk, delivered `delayMs` after the request arrives. */
+interface TimedChunk {
+  delayMs: number;
+  delta: object;
+  /** When true the chunk carries finish_reason "stop" and the response completes. */
+  finish?: boolean;
+}
+
 let server: http.Server;
 let baseUrl = "";
 let requests: RecordedRequest[] = [];
 /** Scripted content per request; the last entry repeats for extra requests. */
 let scriptedResponses: string[] = [];
+/** Timed chunk timelines per request index (pacing-sensitive watchdog tests). */
+let scriptedTimelines: TimedChunk[][] = [];
 /** Request indices answered with a non-retryable 401 (transport error). */
 let transportFailAt = new Set<number>();
-/** When true, the server accepts the connection but never responds (stalled). */
-let hangUpstream = false;
+/** Request indices where the server accepts the connection but never responds. */
+let hangAt = new Set<number>();
 
 const REASONING_CHUNKS = ["Weighing the stated goal…\n", "Checking the gap dimensions…"];
 
 // Test isolation: every test starts from a well-behaved fake upstream.
 beforeEach(() => {
   transportFailAt = new Set();
-  hangUpstream = false;
+  hangAt = new Set();
+  scriptedTimelines = [];
 });
 
 function sseResponse(res: http.ServerResponse, chunks: object[]): void {
@@ -159,6 +175,35 @@ function sseResponse(res: http.ServerResponse, chunks: object[]): void {
   for (const chunk_ of chunks) res.write(`data: ${JSON.stringify(chunk_)}\n\n`);
   res.write("data: [DONE]\n\n");
   res.end();
+}
+
+/**
+ * Streams a scripted timeline of paced SSE chunks. Without a finishing entry
+ * the response is deliberately left open (pathological endless stream); all
+ * timers are dropped once the socket closes (client abort / ceiling kill).
+ */
+function writeTimedSse(res: http.ServerResponse, timeline: TimedChunk[]): void {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.on("error", () => {});
+  const timers: NodeJS.Timeout[] = [];
+  res.on("close", () => timers.forEach((t) => clearTimeout(t)));
+  const send = (entry: TimedChunk) => {
+    if (res.destroyed) return;
+    res.write(`data: ${JSON.stringify(chunk(entry.delta, entry.finish))}\n\n`);
+  };
+  for (const entry of timeline) {
+    timers.push(setTimeout(() => send(entry), entry.delayMs));
+  }
+  const last = timeline[timeline.length - 1];
+  if (last?.finish) {
+    timers.push(
+      setTimeout(() => {
+        if (res.destroyed) return;
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }, last.delayMs + 25),
+    );
+  }
 }
 
 function chunk(delta: object, finish = false): object {
@@ -184,11 +229,16 @@ beforeAll(async () => {
         res.end(JSON.stringify({ error: { message: "synthetic responses-api failure" } }));
         return;
       }
-      if (hangUpstream) return; // stalled gateway: headers never arrive
+      if (hangAt.has(requests.length - 1)) return; // stalled gateway: headers never arrive
       const index = requests.length - 1;
       if (transportFailAt.has(index)) {
         res.writeHead(401, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: { message: "invalid api key" } }));
+        return;
+      }
+      const timeline = scriptedTimelines[index];
+      if (timeline) {
+        writeTimedSse(res, timeline);
         return;
       }
       const response = scriptedResponses[Math.min(index, scriptedResponses.length - 1)];
@@ -344,29 +394,234 @@ describe("streaming over a DeepSeek-style upstream (openai-compatible)", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it("gives each recovery attempt its own budget slice instead of one shared depleted timer", async () => {
+  // -----------------------------------------------------------------------
+  // v0.7.2 progress-aware timeout semantics. The v0.7.1 model aborted each
+  // attempt after an equal slice of the total budget (total/3 ≈ 50s in
+  // production), killing reasoning models that were actively producing
+  // output. These tests prove the replacement: idle watchdog + absolute
+  // ceiling, with timed scripted timelines standing in for wall-clock time.
+  // -----------------------------------------------------------------------
+
+  it("keeps a stream alive past the old per-attempt slice while reasoning chunks keep arriving", async () => {
+    requests = [];
+    // Reasoning deltas every 300ms for ~2.7s — longer than the old total/3
+    // slice of a 6s budget (2s) — then the valid JSON payload. The old model
+    // would have aborted attempt 1 at 2s and started a regeneration.
+    scriptedTimelines = [
+      [
+        { delayMs: 0, delta: { role: "assistant", reasoning_content: "Reading the idea…\n" } },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          delayMs: (i + 1) * 300,
+          delta: { reasoning_content: `Weighing direction ${i}…\n` },
+        })),
+        { delayMs: 3_000, delta: { content: VALID_FENCED_JSON }, finish: true },
+      ],
+    ];
+    const deltas: string[] = [];
+
+    const result = await runLlmOperationStream(
+      "analyzeIdea",
+      { idea: IDEA },
+      fakeConfig(),
+      undefined,
+      { upstreamTimeoutMs: 6_000, idleTimeoutMs: 900, onReasoning: (delta) => deltas.push(delta) },
+    );
+
+    // One attempt only: the actively-progressing stream was never aborted.
+    expect(requests).toHaveLength(1);
+    expect(deltas).toHaveLength(10);
+    expect((result as { intent: { goal: string } }).intent.goal).toBe("a study tool");
+  }, 15_000);
+
+  it("succeeds without regeneration when reasoning runs long before the valid JSON", async () => {
+    requests = [];
+    scriptedTimelines = [
+      [
+        { delayMs: 0, delta: { role: "assistant", reasoning_content: "Reading…\n" } },
+        { delayMs: 300, delta: { reasoning_content: "Weighing…\n" } },
+        { delayMs: 600, delta: { reasoning_content: "Checking…\n" } },
+        { delayMs: 900, delta: { reasoning_content: "Drafting…\n" } },
+        { delayMs: 1_200, delta: { content: VALID_FENCED_JSON }, finish: true },
+      ],
+    ];
+    const statuses: string[] = [];
+
+    const result = await runLlmOperationStream(
+      "analyzeIdea",
+      { idea: IDEA },
+      fakeConfig(),
+      undefined,
+      { upstreamTimeoutMs: 6_000, idleTimeoutMs: 900, onStatus: (m) => statuses.push(m) },
+    );
+
+    // No repair, no regeneration, no retry — the completed response was used.
+    expect(requests).toHaveLength(1);
+    expect(statuses).toEqual([]);
+    expect((result as { intent: { goal: string } }).intent.goal).toBe("a study tool");
+  }, 15_000);
+
+  it("resets the idle watchdog on both reasoning and text deltas", async () => {
+    requests = [];
+    // idle = 2000ms. Reasoning at 0/400ms, a text delta at 1400ms, then the
+    // JSON payload at 2800ms. Without the text-delta reset the watchdog (last
+    // armed by the 400ms reasoning chunk) would fire at 2400ms and kill the
+    // attempt before the payload arrives; with no resets at all it would fire
+    // at ~2000ms. Success with exactly one request proves both reset points.
+    scriptedTimelines = [
+      [
+        { delayMs: 0, delta: { role: "assistant", reasoning_content: "Reading the idea…\n" } },
+        { delayMs: 400, delta: { reasoning_content: "Still weighing the gaps…\n" } },
+        { delayMs: 1_400, delta: { content: "partial " } },
+        { delayMs: 2_800, delta: { content: VALID_FENCED_JSON }, finish: true },
+      ],
+    ];
+
+    const result = await runLlmOperationStream(
+      "analyzeIdea",
+      { idea: IDEA },
+      fakeConfig(),
+      undefined,
+      { upstreamTimeoutMs: 15_000, idleTimeoutMs: 2_000 },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect((result as { intent: { goal: string } }).intent.goal).toBe("a study tool");
+  }, 20_000);
+
+  it("aborts an idle provider (no output at all) via the watchdog with at most one clean retry", async () => {
     requests = [];
     scriptedResponses = [VALID_FENCED_JSON];
-    hangUpstream = true;
+    hangAt = new Set([0, 1, 2, 3]);
     const startedAt = Date.now();
     try {
-      const outcome = await runLlmOperationStream("analyzeIdea", { idea: IDEA }, fakeConfig(), undefined, {
-        upstreamTimeoutMs: 3000,
-      }).then(() => null, (error) => error);
+      const outcome = await runLlmOperationStream(
+        "analyzeIdea",
+        { idea: IDEA },
+        fakeConfig(),
+        undefined,
+        { upstreamTimeoutMs: 10_000, idleTimeoutMs: 400 },
+      ).then(() => null, (error) => error);
 
       const elapsed = Date.now() - startedAt;
       expect(outcome).toBeInstanceOf(Error);
-      // The stalled provider surfaces as a timeout, not as invalid_output.
+      // A stalled provider surfaces as a retryable timeout — never as
+      // invalid_output, and never re-entered through the JSON-repair path.
       expect(isTimeoutAbort(outcome)).toBe(true);
-      // Three attempts, each aborted by its own ~1s slice (total/3) — with a
-      // shared timer the repairs would have inherited a spent budget.
-      expect(requests).toHaveLength(3);
-      expect(elapsed).toBeLessThan(10_000);
+      expect(NoObjectGeneratedError.isInstance(outcome)).toBe(false);
+      // Exactly one justified clean retry: two attempts, byte-identical
+      // prompts, no repair baggage on either.
+      expect(requests).toHaveLength(2);
+      expect(userPrompt(requests[1])).toBe(userPrompt(requests[0]));
+      expect(userPrompt(requests[1])).not.toContain("Validation failure");
+      expect(elapsed).toBeLessThan(9_000);
     } finally {
-      hangUpstream = false;
+      hangAt = new Set();
       server.closeAllConnections();
     }
-  });
+  }, 15_000);
+
+  it("terminates a pathological endlessly-progressing stream at the absolute ceiling", async () => {
+    requests = [];
+    // A reasoning chunk every 200ms forever (no finish) — the watchdog never
+    // fires (200ms << idle), so only the absolute ceiling can stop it.
+    scriptedTimelines = [
+      Array.from({ length: 40 }, (_, i) => ({
+        delayMs: i * 200,
+        delta:
+          i === 0
+            ? { role: "assistant", reasoning_content: "Endless reasoning…\n" }
+            : { reasoning_content: `Endless reasoning ${i}…\n` },
+      })),
+    ];
+    const startedAt = Date.now();
+    try {
+      const outcome = await runLlmOperationStream(
+        "analyzeIdea",
+        { idea: IDEA },
+        fakeConfig(),
+        undefined,
+        { upstreamTimeoutMs: 2_000, idleTimeoutMs: 1_000 },
+      ).then(() => null, (error) => error);
+
+      const elapsed = Date.now() - startedAt;
+      expect(isTimeoutAbort(outcome)).toBe(true);
+      expect(NoObjectGeneratedError.isInstance(outcome)).toBe(false);
+      // The deadline is spent — no retry attempt was even started.
+      expect(requests).toHaveLength(1);
+      expect(elapsed).toBeGreaterThanOrEqual(1_900);
+      expect(elapsed).toBeLessThan(6_000);
+    } finally {
+      server.closeAllConnections();
+    }
+  }, 15_000);
+
+  it("retries a stall cleanly, then repairs the retry's own malformed JSON", async () => {
+    requests = [];
+    hangAt = new Set([0]);
+    // Attempt 1 (request 0) stalls and consumes no scripted content; attempt
+    // 2 completes with malformed output; attempt 3 is the targeted repair
+    // carrying attempt 2's response.
+    scriptedResponses = ["(unused — attempt 1 stalls)", "no JSON here", VALID_FENCED_JSON];
+    const statuses: string[] = [];
+
+    const result = await runLlmOperationStream(
+      "analyzeIdea",
+      { idea: IDEA },
+      fakeConfig(),
+      undefined,
+      { upstreamTimeoutMs: 10_000, idleTimeoutMs: 400, onStatus: (m) => statuses.push(m) },
+    );
+
+    expect(requests).toHaveLength(3);
+    // The timeout retry was CLEAN (byte-identical prompt, no repair baggage)…
+    expect(userPrompt(requests[1])).toBe(userPrompt(requests[0]));
+    expect(userPrompt(requests[1])).not.toContain("Validation failure");
+    // …while the malformed COMPLETED response still entered targeted repair.
+    expect(userPrompt(requests[2])).toContain("Validation failure");
+    expect(userPrompt(requests[2])).toContain("Previous response (truncated): no JSON here");
+    expect((result as { intent: { goal: string } }).intent.goal).toBe("a study tool");
+    expect(statuses).toEqual([
+      "The response attempt stalled — trying again automatically…",
+      "Response structure incomplete — repairing automatically…",
+    ]);
+  }, 15_000);
+
+  it("keeps caller abort immediate — no recovery attempts after disconnect", async () => {
+    requests = [];
+    scriptedTimelines = [
+      Array.from({ length: 40 }, (_, i) => ({
+        delayMs: i * 200,
+        delta:
+          i === 0
+            ? { role: "assistant", reasoning_content: "Streaming…\n" }
+            : { reasoning_content: `Still streaming ${i}…\n` },
+      })),
+    ];
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    try {
+      const operation = runLlmOperationStream(
+        "analyzeIdea",
+        { idea: IDEA },
+        fakeConfig(),
+        controller.signal,
+        { upstreamTimeoutMs: 60_000, idleTimeoutMs: 5_000 },
+      ).then(() => null, (error) => error);
+      setTimeout(() => controller.abort(), 250);
+      const outcome = await operation;
+
+      const elapsed = Date.now() - startedAt;
+      expect(outcome).toBeInstanceOf(Error);
+      // A caller abort is not a timeout and not a structured failure.
+      expect(isTimeoutAbort(outcome)).toBe(false);
+      expect(NoObjectGeneratedError.isInstance(outcome)).toBe(false);
+      // Immediate: no retry was started after the disconnect.
+      expect(requests).toHaveLength(1);
+      expect(elapsed).toBeLessThan(3_000);
+    } finally {
+      server.closeAllConnections();
+    }
+  }, 15_000);
 
   it("keeps openai on the non-streaming generateObject path (Responses API, no SSE)", async () => {
     requests = [];

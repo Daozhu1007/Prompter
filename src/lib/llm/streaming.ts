@@ -16,15 +16,14 @@ import {
 } from "./operations";
 import { isTimeoutAbort } from "./abort";
 import {
-  attemptBudgetMs,
   buildRepairPrompt,
+  createTimeoutRecovery,
   failureFromStage,
-  REGEN_STATUS_MESSAGE,
-  REPAIR_STATUS_MESSAGE,
+  STREAM_IDLE_TIMEOUT_MS,
   STRUCTURED_ATTEMPT_COUNT,
   StructuredOutputFailure,
   TIMEOUT_FAILURE_DETAIL,
-  TIMEOUT_RETRY_STATUS_MESSAGE,
+  planStructuredAttempt,
   describeZodFailure,
 } from "./recovery";
 import { resolveModel } from "./provider";
@@ -38,10 +37,13 @@ import { runMockOperation, mockFetchSource } from "./mock";
  *   The complete buffered payload — never a delta — goes through
  *   extractJsonObject + Zod parse + the same finalize step as the
  *   non-streaming path, so structured-output validation survives verbatim.
- *   v0.7.1 transparent recovery: up to three attempts — normal generation,
+ *   v0.7.2 progress-aware recovery: up to three attempts — normal generation,
  *   targeted repair with the condensed actual failure (no JSON found /
  *   invalid JSON / Zod issues), then a clean regeneration from the original
- *   prompt. Each attempt owns its own timeout slice; the caller-visible
+ *   prompt. An attempt is NEVER aborted for merely being slow: only the idle
+ *   watchdog (no provider output for STREAM_IDLE_TIMEOUT_MS; every reasoning
+ *   or text delta resets it) or the absolute operation ceiling can stop it,
+ *   and a genuine stall is retried at most once, cleanly. The caller-visible
  *   status stream carries a plain-language recovery notice. Transport,
  *   provider and config errors are never "repaired" — they surface.
  * - openai / anthropic: keep the proven generateObject path (native
@@ -60,7 +62,10 @@ export interface LlmStreamOptions {
   onReasoning?: (delta: string) => void;
   /** Receives plain-language recovery notices (repair/regeneration) for the UI. */
   onStatus?: (message: string) => void;
+  /** Test hook: overrides the absolute operation ceiling (ms). */
   upstreamTimeoutMs?: number;
+  /** Test hook: stall-watchdog window for streaming attempts (ms). */
+  idleTimeoutMs?: number;
   /** Test hook: delay between mock reasoning chunks (ms). */
   mockReasoningDelayMs?: number;
   /** Test hook: replaces the server-side source fetcher (fake upstream). */
@@ -98,7 +103,7 @@ export async function runLlmOperationStream(
   signal?: AbortSignal,
   options?: LlmStreamOptions,
 ): Promise<unknown> {
-  const timeoutMs =
+  const ceilingMs =
     options?.upstreamTimeoutMs ??
     (operation === "testConnection" ? TEST_CONNECTION_TIMEOUT_MS : OPERATION_TIMEOUT_MS);
 
@@ -122,21 +127,20 @@ export async function runLlmOperationStream(
   // result event, no reasoning deltas. runLlmOperation owns the upstream
   // budget for these single-shot paths.
   if (operation === "testConnection" || config.provider !== "openai-compatible") {
-    return runLlmOperation(operation, resolved, config, signal, { upstreamTimeoutMs: timeoutMs });
+    return runLlmOperation(operation, resolved, config, signal, { upstreamTimeoutMs: ceilingMs });
   }
-  // The recovery ladder owns time for the streaming structured path: each
-  // attempt gets its own slice of the total budget, and the slices sum to the
-  // total — bounded by construction, so no separate global budget signal is
-  // layered on top (one would race the final attempt's slice). `signal`
-  // remains a pure caller-abort channel.
+  // v0.7.2: the streaming ladder bounds itself with the absolute operation
+  // ceiling (shared across all attempts) plus the per-attempt idle watchdog;
+  // `signal` remains a pure caller-abort channel layered on top of both.
   return streamWithRepair(
     operation as Exclude<OperationKind, "testConnection">,
     resolved,
     config,
     signal,
-    timeoutMs,
+    ceilingMs,
     options?.onReasoning,
     options?.onStatus,
+    options?.idleTimeoutMs,
   );
 }
 
@@ -154,21 +158,28 @@ async function runMockStream(
 }
 
 /**
- * v0.7.1 transparent recovery for the streaming structured path. Three
- * attempts maximum: normal generation, targeted repair (carrying the
- * condensed ACTUAL failure and the truncated previous response), then a clean
- * regeneration from the original prompt so a doomed repair conversation does
- * not keep circling bad JSON. The session stays in its async phase the whole
- * time — recovery is invisible to the reducer until a terminal result/error.
+ * v0.7.2 progress-aware transparent recovery for the streaming structured
+ * path. Three attempts maximum: normal generation, targeted repair (carrying
+ * the condensed ACTUAL failure and the truncated previous response), then a
+ * clean regeneration from the original prompt so a doomed repair conversation
+ * does not keep circling bad JSON. Timeouts are progress-aware: an attempt is
+ * aborted only by the idle watchdog (no provider output for the idle window —
+ * every reasoning/text delta resets it) or the absolute operation ceiling,
+ * and a genuine stall/deadline is retried at most once, cleanly — never
+ * through the JSON-repair path. A stream that is actively producing output
+ * is never aborted for elapsed wall time and never has its partial buffer
+ * discarded mid-flight. The session stays in its async phase the whole time —
+ * recovery is invisible to the reducer until a terminal result/error.
  */
 async function streamWithRepair(
   operation: Exclude<OperationKind, "testConnection">,
   payload: OperationPayload[OperationKind],
   config: LlmConfig,
   signal: AbortSignal | undefined,
-  totalTimeoutMs: number,
+  ceilingMs: number,
   onReasoning?: (delta: string) => void,
   onStatus?: (message: string) => void,
+  idleTimeoutMs?: number,
 ): Promise<unknown> {
   const model = resolveModel(config);
   const schema = wireSchemaFor(operation);
@@ -181,32 +192,44 @@ async function streamWithRepair(
     operation === "analyzeIdea" ? (payload as OperationPayload["analyzeIdea"]).images : undefined;
   const messagesFor = (prompt: string): ImagePromptMessage[] | undefined =>
     buildMessagesWithImages(prompt, images);
-  const attemptBudget = attemptBudgetMs(totalTimeoutMs);
+  // The absolute operation ceiling spans every attempt: a stream that keeps
+  // producing chunks may run until the ceiling, but not beyond it. This is
+  // the ONLY wall-clock bound besides the idle watchdog — there is no
+  // per-attempt time slice.
+  const ceilingSignal = AbortSignal.timeout(ceilingMs);
+  const timeoutRecovery = createTimeoutRecovery();
+  const idleMs = idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
   let lastText = "";
   let lastFailure: StructuredOutputFailure | undefined;
-  let lastTimeoutError: unknown;
+  let repairedOnce = false;
 
   for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
-    if (attempt > 0) {
-      onStatus?.(
-        lastFailure?.stage === "timeout"
-          ? TIMEOUT_RETRY_STATUS_MESSAGE
-          : attempt === 1
-            ? REPAIR_STATUS_MESSAGE
-            : REGEN_STATUS_MESSAGE,
-      );
-    }
-    // Attempt 1 targets the reported failure; attempt 2 regenerates cleanly
-    // from the original prompt (no bad-output baggage in the conversation).
+    // attempt 0 runs the normal generation; later attempts are planned from
+    // the previous failure (timeout → clean retry, structured → repair/regen).
+    const plan = planStructuredAttempt(lastFailure, repairedOnce);
+    if (plan.status) onStatus?.(plan.status);
     const prompt =
-      attempt === 1 && lastFailure
-        ? buildRepairPrompt(basePrompt, lastText, lastFailure)
-        : basePrompt;
-    // Each attempt owns a fresh budget slice — a first generation that
-    // consumed most of the total budget must not starve the repairs. The
-    // slices sum to the total, so the operation stays strictly bounded.
+      plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastText, lastFailure!) : basePrompt;
+    if (plan.prompt === "repair") repairedOnce = true;
+
+    // Progress-aware attempt budget: the idle watchdog aborts only when the
+    // provider has produced NOTHING for the idle window; streamOnce resets it
+    // on every reasoning/text delta. The caller signal stays a pure
+    // caller-abort channel; the shared ceiling bounds the whole operation.
+    const idleController = new AbortController();
+    const stall = () =>
+      idleController.abort(
+        new DOMException(`The provider produced no output for ${Math.round(idleMs / 1000)}s.`, "TimeoutError"),
+      );
+    let idleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(stall, idleMs);
+    const resetIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(stall, idleMs);
+    };
     const attemptSignal = AbortSignal.any(
-      signal ? [signal, AbortSignal.timeout(attemptBudget)] : [AbortSignal.timeout(attemptBudget)],
+      signal
+        ? [signal, ceilingSignal, idleController.signal]
+        : [ceilingSignal, idleController.signal],
     );
     let text: string;
     try {
@@ -217,37 +240,55 @@ async function streamWithRepair(
         messages: messagesFor(prompt),
         signal: attemptSignal,
         onReasoning,
+        onProgress: resetIdle,
       });
     } catch (error) {
       // Caller disconnect: nothing to recover with.
       if (signal?.aborted) throw error;
-      if (isTimeoutAbort(error) || attemptSignal.aborted) {
-        // Our own per-attempt slice expired (stalled provider) — recoverable.
-        lastTimeoutError = attemptSignal.reason instanceof Error ? attemptSignal.reason : error;
+      if (idleController.signal.aborted || ceilingSignal.aborted || isTimeoutAbort(error)) {
+        // Idle watchdog or the absolute ceiling — recoverable at most once.
         lastText = "";
         lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+        if (
+          !timeoutRecovery.note(
+            idleController.signal.aborted
+              ? idleController.signal.reason
+              : ceilingSignal.aborted
+                ? ceilingSignal.reason
+                : error,
+            ceilingSignal.aborted,
+          )
+        ) {
+          break;
+        }
         continue;
       }
       // Transport/provider/config failures are not repairable — surface them.
       throw error;
+    } finally {
+      clearTimeout(idleTimer);
     }
     // The AI SDK terminates a stream QUIETLY when its abort signal fires, so
-    // caller aborts and expired attempt slices show up as a normal return
-    // (empty or partial text), not a throw — detect them from the signals.
-    // The slice signal's abort reason is the TimeoutError DOMException of its
-    // AbortSignal.timeout, which the route maps to a retryable upstream_timeout.
+    // caller aborts and watchdog/ceiling firings can also show up as a normal
+    // return (empty or partial text) instead of a throw — detect them from
+    // the signals. The idle/ceiling reasons are TimeoutError DOMExceptions,
+    // which the route maps to a retryable upstream_timeout.
     if (signal?.aborted) {
       throw signal.reason instanceof Error
         ? signal.reason
         : new DOMException("The request was aborted.", "AbortError");
     }
-    if (attemptSignal.aborted) {
-      lastTimeoutError =
-        attemptSignal.reason instanceof Error
-          ? attemptSignal.reason
-          : new DOMException("The operation timed out.", "TimeoutError");
+    if (idleController.signal.aborted || ceilingSignal.aborted) {
       lastText = "";
       lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+      if (
+        !timeoutRecovery.note(
+          idleController.signal.aborted ? idleController.signal.reason : ceilingSignal.reason,
+          ceilingSignal.aborted,
+        )
+      ) {
+        break;
+      }
       continue;
     }
     lastText = text;
@@ -275,12 +316,12 @@ async function streamWithRepair(
     }
   }
 
-  // Every transparent attempt failed. A timeout on the final attempt means
-  // the provider never delivered — surface it as upstream_timeout; otherwise
-  // the structured-output failure surfaces as the existing retryable
+  // Every transparent attempt failed. A stall/deadline on the final attempt
+  // means the provider never delivered — surface it as upstream_timeout;
+  // otherwise the structured-output failure surfaces as the existing retryable
   // invalid_output error. The UI never sees raw schema/debug details.
-  if (lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
-    throw lastTimeoutError;
+  if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
+    throw timeoutRecovery.lastTimeoutError;
   }
   throw new NoObjectGeneratedError({
     message: "The model's response could not be parsed into the required structure.",
@@ -300,6 +341,8 @@ async function streamOnce(options: {
   messages?: ImagePromptMessage[];
   signal?: AbortSignal;
   onReasoning?: (delta: string) => void;
+  /** Called on every reasoning/text delta so the caller can reset its idle watchdog. */
+  onProgress?: () => void;
 }): Promise<string> {
   const result = streamText({
     model: options.model,
@@ -313,9 +356,11 @@ async function streamOnce(options: {
   for await (const part of result.fullStream) {
     switch (part.type) {
       case "reasoning-delta":
+        options.onProgress?.();
         options.onReasoning?.(part.text);
         break;
       case "text-delta":
+        options.onProgress?.();
         text += part.text;
         break;
       case "error":

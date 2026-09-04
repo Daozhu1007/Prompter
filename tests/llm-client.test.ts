@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { callLlmStream, LlmError } from "@/lib/llm/client";
+import { callLlmStream, DEFAULT_TIMEOUT_MS, LlmError } from "@/lib/llm/client";
+import { OPERATION_TIMEOUT_MS } from "@/lib/llm/operations";
 import type { LlmConfig } from "@/lib/schemas";
 
 /*
@@ -75,5 +76,18 @@ describe("callLlmStream", () => {
       name: "LlmError",
       code: "network",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v0.7.2 timeout budget hierarchy: the browser budget must exceed the
+// server's absolute operation ceiling so the server — not the browser —
+// always owns the terminal decision (a structured, retryable
+// upstream_timeout error) before the fetch timer gives up.
+// ---------------------------------------------------------------------------
+
+describe("timeout budget hierarchy", () => {
+  it("browser budget exceeds the server's absolute operation ceiling", () => {
+    expect(DEFAULT_TIMEOUT_MS).toBeGreaterThan(OPERATION_TIMEOUT_MS);
   });
 });

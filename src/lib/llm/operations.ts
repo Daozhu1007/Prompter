@@ -14,9 +14,11 @@ import { buildSourceRefs } from "../sources/refs";
 import type { LlmConfig, OperationKind, OperationPayload, OperationResultMap } from "../types";
 import { isTimeoutAbort } from "./abort";
 import {
-  attemptBudgetMs,
   buildRepairPrompt,
+  createTimeoutRecovery,
   failureFromCause,
+  NON_STREAMING_ATTEMPT_TIMEOUT_MS,
+  planStructuredAttempt,
   StructuredOutputFailure,
   STRUCTURED_ATTEMPT_COUNT,
   TIMEOUT_FAILURE_DETAIL,
@@ -32,19 +34,22 @@ import {
 } from "./prompts/question-generation";
 
 /**
- * Server-side upstream budgets. The browser gives up at 180s with only a
- * vague timeout message, so the server must abort a stalled provider first
- * and surface a structured, retryable error. Structured operations run up to
- * three transparent recovery attempts (normal + targeted repair + clean
- * regeneration); each attempt owns an equal slice of this total budget, so a
- * slow first generation never starves the repairs (recovery.ts).
+ * Server-side upstream budgets. OPERATION_TIMEOUT_MS is the ABSOLUTE operation
+ * ceiling: the browser gives up at 360s with only a vague timeout message, so
+ * the server must always own the terminal decision first and surface a
+ * structured, retryable error. Streaming attempts are killed only by the idle
+ * watchdog or this ceiling — never by a fixed per-attempt slice; non-streaming
+ * attempts (no observable progress) carry a generous per-attempt cap within
+ * the same ceiling (recovery.ts).
  */
-export const OPERATION_TIMEOUT_MS = 150_000;
+export const OPERATION_TIMEOUT_MS = 300_000;
 export const TEST_CONNECTION_TIMEOUT_MS = 30_000;
 
 /** Overrides for tests; production callers use the defaults. */
 export interface LlmOperationOptions {
   upstreamTimeoutMs?: number;
+  /** Test hook: per-attempt wall-clock cap for the non-streaming ladder (ms). */
+  attemptTimeoutMs?: number;
   /** Test hook: replaces the server-side source fetcher (fake upstream). */
   sourceFetcher?: SourceFetcher;
 }
@@ -106,18 +111,19 @@ export async function runLlmOperation<K extends OperationKind>(
   if (config.provider === "mock") {
     return runMockOperation(operation, resolved) as Promise<OperationResultMap[K]>;
   }
-  const timeoutMs =
+  const ceilingMs =
     options?.upstreamTimeoutMs ??
     (operation === "testConnection" ? TEST_CONNECTION_TIMEOUT_MS : OPERATION_TIMEOUT_MS);
-  // `signal` stays a pure caller-abort channel; the structured ladder slices
-  // the total budget per attempt (recovery.ts), and testConnection applies
-  // the whole budget itself.
+  // `signal` stays a pure caller-abort channel; the structured ladders bound
+  // themselves with the operation ceiling plus their per-attempt watchdogs
+  // (recovery.ts), and testConnection applies the whole budget itself.
   const result = await runRealOperation(
     operation,
     resolved as OperationPayload[OperationKind],
     config,
     signal,
-    timeoutMs,
+    ceilingMs,
+    options?.attemptTimeoutMs,
   );
   return result as OperationResultMap[K];
 }
@@ -235,7 +241,8 @@ async function runRealOperation(
   payload: OperationPayload[OperationKind],
   config: LlmConfig,
   signal?: AbortSignal,
-  totalTimeoutMs: number = OPERATION_TIMEOUT_MS,
+  ceilingMs: number = OPERATION_TIMEOUT_MS,
+  attemptTimeoutMs?: number,
 ): Promise<unknown> {
   const model = resolveModel(config);
   // The openai-compatible adapter sends plain json_object mode and drops the
@@ -261,14 +268,15 @@ async function runRealOperation(
         messages: buildMessagesWithImages(prompt, images),
         includeSchemaInPrompt,
         signal,
-        totalTimeoutMs,
+        ceilingMs,
+        attemptTimeoutMs,
       });
       return finalizeOperationResult(operation, object, payload);
     }
 
     case "testConnection": {
       // Single tiny completion: the total budget aborts a stalled provider.
-      const budget = AbortSignal.timeout(totalTimeoutMs);
+      const budget = AbortSignal.timeout(ceilingMs);
       await generateText({
         model,
         prompt: "Reply with the single word: ready.",
@@ -340,12 +348,16 @@ export function schemaPromptSuffix(schema: z.ZodTypeAny): string {
 /**
  * generateObject hardened for providers that only support plain JSON mode:
  * the wire schema is appended to the prompt and noisy output is repaired via
- * the AI SDK's repairText hook. v0.7.1: the same transparent recovery ladder
+ * the AI SDK's repairText hook. v0.7.2: the same transparent recovery ladder
  * as the streaming path — up to three attempts (normal generation, targeted
  * repair with the condensed actual failure, clean regeneration from the
- * original prompt), each with its own timeout slice. Transport, provider and
- * config errors are never "repaired" — they surface immediately. Failures
- * surface as NoObjectGeneratedError.
+ * original prompt). There are no live deltas to observe on this path, so
+ * instead of pretending progress can be detected, each attempt carries a
+ * generous bounded wall-clock cap, with the shared operation ceiling bounding
+ * the whole ladder; a genuine stall is retried at most once, cleanly — never
+ * through the JSON-repair path. Transport, provider and config errors are
+ * never "repaired" — they surface immediately. Failures surface as
+ * NoObjectGeneratedError (or the raw TimeoutError for stalls).
  */
 async function generateWithRepair(options: {
   model: LanguageModel;
@@ -356,7 +368,8 @@ async function generateWithRepair(options: {
   messages?: ImagePromptMessage[];
   includeSchemaInPrompt: boolean;
   signal?: AbortSignal;
-  totalTimeoutMs: number;
+  ceilingMs: number;
+  attemptTimeoutMs?: number;
 }): Promise<unknown> {
   const basePrompt = options.includeSchemaInPrompt
     ? options.prompt + schemaPromptSuffix(options.schema)
@@ -389,37 +402,52 @@ async function generateWithRepair(options: {
     }).then((r) => r.object);
   };
 
-  const attemptBudget = attemptBudgetMs(options.totalTimeoutMs);
+  // The absolute operation ceiling spans every attempt; each attempt adds a
+  // generous wall-clock cap (the effective budget is the smaller of the two).
+  const ceilingSignal = AbortSignal.timeout(options.ceilingMs);
+  const timeoutRecovery = createTimeoutRecovery();
+  const attemptCapMs = options.attemptTimeoutMs ?? NON_STREAMING_ATTEMPT_TIMEOUT_MS;
   let lastRaw = "";
   let lastFailure: StructuredOutputFailure | undefined;
   let lastError: NoObjectGeneratedError | undefined;
-  let lastTimeoutError: unknown;
+  let repairedOnce = false;
 
   for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
-    // Attempt 1 targets the reported failure; attempt 2 regenerates cleanly
-    // from the original prompt (no bad-output baggage in the conversation).
+    // attempt 0 runs the normal generation; later attempts are planned from
+    // the previous failure (timeout → clean retry, structured → repair/regen).
+    const plan = planStructuredAttempt(lastFailure, repairedOnce);
     const prompt =
-      attempt === 1 && lastFailure
-        ? buildRepairPrompt(basePrompt, lastRaw, lastFailure)
-        : basePrompt;
-    // Each attempt owns a fresh budget slice — repairs never inherit a
-    // budget already spent by the first generation.
+      plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastRaw, lastFailure!) : basePrompt;
+    if (plan.prompt === "repair") repairedOnce = true;
+    const attemptCapSignal = AbortSignal.timeout(attemptCapMs);
     const attemptSignal = AbortSignal.any(
       options.signal
-        ? [options.signal, AbortSignal.timeout(attemptBudget)]
-        : [AbortSignal.timeout(attemptBudget)],
+        ? [options.signal, ceilingSignal, attemptCapSignal]
+        : [ceilingSignal, attemptCapSignal],
     );
     try {
       return await doCall(prompt, attemptSignal);
     } catch (error) {
       // Caller disconnect: nothing to recover with.
       if (options.signal?.aborted) throw error;
-      if (isTimeoutAbort(error) || attemptSignal.aborted) {
-        // Our own per-attempt slice expired — the slice signal's abort reason
-        // is the TimeoutError DOMException the route maps to upstream_timeout.
-        lastTimeoutError = attemptSignal.reason instanceof Error ? attemptSignal.reason : error;
+      if (ceilingSignal.aborted || attemptCapSignal.aborted || isTimeoutAbort(error)) {
+        // A stalled attempt (no progress is observable on this path, so the
+        // cap plays the role of the streaming idle watchdog) — recoverable
+        // at most once; the spent ceiling leaves no budget for a retry.
         lastRaw = "";
         lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+        if (
+          !timeoutRecovery.note(
+            ceilingSignal.aborted
+              ? ceilingSignal.reason
+              : attemptCapSignal.aborted
+                ? attemptCapSignal.reason
+                : error,
+            ceilingSignal.aborted,
+          )
+        ) {
+          break;
+        }
         continue;
       }
       if (!NoObjectGeneratedError.isInstance(error)) throw error;
@@ -432,11 +460,11 @@ async function generateWithRepair(options: {
     }
   }
 
-  // A timeout on the final attempt means the provider never delivered —
-  // surface it as upstream_timeout; otherwise re-throw the structured-output
+  // A stall/deadline on the final attempt means the provider never delivered
+  // — surface it as upstream_timeout; otherwise re-throw the structured-output
   // failure (invalid_output for the routes).
-  if (lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
-    throw lastTimeoutError;
+  if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
+    throw timeoutRecovery.lastTimeoutError;
   }
   throw (
     lastError ??
