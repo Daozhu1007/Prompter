@@ -24,7 +24,11 @@ type Props = {
   /** v0.5: cited-background source refs shown with the first user message. */
   sources: SourceRef[];
   history: AnswerRecord[];
-  /** Set during `updatingIntent`: the just-sent answer, not yet in history. */
+  /**
+   * The just-sent answer, not yet in history: set by `answer` (entering
+   * `updatingIntent`) and preserved verbatim through the `error`/`retry`
+   * round-trip until `updateOk` commits it into `history`.
+   */
   pendingAnswer: UserAnswer | null;
   thinking: string;
   reshuffleCount: number;
@@ -108,7 +112,8 @@ function ImageThumb({ id, label, failed }: { id: string; label: string; failed: 
  * the first user message, every past Q&A pair renders from session.history
  * (assistant question → user answer), and the live tail at the bottom is
  * whichever phase is current — working indicator, the open question, the
- * compiled artifact as the final assistant message, or an error card.
+ * pending clarification turn (question + in-flight answer, one visible unit),
+ * the compiled artifact as the final assistant message, or an error card.
  */
 export function ThreadView({
   phase,
@@ -195,8 +200,20 @@ export function ThreadView({
         </Fragment>
       ))}
 
-      {phase === "updatingIntent" && pendingAnswer && (
-        <div className="msg-user">{pendingAnswer.text}</div>
+      {/* v0.7.5 pending clarification turn: while the answer is in flight (and
+          through its error/retry round-trip) the question stays glued to the
+          answer it belongs to, in the exact form a committed turn takes. The
+          gate excludes `waitingForUser` — there the interactive question is
+          the single rendering and `pendingAnswer` is always null anyway.
+          `updateOk` replaces this block with the identical history entry, so
+          the turn never shows twice. */}
+      {currentQuestion && pendingAnswer && phase !== "waitingForUser" && (
+        <Fragment key={currentQuestion.id}>
+          <AssistantEntry>
+            <p className="msg-question">{currentQuestion.question}</p>
+          </AssistantEntry>
+          <div className="msg-user">{pendingAnswer.text}</div>
+        </Fragment>
       )}
 
       {busyPhase && (
