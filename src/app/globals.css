@@ -996,6 +996,29 @@ button {
   color: var(--accent);
 }
 
+/* v0.7.3 reversible clarification: previous-answer badge (mirrors .rec-badge,
+   muted and left-anchored so both can mark the same card). */
+.prev-badge {
+  position: absolute;
+  top: -10px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.prev-pencil {
+  width: 11px;
+  height: 11px;
+}
+
 .option-label {
   font-weight: 600;
   color: var(--ink);
@@ -1058,11 +1081,38 @@ button {
   font-size: 13px;
 }
 
+/* v0.7.3 reversible clarification: the "revising" banner above the options. */
+.revise-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 2px;
+}
+
+.revise-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--primary);
+}
+
 .clarify-footer {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   padding-top: 4px;
+}
+
+.btn-back {
+  color: var(--text-muted);
+}
+
+.btn-back:hover {
+  color: var(--primary-strong);
 }
 
 /* ---------------------------------------------------------------- artifact */

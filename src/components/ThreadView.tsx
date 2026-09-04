@@ -31,12 +31,17 @@ type Props = {
   artifact: AgentReadyArtifact | null;
   artifactMarkdown: string | null;
   currentQuestion: ClarificationQuestion | null;
+  /** v0.7.3: the discarded answer surfaced for revision, or null. */
+  revisingAnswer: UserAnswer | null;
+  /** v0.7.3: whether a revisable prior turn exists (a checkpoint is present). */
+  canBack: boolean;
   error: LlmErrorInfo | null;
   /** v0.6: the Ignite (Pre-Agent dispatch) card, rendered after the artifact. */
   ignite?: ReactNode;
   onSelectOption: (option: ClarificationQuestion["options"][number]) => void;
   onSubmitCustom: (text: string) => void;
   onReshuffle: () => void;
+  onBack: () => void;
   onFinish: () => void;
   onStartOver: () => void;
   onEditArtifact: (markdown: string) => void;
@@ -116,11 +121,14 @@ export function ThreadView({
   artifact,
   artifactMarkdown,
   currentQuestion,
+  revisingAnswer,
+  canBack,
   error,
   ignite,
   onSelectOption,
   onSubmitCustom,
   onReshuffle,
+  onBack,
   onFinish,
   onStartOver,
   onEditArtifact,
@@ -204,13 +212,20 @@ export function ThreadView({
 
       {phase === "waitingForUser" && currentQuestion && (
         <AssistantEntry>
+          {/* Keyed per question so `back` (the one question change that keeps
+              the phase stable) always mounts a clean view with the revision
+              preselection applied. */}
           <ClarificationView
+            key={currentQuestion.id}
             question={currentQuestion}
             questionNumber={history.length + 1}
             reshuffleCount={reshuffleCount}
+            previousAnswer={revisingAnswer}
+            canBack={canBack}
             onSelectOption={onSelectOption}
             onSubmitCustom={onSubmitCustom}
             onReshuffle={onReshuffle}
+            onBack={onBack}
             onFinish={onFinish}
             onStartOver={onStartOver}
           />

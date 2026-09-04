@@ -8,6 +8,7 @@ import {
 import { emptySession } from "../types";
 import type {
   AgentReadyArtifact,
+  ClarificationCheckpoint,
   ClarificationQuestion,
   GapAssessment,
   IntentState,
@@ -26,6 +27,10 @@ import type {
  *   idle → analyzing → (decision frontier) → questionGenerating → waitingForUser
  *     → updatingIntent → (decision frontier) → … loop … → compiling → done
  *   error is recoverable from any async phase via `retry`.
+ *   waitingForUser additionally accepts `back` (v0.7.3 reversible
+ *   clarification): pop the last answer's checkpoint, restore the pre-answer
+ *   state, and let the user revise — with zero LLM involvement until the
+ *   replacement answer is submitted.
  *
  * `attempt` increases every time the machine ENTERS an async phase, so the
  * effect layer can key side effects on `${phase}:${attempt}` without re-running
@@ -43,6 +48,7 @@ export type SessionAction =
   | { type: "answer"; answer: UserAnswer }
   | { type: "updateOk"; intent: IntentState; understanding?: UnderstandingState; gaps: GapAssessment; cap?: QuestionCap }
   | { type: "reshuffle" }
+  | { type: "back" }
   | { type: "finish" }
   | { type: "compileOk"; artifact: AgentReadyArtifact; markdown: string }
   | { type: "artifactEdited"; markdown: string }
@@ -322,7 +328,13 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     }
 
     case "updateOk": {
-      if (state.phase !== "updatingIntent" || !state.currentQuestion || !state.pendingAnswer) {
+      if (
+        state.phase !== "updatingIntent" ||
+        !state.currentQuestion ||
+        !state.pendingAnswer ||
+        !state.intent ||
+        !state.gapAssessment
+      ) {
         return state;
       }
       const record = {
@@ -330,6 +342,22 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         questionText: state.currentQuestion.question,
         answer: state.pendingAnswer,
         answeredAt: new Date().toISOString(),
+      };
+      // v0.7.3 REVERSIBLE CLARIFICATION: before this answer's effects land,
+      // snapshot the pre-answer semantic state as this turn's checkpoint. One
+      // checkpoint per answered question, in lockstep with history; popping
+      // the last one (`back`) restores this exact state — the revision then
+      // re-runs the normal updateIntent path from here, so no fabricated
+      // replay or special-casing in Intent Core.
+      const checkpoint: ClarificationCheckpoint = {
+        intent: state.intent,
+        understanding: state.understanding,
+        gapAssessment: state.gapAssessment,
+        question: state.currentQuestion,
+        history: [...state.history],
+        noDeltaStreak: state.noDeltaStreak,
+        notice: state.notice,
+        reshuffleCount: state.reshuffleCount,
       };
       const nextUnderstanding = action.understanding ?? state.understanding;
       // Stall breaker + cap resolution at decision time (C1/C3): the hook
@@ -351,6 +379,9 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         understanding: nextUnderstanding,
         gapAssessment: action.gaps,
         history: [...state.history, record],
+        checkpoints: [...state.checkpoints, checkpoint],
+        // The revision (if any) is now applied — the preselection is spent.
+        revisingAnswer: null,
         currentQuestion: null,
         pendingAnswer: null,
         noDeltaStreak: outcome.noDeltaStreak,
@@ -359,6 +390,39 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return outcome.decision === "ask"
         ? enterAsync(next, "questionGenerating")
         : enterAsync(next, "compiling");
+    }
+
+    case "back": {
+      // Purely local reversal (v0.7.3): restore the snapshot of the turn
+      // being revised and discard every downstream turn. Staying in
+      // waitingForUser (same attempt) is the whole point — NO LLM call may
+      // run until the user submits the replacement answer.
+      if (state.phase !== "waitingForUser") return state;
+      const previous = state.checkpoints[state.checkpoints.length - 1];
+      if (!previous) return state;
+      // The answer being revised is the one truncation removes (the last
+      // record), surfaced for preselection only when it belongs to the
+      // restored question.
+      const removedRecord = state.history[state.history.length - 1];
+      const revisingAnswer =
+        removedRecord && removedRecord.questionId === previous.question.id
+          ? removedRecord.answer
+          : null;
+      return {
+        ...state,
+        intent: previous.intent,
+        understanding: previous.understanding,
+        gapAssessment: previous.gapAssessment,
+        history: previous.history,
+        currentQuestion: previous.question,
+        pendingAnswer: null,
+        noDeltaStreak: previous.noDeltaStreak,
+        notice: previous.notice,
+        reshuffleCount: previous.reshuffleCount,
+        revisingAnswer,
+        checkpoints: state.checkpoints.slice(0, -1),
+        error: null,
+      };
     }
 
     case "reshuffle": {

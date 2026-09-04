@@ -427,6 +427,13 @@ export function useSessionMachine(config: LlmConfig | null) {
       submitCustom: (text: string) =>
         dispatch({ type: "answer", answer: { kind: "custom", text } }),
       reshuffle: () => dispatch({ type: "reshuffle" }),
+      /**
+       * v0.7.3 reversible clarification: return to the previous answered
+       * question with its pre-answer state restored (checkpoint restore, not
+       * LLM replay). Purely local — the machine stays in waitingForUser, so
+       * no LLM call runs until the user submits the replacement answer.
+       */
+      back: () => dispatch({ type: "back" }),
       finish: () => dispatch({ type: "finish" }),
       retry: () => dispatch({ type: "retry" }),
       reset: goHome,

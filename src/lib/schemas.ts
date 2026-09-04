@@ -426,6 +426,32 @@ export const answerRecordSchema = z.object({
 
 export type AnswerRecord = z.infer<typeof answerRecordSchema>;
 
+/**
+ * Reversible clarification (v0.7.3): a deterministic per-turn snapshot of the
+ * semantic state exactly as it existed BEFORE an answer was applied — taken by
+ * the engine at the same updateOk that applies the answer, never replayed by
+ * the LLM. One checkpoint per answered question, in lockstep with history:
+ * popping the last one (the `back` action) returns to that question with the
+ * state from before its answer, and any downstream turn is discarded by
+ * truncation ("changing the past invalidates the future"). Purely internal —
+ * the UI never renders checkpoints; it only reads `revisingAnswer` for the
+ * previous-answer preselection.
+ */
+export const clarificationCheckpointSchema = z.object({
+  intent: intentSchema,
+  understanding: understandingStateSchema.nullable(),
+  gapAssessment: gapAssessmentSchema,
+  /** The exact question (post-reshuffle variant included) the user answered. */
+  question: clarificationQuestionSchema,
+  /** The full history accumulated before that answer — restoring it verbatim truncates every downstream turn. */
+  history: z.array(answerRecordSchema),
+  noDeltaStreak: z.number(),
+  notice: z.string().nullable().default(null),
+  reshuffleCount: z.number(),
+});
+
+export type ClarificationCheckpoint = z.infer<typeof clarificationCheckpointSchema>;
+
 export const phaseSchema = z.enum([
   "idle",
   "analyzing",
@@ -473,6 +499,12 @@ export const sessionSchema = z.object({
   currentQuestion: clarificationQuestionSchema.nullable(),
   pendingAnswer: userAnswerSchema.nullable(),
   history: z.array(answerRecordSchema),
+  // v0.7.3 reversible clarification, additive with defaults so sessions
+  // persisted before checkpoints existed still load unchanged (an empty stack
+  // simply keeps Back hidden — no historical snapshots are fabricated).
+  checkpoints: z.array(clarificationCheckpointSchema).default([]),
+  /** The discarded answer surfaced for revision after `back`; cleared on the next applied answer. */
+  revisingAnswer: userAnswerSchema.nullable().default(null),
   gapAssessment: gapAssessmentSchema.nullable(),
   artifact: agentReadyArtifactSchema.nullable(),
   artifactMarkdown: z.string().nullable(),

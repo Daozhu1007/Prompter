@@ -330,10 +330,13 @@ export default function App() {
               artifact={state.artifact}
               artifactMarkdown={state.artifactMarkdown}
               currentQuestion={state.currentQuestion}
+              revisingAnswer={state.revisingAnswer}
+              canBack={state.checkpoints.length > 0}
               error={state.error}
               onSelectOption={actions.selectOption}
               onSubmitCustom={actions.submitCustom}
               onReshuffle={actions.reshuffle}
+              onBack={actions.back}
               onFinish={actions.finish}
               onStartOver={actions.reset}
               onEditArtifact={actions.editArtifact}

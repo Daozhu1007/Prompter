@@ -61,6 +61,8 @@ export function emptySession(): SessionState {
     currentQuestion: null,
     pendingAnswer: null,
     history: [],
+    checkpoints: [],
+    revisingAnswer: null,
     gapAssessment: null,
     artifact: null,
     artifactMarkdown: null,
