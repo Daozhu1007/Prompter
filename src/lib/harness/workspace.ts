@@ -39,8 +39,10 @@ export function defaultWorkspacePath(home: string, slug: string, yyyymmdd: strin
 /**
  * Sidebar node label (S7): the folder name of a resolved workspace; a session
  * that never ignited (and the default node) shows the fixed default label.
+ * v0.6.1: shortened to "Default workspace" (the "Prompter 默认工作区" prefix
+ * read like a slug in the v3 group header).
  */
-export const DEFAULT_WORKSPACE_LABEL = "Prompter 默认工作区";
+export const DEFAULT_WORKSPACE_LABEL = "Default workspace";
 
 export function workspaceDisplayName(workspacePath: string | null | undefined): string {
   if (!workspacePath) return DEFAULT_WORKSPACE_LABEL;

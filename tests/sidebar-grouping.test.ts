@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { formatRelativeTime, groupByWorkspace, sessionWorkspaceKey } from "@/lib/grouping";
+import {
+  formatRelativeTime,
+  groupByWorkspace,
+  sessionWorkspaceKey,
+  statusDotOf,
+  timeFlowSessions,
+} from "@/lib/grouping";
 import type { StoredSession } from "@/lib/schemas";
 
 /**
- * Sidebar IA v2 (S7): sessions group under workspace/project nodes, replacing
- * the v0.5 day grouping. Timestamps are built relative to a fixed `now`
+ * Sidebar v3 (v0.6.1) grouping + StatusDot mapping, on top of the IA v2
+ * workspace nodes (S7). Timestamps are built relative to a fixed `now`
  * (2026-09-03, 15:00 local) so ordering and relative time are deterministic.
  */
 
@@ -53,7 +59,7 @@ describe("groupByWorkspace — IA v2 nodes", () => {
 
     // Custom nodes order by their most recent session (A is newer than B).
     expect(nodes.map((node) => node.key)).toEqual(["default", `ws:${WS_A}`, `ws:${WS_B}`]);
-    expect(nodes[0].label).toBe("Prompter 默认工作区");
+    expect(nodes[0].label).toBe("Default workspace");
     expect(nodes[0].isDefault).toBe(true);
     expect(nodes[0].sessions.map((s) => s.id)).toEqual(["fresh1", "fresh2"]);
     expect(nodes[1].label).toBe("project-a");
@@ -118,5 +124,109 @@ describe("formatRelativeTime — row metadata", () => {
   it("clamps future timestamps to just now and degrades unparseable input", () => {
     expect(formatRelativeTime(new Date(NOW + 60_000).toISOString(), NOW)).toBe("just now");
     expect(formatRelativeTime("not-a-date", NOW)).toBe("—");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v0.6.1 Sidebar v3
+// ---------------------------------------------------------------------------
+
+describe("groupByWorkspace — known workspaces (v0.6.1 A2)", () => {
+  it("materializes registered workspaces without sessions as empty nodes", () => {
+    const nodes = groupByWorkspace(
+      [session("s", new Date(NOW), WS_A)],
+      [],
+      ["D:/code/registered-repo", WS_B],
+    );
+    expect(nodes.map((node) => node.key)).toEqual([
+      `ws:${WS_A}`,
+      "ws:D:/code/registered-repo",
+      `ws:${WS_B}`,
+    ]);
+    expect(nodes[1].sessions).toHaveLength(0);
+    expect(nodes[1].label).toBe("registered-repo");
+    expect(nodes[1].isDefault).toBe(false);
+  });
+
+  it("never duplicates a node whose workspace already has sessions", () => {
+    const nodes = groupByWorkspace([session("s", new Date(NOW), WS_A)], [], [WS_A]);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].sessions.map((s) => s.id)).toEqual(["s"]);
+  });
+
+  it("lets an empty known workspace be pinned like any node", () => {
+    const nodes = groupByWorkspace([], ["ws:D:/code/registered-repo"], ["D:/code/registered-repo"]);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].pinned).toBe(true);
+    expect(nodes[0].sessions).toHaveLength(0);
+  });
+});
+
+describe("timeFlowSessions — grouped view (v0.6.1 §6.5)", () => {
+  it("returns every session newest-first across workspaces without mutating input", () => {
+    const a = session("a", new Date(NOW), WS_A);
+    const b = session("b", new Date(NOW - 60_000), WS_B);
+    const c = session("c", new Date(NOW - 120_000));
+    const input = [c, a, b];
+    const flow = timeFlowSessions(input);
+    expect(flow.map((s) => s.id)).toEqual(["a", "b", "c"]);
+    expect(flow).not.toBe(input);
+    expect(input.map((s) => s.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("keeps ties and empty input deterministic", () => {
+    const same = new Date(NOW);
+    const x = session("x", same, WS_A);
+    const y = session("y", same, WS_B);
+    expect(timeFlowSessions([x, y]).map((s) => s.id)).toEqual(["x", "y"]);
+    expect(timeFlowSessions([])).toEqual([]);
+  });
+});
+
+describe("statusDotOf — StatusDot mapping (v0.6.1 §6.2 / A3)", () => {
+  function dotSession(
+    phase: StoredSession["state"]["phase"],
+    run?: StoredSession["run"],
+  ): StoredSession {
+    const base = session("s", new Date(NOW));
+    base.state.phase = phase;
+    if (run) base.run = run;
+    return base;
+  }
+
+  const runOf = (status: "running" | "interrupted" | "stopped" | "exit"): StoredSession["run"] => ({
+    harnessId: "zcode",
+    status,
+    startedAt: "2026-09-03T14:00:00.000Z",
+  });
+
+  it("maps the live harness run to the pulsing accent dot", () => {
+    expect(statusDotOf(dotSession("done", runOf("running")))).toBe("running");
+  });
+
+  it("maps waitingForUser to the amber dot (the awaiting-answer pill case)", () => {
+    expect(statusDotOf(dotSession("waitingForUser"))).toBe("waiting");
+  });
+
+  it("maps phase=error to red", () => {
+    expect(statusDotOf(dotSession("error"))).toBe("error");
+  });
+
+  it("merges stopped and interrupted runs into one hollow-gray dot (A3)", () => {
+    expect(statusDotOf(dotSession("done", runOf("stopped")))).toBe("stopped");
+    expect(statusDotOf(dotSession("done", runOf("interrupted")))).toBe("stopped");
+  });
+
+  it("keeps naturally exited runs on their phase dot", () => {
+    expect(statusDotOf(dotSession("done", runOf("exit")))).toBe("done");
+    expect(statusDotOf(dotSession("waitingForUser", runOf("exit")))).toBe("waiting");
+  });
+
+  it("maps transient LLM phases to busy and drafts to idle", () => {
+    expect(statusDotOf(dotSession("analyzing"))).toBe("busy");
+    expect(statusDotOf(dotSession("questionGenerating"))).toBe("busy");
+    expect(statusDotOf(dotSession("updatingIntent"))).toBe("busy");
+    expect(statusDotOf(dotSession("compiling"))).toBe("busy");
+    expect(statusDotOf(dotSession("idle"))).toBe("idle");
   });
 });

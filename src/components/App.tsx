@@ -33,6 +33,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // v0.6.1 sidebar v3: workspace anchor armed by a project group's [+] and
+  // consumed by the next start (session pre-anchored for grouping).
+  const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
   const [themePref, setThemePref] = useState<ThemePreference>("system");
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
   const [desktop] = useState(() => getDesktopBridge());
@@ -222,10 +225,12 @@ export default function App() {
         sessions={sessions}
         activeId={activeId}
         pinned={pinned}
-        onNew={() => {
+        onNew={(workspacePath) => {
           setSidebarOpen(false);
+          setPendingAnchor(workspacePath ?? null);
           actions.goHome();
         }}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpen={(id) => {
           setSidebarOpen(false);
           actions.openSession(id);
@@ -304,9 +309,14 @@ export default function App() {
           {!sessionActive ? (
             <IdeaInput
               disabled={needsConfig}
-              onStart={(idea, attachments) =>
-                config ? actions.start(idea, attachments) : setSettingsOpen(true)
-              }
+              onStart={(idea, attachments) => {
+                if (!config) {
+                  setSettingsOpen(true);
+                  return;
+                }
+                actions.start(idea, attachments, pendingAnchor ?? undefined);
+                setPendingAnchor(null);
+              }}
             />
           ) : (
             <ThreadView

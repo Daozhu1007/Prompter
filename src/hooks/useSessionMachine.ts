@@ -80,6 +80,10 @@ export function useSessionMachine(config: LlmConfig | null) {
   const [runEpoch, setRunEpoch] = useState(0);
   const [thinking, setThinking] = useState("");
   const lastRunKeyRef = useRef<string | null>(null);
+  // v0.6.1 sidebar v3: workspace anchor for a session started from a project
+  // group's [+] (spec §6.2 prefill). Metadata only — the state machine and
+  // ignite-time binding are untouched.
+  const pendingAnchorRef = useRef<string | null>(null);
 
   // Boot: load the workbench history for the sidebar. Deliberately NO auto
   // restore — a refresh always lands on the "New Idea" home view; opening a
@@ -93,8 +97,15 @@ export function useSessionMachine(config: LlmConfig | null) {
   // stored on purpose: they are what makes refresh-and-restore self-healing.
   useEffect(() => {
     if (!activeId || !isMeaningfulSession(state)) return;
+    const anchor = pendingAnchorRef.current;
+    if (anchor) pendingAnchorRef.current = null;
     const { store } = loadSessionsStore();
-    const next = upsertSession({ ...store, activeSessionId: activeId }, activeId, state);
+    const base = { ...store, activeSessionId: activeId };
+    const next = anchor
+      ? patchSessionMetaInStore(upsertSession(base, activeId, state), activeId, {
+          workspacePath: anchor,
+        })
+      : upsertSession(base, activeId, state);
     saveSessionsStore(next);
     setSessions(next.sessions);
   }, [state, activeId]);
@@ -307,8 +318,14 @@ export function useSessionMachine(config: LlmConfig | null) {
     activeId,
     thinking,
     actions: {
-      /** Starts a NEW session from the home view; it appears in the sidebar. */
-      start: (idea: string, attachments: IdeaAttachment[] = []) => {
+      /**
+       * Starts a NEW session from the home view; it appears in the sidebar.
+       * v0.6.1: `anchorWorkspacePath` pre-anchors the session to a workspace
+       * when started from a project group's [+] (grouping only — ignite still
+       * owns the final workspace choice).
+       */
+      start: (idea: string, attachments: IdeaAttachment[] = [], anchorWorkspacePath?: string) => {
+        pendingAnchorRef.current = anchorWorkspacePath ?? null;
         // v0.5 (F4): images on a vision-incapable provider start as failed
         // refs with a visible notice — the run proceeds TEXT-ONLY.
         const visionCapable = resolveVisionCapability(config);

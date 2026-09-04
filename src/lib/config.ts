@@ -130,6 +130,71 @@ export function savePinnedWorkspaces(keys: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// Sidebar v3 — view / collapse / known workspaces, persisted at the raw
+// top-level `sidebarView` / `sidebarCollapsed` / `knownWorkspaces` of the
+// EXISTING config document. Lenient like pinnedWorkspaces and ui.theme: any
+// missing or unrecognized value resolves to its default and never invalidates
+// the rest of the stored config.
+// ---------------------------------------------------------------------------
+
+export type SidebarView = "grouped" | "projects";
+
+function readRawConfig(): Record<string, unknown> {
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Fall through to an empty document.
+  }
+  return {};
+}
+
+function patchRawConfig(patch: Record<string, unknown>): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify({ ...readRawConfig(), ...patch }));
+  } catch {
+    // Storage unavailable (private mode etc.) — the setting stays session-local.
+  }
+}
+
+/** Missing or unrecognized values resolve to "projects" (IA v2 behavior). */
+export function loadSidebarView(): SidebarView {
+  if (typeof window === "undefined") return "projects";
+  return readRawConfig().sidebarView === "grouped" ? "grouped" : "projects";
+}
+
+export function saveSidebarView(view: SidebarView): void {
+  if (typeof window === "undefined") return;
+  patchRawConfig({ sidebarView: view });
+}
+
+export function loadSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  return readRawConfig().sidebarCollapsed === true;
+}
+
+export function saveSidebarCollapsed(collapsed: boolean): void {
+  if (typeof window === "undefined") return;
+  patchRawConfig({ sidebarCollapsed: collapsed });
+}
+
+export function loadKnownWorkspaces(): string[] {
+  if (typeof window === "undefined") return [];
+  const rawList = readRawConfig().knownWorkspaces;
+  if (!Array.isArray(rawList)) return [];
+  return rawList.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+}
+
+export function saveKnownWorkspaces(paths: string[]): void {
+  if (typeof window === "undefined") return;
+  patchRawConfig({ knownWorkspaces: paths });
+}
+
+// ---------------------------------------------------------------------------
 // UI theme (V2) — persisted at `ui.theme` inside the EXISTING config document.
 //
 // The LLM config schema deliberately stays untouched (the theme is not part of

@@ -10,6 +10,8 @@ const DESKTOP_API = {
   bootstrap: () => ipcRenderer.invoke("prompter:bootstrap"),
   defaultWorkspacePath: (slug: string) => ipcRenderer.invoke("prompter:default-workspace", slug),
   pickFolder: () => ipcRenderer.invoke("prompter:pick-folder"),
+  // v0.6.1 sidebar v3 (A2): openDirectory-only picker for known workspaces.
+  pickWorkspaceFolder: () => ipcRenderer.invoke("prompter:pick-workspace-folder"),
   detectHarnesses: () => ipcRenderer.invoke("prompter:detect-harnesses"),
   spawnHarness: (request: unknown) => ipcRenderer.invoke("prompter:spawn-harness", request),
   killHarness: (sessionId: string) => ipcRenderer.invoke("prompter:kill-harness", sessionId),

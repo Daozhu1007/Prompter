@@ -455,6 +455,17 @@ function registerIpc(): void {
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
 
+  // v0.6.1 sidebar v3 (A2): register an EXISTING folder as a known workspace —
+  // openDirectory without createDirectory; nothing is ever created on disk.
+  ipcMain.handle("prompter:pick-workspace-folder", async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow as BrowserWindow, {
+      title: "Open existing workspace",
+      properties: ["openDirectory"],
+    });
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+  });
+
   ipcMain.handle("prompter:detect-harnesses", async () => {
     const detections = await Promise.all(
       HARNESS_IDS.map(async (id) => {
@@ -546,6 +557,7 @@ if (!gotLock) {
       mainWindow = new BrowserWindow({
         width: 1320,
         height: 860,
+        minWidth: 720,
         title: "Prompter",
         backgroundColor: "#141414",
         webPreferences: {

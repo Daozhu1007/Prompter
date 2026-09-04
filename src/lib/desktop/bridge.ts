@@ -40,6 +40,11 @@ export type DesktopBridge = {
   bootstrap: () => Promise<{ platform: string; version: string; homeDir: string }>;
   defaultWorkspacePath: (slug: string) => Promise<string>;
   pickFolder: () => Promise<string | null>;
+  /**
+   * v0.6.1 sidebar v3 (A2): native folder picker for [Add workspace → Open
+   * existing workspace…] — openDirectory only, never creates a folder.
+   */
+  pickWorkspaceFolder: () => Promise<string | null>;
   detectHarnesses: () => Promise<HarnessDetection[]>;
   spawnHarness: (request: SpawnHarnessRequest) => Promise<SpawnHarnessResult>;
   killHarness: (sessionId: string) => Promise<{ ok: boolean }>;

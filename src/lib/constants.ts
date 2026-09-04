@@ -74,3 +74,20 @@ export const SOURCE_TEXT_MAX_CHARS = 6000;
 /** F4: visible notice when images are attached but the model is not vision-capable. */
 export const VISION_OFF_NOTICE =
   "The configured model does not support images — attached images were skipped and the run continues text-only.";
+
+// ---------------------------------------------------------------------------
+// v0.6.1 Sidebar v3 — responsive breakpoints
+// ---------------------------------------------------------------------------
+
+/**
+ * Sidebar v3 responsive breakpoints (px). Single source of truth for the JS
+ * matchMedia listeners in the sidebar; the media queries in globals.css keep
+ * the same literals in sync (CSS cannot read TS constants).
+ *
+ * - ≤ SIDEBAR_AUTO_RAIL_MAX_WIDTH (and above the drawer breakpoint): the
+ *   sidebar auto-collapses to the 56px icon rail.
+ * - ≤ SIDEBAR_DRAWER_MAX_WIDTH: the existing off-canvas drawer takes over
+ *   (hamburger in the main header).
+ */
+export const SIDEBAR_AUTO_RAIL_MAX_WIDTH = 900;
+export const SIDEBAR_DRAWER_MAX_WIDTH = 640;
