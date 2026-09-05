@@ -3,6 +3,7 @@ import type { Phase } from "@/lib/schemas";
 const LABELS: Record<Phase, string> = {
   idle: "Ready",
   analyzing: "Analyzing…",
+  researching: "Searching…",
   questionGenerating: "Thinking…",
   waitingForUser: "Your move",
   updatingIntent: "Updating intent…",

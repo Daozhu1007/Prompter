@@ -202,6 +202,10 @@ export function finalizeOperationResult(
         understanding: normalized.understanding,
         gaps: normalized.gaps,
         ...(sources.length > 0 ? { sources } : {}),
+        // v0.8: the semantic research decision rides the envelope (null when
+        // the model did not emit one) — the client reducer owns the one-shot
+        // research gate from here.
+        researchNeed: normalized.researchNeed,
       };
     }
     case "updateIntent": {

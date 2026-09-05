@@ -143,6 +143,7 @@ export function ThreadView({
 }: Props) {
   const busyPhase =
     phase === "analyzing" ||
+    phase === "researching" ||
     phase === "questionGenerating" ||
     phase === "updatingIntent" ||
     phase === "compiling";

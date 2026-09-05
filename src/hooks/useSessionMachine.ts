@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useReducer, useRef, useState } from "react";
-import { resolveQuestionCap, resolveVisionCapability } from "@/lib/config";
-import { VISION_OFF_NOTICE } from "@/lib/constants";
+import { resolveQuestionCap, resolveVisionCapability, resolveWebSearch } from "@/lib/config";
+import { VISION_OFF_NOTICE, WEB_SEARCH_FAILED_NOTICE } from "@/lib/constants";
 import { renderArtifact } from "@/lib/compiler/render";
 import { prepareRestore, sessionReducer, type SessionAction } from "@/lib/engine/reducer";
 import { callLlmStream, LlmError } from "@/lib/llm/client";
+import { runWebSearch } from "@/lib/search";
 import { blobToDataUrl } from "@/lib/sources/imageUtils";
 import { deleteIdeaImages, getIdeaImage } from "@/lib/sources/imageStore";
 import {
@@ -57,6 +58,12 @@ function fetchFailureNotice(sources: SourceRef[] | undefined): string | undefine
   }
   const labels = failedUrls.map((s) => s.label).join(", ");
   return `${failedUrls.length} linked sources could not be read (${labels}). The run continued without them.`;
+}
+
+/** §10: the search failure is non-fatal; the concrete reason stays compact. */
+function searchFailureNotice(reason: string): string {
+  const trimmed = reason.length > 180 ? `${reason.slice(0, 180).trimEnd()}…` : reason;
+  return `${WEB_SEARCH_FAILED_NOTICE} (${trimmed})`;
 }
 
 /**
@@ -112,6 +119,74 @@ export function useSessionMachine(config: LlmConfig | null) {
 
   useEffect(() => {
     const phase = state.phase;
+
+    // v0.8 RESEARCH PASS — a Prompter-owned capability, not an LLM operation:
+    // the search goes directly from this client to the anonymous hosted MCP
+    // endpoints (never through Prompter's Next.js server, never through the
+    // LLM provider). It NEVER fails fatally: every outcome — including a
+    // thrown error — resolves through `researchOk`, which continues the loop
+    // from the first-pass understanding. Search transport lives entirely
+    // outside the v0.7.2 LLM timeout/recovery system.
+    if (phase === "researching" && config) {
+      if (!state.researchNeed) {
+        // Degenerate guard: cannot search without the persisted queries.
+        lastRunKeyRef.current = null;
+        return;
+      }
+      const runKey = `${runEpoch}:${phase}:${state.attempt}`;
+      if (lastRunKeyRef.current === runKey) return;
+      lastRunKeyRef.current = runKey;
+
+      const controller = new AbortController();
+      let cancelled = false;
+      setThinking("");
+      const queries = state.researchNeed.queries;
+      setThinking(
+        `Deciding whether current information is needed — yes: ${state.researchNeed.reason ?? "the understanding depends on facts that may have changed"}.\nChecking current web sources…\n`,
+      );
+
+      void (async () => {
+        try {
+          const settings = resolveWebSearch(config);
+          const outcome = await runWebSearch({
+            queries,
+            provider: settings.provider,
+            sessionId: activeId ?? "session",
+            signal: controller.signal,
+          });
+          if (cancelled) return;
+          if (outcome.status === "ok") {
+            setThinking((current) => `${current}Found ${outcome.evidence.length} usable result(s) via ${outcome.provider} — updating understanding…\n`);
+          }
+          dispatch({
+            type: "researchOk",
+            status: outcome.status,
+            evidence: outcome.status === "ok" ? outcome.evidence : [],
+            cap: resolveQuestionCap(config),
+            notice: outcome.status === "failed" ? searchFailureNotice(outcome.reason) : undefined,
+          });
+        } catch (error) {
+          // Belt and braces — the search layer never throws, but the research
+          // pass must never enter the fatal error state regardless.
+          if (cancelled) return;
+          dispatch({
+            type: "researchOk",
+            status: "failed",
+            evidence: [],
+            cap: resolveQuestionCap(config),
+            notice: searchFailureNotice(
+              error instanceof Error ? error.message : String(error),
+            ),
+          });
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
     const operation = OPERATION_FOR_PHASE[phase];
     if (!operation || !config) {
       // Leaving an async phase (reset, rehydrate, error, done, …) invalidates
@@ -172,6 +247,11 @@ export function useSessionMachine(config: LlmConfig | null) {
               const blob = await getIdeaImage(id);
               if (blob) images.push(await blobToDataUrl(blob));
             }
+            // v0.8: on the SECOND (authoritative) analysis pass — entered
+            // after a successful research pass — the normalized web evidence
+            // rides in the payload so the prompt can fold it in.
+            const webEvidence =
+              state.researchStatus === "ok" ? state.researchEvidence : [];
             const result = await callLlmStream(
               "analyzeIdea",
               {
@@ -182,6 +262,7 @@ export function useSessionMachine(config: LlmConfig | null) {
                     }
                   : {}),
                 ...(images.length > 0 ? { images } : {}),
+                ...(webEvidence.length > 0 ? { webEvidence } : {}),
               },
               config,
               streamHandlers,
@@ -202,6 +283,11 @@ export function useSessionMachine(config: LlmConfig | null) {
                 // continues without that source. (Image-vision failures
                 // already carry the start-time vision notice.)
                 notice: fetchFailureNotice(sources),
+                // v0.8: the semantic research decision + the live Web Search
+                // setting — the reducer's one-shot research gate consumes
+                // both; every later pass is inert via researchStatus.
+                researchNeed: normalized.researchNeed,
+                webSearchEnabled: resolveWebSearch(config).enabled,
               });
             }
             break;
@@ -317,7 +403,7 @@ export function useSessionMachine(config: LlmConfig | null) {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, config, runEpoch]);
+  }, [state, config, runEpoch, activeId]);
 
   const goHome = () => {
     setActiveId(null);

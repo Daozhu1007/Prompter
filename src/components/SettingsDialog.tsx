@@ -6,6 +6,8 @@ import {
   resolveReasoningEffort,
   resolveThinkingMode,
   resolveVisionCapability,
+  resolveWebSearch,
+  type WebSearchProviderSetting,
 } from "@/lib/config";
 import { QUESTION_CAP_PRESETS } from "@/lib/constants";
 import { callLlm, LlmError } from "@/lib/llm/client";
@@ -61,10 +63,20 @@ export function SettingsDialog({
   const [supportsImages, setSupportsImages] = useState<boolean>(
     () => resolveVisionCapability(config) && config?.provider === "openai-compatible",
   );
+  // v0.8 Web Search: conservative on load — an existing persisted config
+  // without the field resolves to disabled (its consent was never asked).
+  const [webSearchEnabled, setWebSearchEnabled] = useState<boolean>(
+    () => resolveWebSearch(config).enabled,
+  );
+  const [webSearchProvider, setWebSearchProvider] = useState<WebSearchProviderSetting>(
+    () => resolveWebSearch(config).provider,
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const resolvedCap = maxQuestions === "unlimited" ? ("unlimited" as const) : Number(maxQuestions);
+  // Always explicit so the saved document records the actual choice.
+  const webSearch = { enabled: webSearchEnabled, provider: webSearchProvider };
 
   const draft: LlmConfig = {
     provider,
@@ -77,6 +89,7 @@ export function SettingsDialog({
     thinkingMode: thinkingMode || undefined,
     reasoningEffort: reasoningEffort || undefined,
     supportsImages: provider === "openai-compatible" && supportsImages ? true : undefined,
+    webSearch,
   };
 
   const validationError =
@@ -257,6 +270,40 @@ export function SettingsDialog({
           Unlimited removes the cap but keeps the stall breaker.
         </p>
 
+        <h2>Web Search</h2>
+        <label className="field field-check">
+          <input
+            type="checkbox"
+            checked={webSearchEnabled}
+            onChange={(event) => setWebSearchEnabled(event.target.checked)}
+          />
+          <span>Let Prompter check current web sources</span>
+        </label>
+        <p className="field-hint">
+          When the model judges that current information would materially sharpen its
+          understanding, Prompter runs at most two focused searches. Search queries are
+          sent directly from your device to third-party search providers such as Exa or
+          Parallel — no API key is used, and Prompter&apos;s own server is never in the
+          loop. Web results inform Prompter&apos;s interpretation only; they are never
+          treated as your requirements.
+        </p>
+        <label className="field">
+          <span>Search provider</span>
+          <select
+            value={webSearchProvider}
+            onChange={(event) => setWebSearchProvider(event.target.value as WebSearchProviderSetting)}
+            disabled={!webSearchEnabled}
+          >
+            <option value="auto">Auto — deterministic per session</option>
+            <option value="exa">Exa</option>
+            <option value="parallel">Parallel</option>
+          </select>
+        </label>
+        <p className="field-hint">
+          Auto picks one provider per session and falls back to the other once if it
+          fails. If both fail, clarification simply continues without web search.
+        </p>
+
         <div className="dialog-actions">
           <button
             type="button"
@@ -275,20 +322,21 @@ export function SettingsDialog({
               className="btn btn-primary"
               disabled={validationError !== null}
               onClick={() =>
-                onSave(
-                  provider === "mock"
-                    ? {
-                        provider,
-                        model: model.trim() || "mock",
-                        apiKey: "",
-                        baseURL: undefined,
-                        maxQuestions: resolvedCap,
-                        thinkingMode: undefined,
-                        reasoningEffort: undefined,
-                        supportsImages: undefined,
-                      }
-                    : draft,
-                )
+              onSave(
+                provider === "mock"
+                  ? {
+                      provider,
+                      model: model.trim() || "mock",
+                      apiKey: "",
+                      baseURL: undefined,
+                      maxQuestions: resolvedCap,
+                      thinkingMode: undefined,
+                      reasoningEffort: undefined,
+                      supportsImages: undefined,
+                      webSearch,
+                    }
+                  : draft,
+              )
               }
             >
               Save

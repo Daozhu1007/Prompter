@@ -91,6 +91,37 @@ export function resolveVisionCapability(config: LlmConfig | null): boolean {
   }
 }
 
+// ---------------------------------------------------------------------------
+// v0.8 Web Search (§8) — stored leniently at `webSearch` inside the EXISTING
+// config document, like the other extra fields. MIGRATION SAFETY: missing or
+// unrecognized values resolve to the CONSERVATIVE DEFAULT — disabled with the
+// auto provider — so every config persisted before Web Search existed keeps
+// exactly the data flows it opted into (search queries would be sent directly
+// from the device to third-party providers; that requires explicit consent).
+// ---------------------------------------------------------------------------
+
+export type WebSearchProviderSetting = "auto" | "exa" | "parallel";
+
+export interface WebSearchSettings {
+  enabled: boolean;
+  provider: WebSearchProviderSetting;
+}
+
+export const DEFAULT_WEB_SEARCH: WebSearchSettings = { enabled: false, provider: "auto" };
+
+export function resolveWebSearch(config: LlmConfig | null): WebSearchSettings {
+  const raw = config?.webSearch;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return DEFAULT_WEB_SEARCH;
+  }
+  const doc = raw as { enabled?: unknown; provider?: unknown };
+  return {
+    enabled: doc.enabled === true,
+    provider:
+      doc.provider === "exa" || doc.provider === "parallel" ? doc.provider : "auto",
+  };
+}
+
 /**
  * Sidebar IA v2 (S7): pinned workspace nodes, persisted at the raw top-level
  * `pinnedWorkspaces` of the EXISTING config document. Lenient like ui.theme:

@@ -1,5 +1,6 @@
 import { CORE_DIMENSIONS } from "../../constants";
 import type { AnalyzeSourceRef } from "../../sources/refs";
+import type { SearchEvidence } from "../../schemas";
 import type { OperationPayload } from "../../types";
 
 const DIMENSION_VOCABULARY = CORE_DIMENSIONS.join(", ");
@@ -23,6 +24,13 @@ Hard rules:
 - Do not add a decision merely because a core field is empty. Omit implementation trivia, low-impact preferences, and choices a capable downstream agent can make autonomously.
 - If the input is already execution-ready and no user judgment would materially improve the artifact, return an empty decisionFrontier. Detailed input must not trigger questions merely to fill dimensions.
 - GapAssessment follows the frontier, not vice versa: sufficientlyClear is true exactly when no worthwhile user decision remains; remainingGaps briefly mirror the frontier in priority order; remainingCriticalDimensions may use values from ${DIMENSION_VOCABULARY} only when a frontier decision genuinely maps to one; completeness is informational, never a reason by itself to ask.
+
+Research need (researchNeed):
+- Decide semantically whether fresh, external web information would MATERIALLY improve your understanding of this idea. Never decide by keyword matching.
+- Search is worthwhile when the understanding depends on facts you cannot reliably know: current AI models, software/API/version state, recent products, current companies/services, contemporary comparisons, or unfamiliar named entities whose real meaning matters.
+- Search is normally unnecessary when: the user supplied the relevant material, the task is rewriting or transforming provided text, the input is fictional brainstorming, the work is simple and stable, or external knowledge would not change your understanding or the next question.
+- When needed is true: reason is one sentence saying what the current understanding hinges on; queries holds at most TWO focused, self-contained search queries (each query must stand alone, e.g. include the product/domain it is about); freshness is "current" (days–weeks), "recent" (months), or "stable" (long-lived facts). When needed is false, reason stays null and queries is [].
+- Search exists to understand the user's intent — never to complete the downstream task itself.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
@@ -63,6 +71,33 @@ function buildSourcesSection(
   ].join("\n");
 }
 
+/**
+ * v0.8: the SECOND (authoritative) analysis pass receives Prompter-fetched
+ * web evidence. It may refine, revise, contradict, or overturn the first
+ * working theory, but web-search provenance is preserved: evidence informs
+ * the interpretation and is never user-established intent. The pass also
+ * states that research is already done — the engine enforces this regardless.
+ */
+function buildWebEvidenceSection(evidence: readonly SearchEvidence[] | null | undefined): string {
+  if (!evidence || evidence.length === 0) return "";
+  const blocks = evidence.map((item, index) => {
+    const title = item.title ? `${item.title} — ` : "";
+    return [
+      `[E${index + 1}] ${title}${item.url}`,
+      `    found via search query: ${item.query}`,
+      `    ${item.snippet}`,
+    ].join("\n");
+  });
+  return [
+    "",
+    "Web research evidence (fetched by Prompter from public web search — cited background):",
+    ...blocks,
+    "",
+    "This is your SECOND, authoritative analysis. The evidence above may refine, revise, contradict, or overturn your first working theory — where it genuinely changes the interpretation, update workingTheory and decisionFrontier accordingly, and say how in the interpretation. The evidence remains EXTERNAL web-search material, never user-established intent: do not promote it into requirements, constraints, decisions, or acceptance criteria. Research has already been performed for this idea — do not request further research (set researchNeed.needed false).",
+    "",
+  ].join("\n");
+}
+
 export function buildIntentAnalysisPrompt(input: OperationPayload["analyzeIdea"]): string {
   return [
     `Original user idea:`,
@@ -70,5 +105,6 @@ export function buildIntentAnalysisPrompt(input: OperationPayload["analyzeIdea"]
     input.idea,
     `"""`,
     buildSourcesSection(input.sources),
+    buildWebEvidenceSection(input.webEvidence),
   ].join("\n");
 }

@@ -126,8 +126,17 @@ export async function runMockOperation<K extends OperationKind>(
           completeness: 0.5,
           rationale: "Mock: one generic direction decision remains; no domain understanding is simulated offline.",
         },
+        // v0.8: the offline mock never requests research (a real researchNeed
+        // would make an offline provider attempt live network search) — the
+        // research pass stays a real-provider feature.
+        researchNeed: {
+          needed: false,
+          reason: "Mock provider — web search is not simulated offline.",
+          queries: [],
+          freshness: null,
+        },
         ...(sourceRefs.length > 0 ? { sources: sourceRefs } : {}),
-      } as OperationResultMap[K];
+      } as unknown as OperationResultMap[K];
     }
 
     case "generateQuestion": {

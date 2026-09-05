@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ARTIFACT_SCHEMA_VERSION, INTENT_SCHEMA_VERSION } from "./constants";
+import { ARTIFACT_SCHEMA_VERSION, INTENT_SCHEMA_VERSION, MAX_SEARCH_QUERIES } from "./constants";
 
 /*
  * Two schema layers:
@@ -354,6 +354,57 @@ export const sourceRefSchema = z.object({
 export type SourceRef = z.infer<typeof sourceRefSchema>;
 
 // ---------------------------------------------------------------------------
+// Web research (v0.8) — Prompter-owned search evidence + the model's semantic
+// research decision. Additive: every field is optional on the wire so models
+// that never emit it behave exactly as before (researchNeed → null).
+// ---------------------------------------------------------------------------
+
+/**
+ * One normalized web-search result (Prompter search layer). Provenance
+ * origin is "web-search": it may inform interpretation, but it is NEVER
+ * user-supplied material and must never be promoted into IntentState.
+ */
+export const searchEvidenceSchema = z.object({
+  title: z.string().nullable(),
+  url: z.string(),
+  snippet: z.string(),
+  provider: z.enum(["exa", "parallel"]),
+  query: z.string(),
+});
+
+export type SearchEvidence = z.infer<typeof searchEvidenceSchema>;
+
+/** The LLM's semantic research decision from Intent Analysis (spec §4). */
+export const researchNeedSchema = z.object({
+  needed: z.boolean(),
+  reason: z.string().nullable(),
+  queries: z.array(z.string()),
+  freshness: z.enum(["current", "recent", "stable"]).nullable(),
+});
+
+export type ResearchNeed = z.infer<typeof researchNeedSchema>;
+
+export const wireResearchNeedSchema = z.object({
+  needed: z.boolean().nullish(),
+  reason: z.string().nullish(),
+  queries: z.array(z.string()).nullish(),
+  freshness: z.enum(["current", "recent", "stable"]).nullish(),
+});
+
+export function normalizeResearchNeed(raw: z.infer<typeof wireResearchNeedSchema>): ResearchNeed {
+  return {
+    needed: raw.needed === true,
+    reason: raw.reason?.trim() ? raw.reason.trim() : null,
+    // Alpha cap: at most TWO focused queries; empties dropped, never invented.
+    queries: (raw.queries ?? [])
+      .map((query) => query.trim())
+      .filter((query) => query.length > 0)
+      .slice(0, MAX_SEARCH_QUERIES),
+    freshness: raw.freshness ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Operation result envelopes (what /api/llm returns per operation)
 // ---------------------------------------------------------------------------
 
@@ -366,6 +417,9 @@ export const wireAnalysisResultSchema = z.object({
   // v0.5: the model's extracted summary per source id. Optional — a model
   // that omits it just loses the per-source notes (fallbacks apply).
   sourceNotes: z.array(z.object({ id: z.string(), note: z.string() })).nullish(),
+  // v0.8: the model's semantic research decision. Optional and absent in old
+  // outputs — normalization maps it to null, which disables research.
+  researchNeed: wireResearchNeedSchema.nullish(),
 });
 
 export const wireQuestionResultSchema = z.object({
@@ -382,6 +436,8 @@ export function normalizeAnalysisResult(raw: unknown): {
   gaps: GapAssessment;
   /** v0.5: model-extracted per-source notes (cited background); may be []. */
   sourceNotes: Array<{ id: string; note: string }>;
+  /** v0.8: the model's semantic research decision; null when not emitted. */
+  researchNeed: ResearchNeed | null;
 } {
   const parsed = wireAnalysisResultSchema.parse(raw);
   return {
@@ -391,6 +447,7 @@ export function normalizeAnalysisResult(raw: unknown): {
     sourceNotes: (parsed.sourceNotes ?? [])
       .filter((note) => note.id.trim().length > 0 && note.note.trim().length > 0)
       .map((note) => ({ id: note.id, note: note.note })),
+    researchNeed: parsed.researchNeed ? normalizeResearchNeed(parsed.researchNeed) : null,
   };
 }
 
@@ -455,6 +512,8 @@ export type ClarificationCheckpoint = z.infer<typeof clarificationCheckpointSche
 export const phaseSchema = z.enum([
   "idle",
   "analyzing",
+  // v0.8: the one research augmentation pass (client → hosted MCP directly).
+  "researching",
   "questionGenerating",
   "waitingForUser",
   "updatingIntent",
@@ -496,6 +555,16 @@ export const sessionSchema = z.object({
   intent: intentSchema.nullable(),
   // Added additively: old persisted sessions have no interpretation state.
   understanding: understandingStateSchema.nullable().default(null),
+  // v0.8 web research, additive with defaults so pre-research sessions load
+  // unchanged: `researchNeed` is the LLM's latest semantic decision (queries
+  // ride it so a restored mid-research session can re-dispatch the search),
+  // `researchStatus` is the deterministic research lifecycle for the initial
+  // understanding cycle ("none" → "ok" | "failed"; the running state is the
+  // phase itself), and `researchEvidence` holds the normalized web evidence.
+  // Evidence is web-search origin — persisted separately from user sources.
+  researchNeed: researchNeedSchema.nullable().default(null),
+  researchStatus: z.enum(["none", "ok", "failed"]).default("none"),
+  researchEvidence: z.array(searchEvidenceSchema).default([]),
   currentQuestion: clarificationQuestionSchema.nullable(),
   pendingAnswer: userAnswerSchema.nullable(),
   history: z.array(answerRecordSchema),
@@ -617,6 +686,13 @@ export const llmConfigSchema = z.object({
    * "not capable", and openai/anthropic/mock are capable regardless.
    */
   supportsImages: z.unknown().optional(),
+  /**
+   * Web Search settings (v0.8, §8) — lenient like the other extra fields:
+   * resolveWebSearch() maps anything missing or unrecognized to the
+   * conservative default (disabled, auto provider), so existing persisted
+   * configs never gain a third-party data flow they did not opt into.
+   */
+  webSearch: z.unknown().optional(),
 });
 
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
@@ -646,6 +722,9 @@ export const analyzeIdeaPayloadSchema = z.object({
       }),
     )
     .nullish(),
+  // v0.8: normalized web evidence from Prompter's search layer, present only
+  // on the SECOND (authoritative) analysis pass. Never sent by old clients.
+  webEvidence: z.array(searchEvidenceSchema).nullish(),
 });
 
 /** Compact cited-background evidence safe to reuse after initial analysis. */

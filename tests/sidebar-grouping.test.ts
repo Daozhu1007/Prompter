@@ -6,6 +6,7 @@ import {
   statusDotOf,
   timeFlowSessions,
 } from "@/lib/grouping";
+import { emptySession } from "@/lib/types";
 import type { StoredSession } from "@/lib/schemas";
 
 /**
@@ -22,26 +23,7 @@ function session(id: string, updatedAt: Date, workspacePath?: string): StoredSes
     createdAt: updatedAt.toISOString(),
     updatedAt: updatedAt.toISOString(),
     ...(workspacePath ? { workspacePath } : {}),
-    state: {
-      phase: "idle",
-      attempt: 0,
-      originalIdea: `idea ${id}`,
-      sources: [],
-      intent: null,
-      understanding: null,
-      currentQuestion: null,
-      pendingAnswer: null,
-      history: [],
-      checkpoints: [],
-      revisingAnswer: null,
-      gapAssessment: null,
-      artifact: null,
-      artifactMarkdown: null,
-      reshuffleCount: 0,
-      error: null,
-      noDeltaStreak: 0,
-      notice: null,
-    },
+    state: { ...emptySession(), originalIdea: `idea ${id}` },
   };
 }
 

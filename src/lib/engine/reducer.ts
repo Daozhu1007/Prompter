@@ -15,6 +15,8 @@ import type {
   LlmErrorInfo,
   OperationKind,
   Phase,
+  ResearchNeed,
+  SearchEvidence,
   SessionState,
   SourceRef,
   UnderstandingState,
@@ -24,13 +26,25 @@ import type {
 /*
  * Clarification state machine.
  *
- *   idle → analyzing → (decision frontier) → questionGenerating → waitingForUser
+ *   idle → analyzing → (research needed & enabled? → researching → analyzing²)
+ *     → (decision frontier) → questionGenerating → waitingForUser
  *     → updatingIntent → (decision frontier) → … loop … → compiling → done
  *   error is recoverable from any async phase via `retry`.
  *   waitingForUser additionally accepts `back` (v0.7.3 reversible
  *   clarification): pop the last answer's checkpoint, restore the pre-answer
  *   state, and let the user revise — with zero LLM involvement until the
  *   replacement answer is submitted.
+ *
+ * v0.8 RESEARCH AUGMENTATION (one pass, loop-guarded): the first analysis may
+ * semantically request web research (ResearchNeed). When Web Search is
+ * enabled and no research has run for this session's initial understanding
+ * cycle, the machine enters `researching` (a Prompter-owned search pass, not
+ * an LLM operation); a successful pass re-enters `analyzing` for the
+ * SECOND, authoritative analysis carrying the web evidence, while a failed
+ * or empty pass continues from the first-pass understanding (non-fatal). The
+ * `researchStatus` guard makes every later path inert — a second-pass
+ * analysis that still asks for research, retries, Back/revision, and
+ * reloaded sessions never search again.
  *
  * `attempt` increases every time the machine ENTERS an async phase, so the
  * effect layer can key side effects on `${phase}:${attempt}` without re-running
@@ -43,7 +57,27 @@ import type {
 export type SessionAction =
   | { type: "rehydrate"; state: SessionState }
   | { type: "start"; idea: string; sources?: SourceRef[]; notice?: string }
-  | { type: "analysisOk"; intent: IntentState; understanding?: UnderstandingState; gaps: GapAssessment; cap?: QuestionCap; sources?: SourceRef[]; notice?: string }
+  | {
+      type: "analysisOk";
+      intent: IntentState;
+      understanding?: UnderstandingState;
+      gaps: GapAssessment;
+      cap?: QuestionCap;
+      sources?: SourceRef[];
+      notice?: string;
+      /** v0.8: the analysis's semantic research decision (null when absent). */
+      researchNeed?: ResearchNeed | null;
+      /** v0.8: Web Search enabled, resolved from the live config at decision time. */
+      webSearchEnabled?: boolean;
+    }
+  | {
+      /** v0.8: the Prompter search pass finished (it never throws). */
+      type: "researchOk";
+      status: "ok" | "failed";
+      evidence: SearchEvidence[];
+      cap?: QuestionCap;
+      notice?: string;
+    }
   | { type: "questionOk"; question: ClarificationQuestion }
   | { type: "answer"; answer: UserAnswer }
   | { type: "updateOk"; intent: IntentState; understanding?: UnderstandingState; gaps: GapAssessment; cap?: QuestionCap }
@@ -59,6 +93,7 @@ export type SessionAction =
 
 const ASYNC_PHASES: ReadonlySet<Phase> = new Set([
   "analyzing",
+  "researching",
   "questionGenerating",
   "updatingIntent",
   "compiling",
@@ -290,7 +325,24 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         // Refined refs (fetch status + per-source notes) replace the initial ones.
         sources: action.sources ?? state.sources,
         notice: action.notice ?? state.notice,
+        // v0.8: record the latest semantic research decision (informational
+        // once past the first pass; its queries also arm the research pass).
+        researchNeed: action.researchNeed ?? null,
       };
+      // v0.8 RESEARCH GATE — fires exactly once per session, at the first
+      // analysisOk: the model must semantically ask, Web Search must be
+      // enabled (resolved from the live config at decision time), at least
+      // one usable query must exist, and no research may have run yet. This
+      // last condition is the LOOP GUARD: a second-pass analysis that still
+      // returns researchNeed.needed=true, any retry, and any reloaded
+      // session fall straight through to the normal decision (no
+      // search → analyze → search → analyze loops, ever).
+      const researchable =
+        action.researchNeed?.needed === true &&
+        action.researchNeed.queries.length > 0 &&
+        action.webSearchEnabled === true &&
+        state.researchStatus === "none";
+      if (researchable) return enterAsync(withIntent, "researching");
       const cap = action.cap ?? DEFAULT_QUESTION_CAP;
       return decideNextAfterUnderstanding(
         withIntent.understanding,
@@ -300,6 +352,33 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       ) === "ask"
         ? enterAsync(withIntent, "questionGenerating")
         : enterAsync(withIntent, "compiling");
+    }
+
+    case "researchOk": {
+      if (state.phase !== "researching") return state;
+      const next: SessionState = {
+        ...state,
+        researchStatus: action.status,
+        researchEvidence: action.evidence,
+        notice: action.notice ?? state.notice,
+      };
+      // A successful pass with usable evidence re-enters `analyzing` for the
+      // SECOND, authoritative analysis (fresh attempt → the effect layer
+      // dispatches it with the evidence attached). A failed pass is
+      // NON-FATAL (§10): clarification continues from the first-pass
+      // understanding with a small notice — never the fatal error state.
+      if (action.status === "ok" && action.evidence.length > 0) {
+        return enterAsync(next, "analyzing");
+      }
+      const cap = action.cap ?? DEFAULT_QUESTION_CAP;
+      return decideNextAfterUnderstanding(
+        next.understanding,
+        next.gapAssessment,
+        next.history.length,
+        cap,
+      ) === "ask"
+        ? enterAsync(next, "questionGenerating")
+        : enterAsync(next, "compiling");
     }
 
     case "questionOk": {

@@ -5,6 +5,10 @@ const LABELS: Partial<Record<Phase, { title: string; sub: string }>> = {
     title: "Analyzing your idea",
     sub: "Identifying what you want and what is still unclear.",
   },
+  researching: {
+    title: "Checking current web sources",
+    sub: "Prompter runs a couple of focused searches to sharpen the working understanding before asking anything.",
+  },
   questionGenerating: {
     title: "Deciding what to ask",
     sub: "Looking for the highest-value uncertainty.",

@@ -76,6 +76,24 @@ export const VISION_OFF_NOTICE =
   "The configured model does not support images — attached images were skipped and the run continues text-only.";
 
 // ---------------------------------------------------------------------------
+// v0.8 Web Research — Prompter-owned search layer (model-agnostic)
+// ---------------------------------------------------------------------------
+
+/**
+ * Alpha cap: at most TWO focused search queries per research cycle (spec §4).
+ * Shared by the schema normalizer (query list clamp) and the search layer.
+ */
+export const MAX_SEARCH_QUERIES = 2;
+
+/**
+ * §10: search is augmentation, never a hard dependency. When research fails,
+ * clarification continues from the first-pass understanding with this small
+ * non-fatal notice (the concrete reason rides the thinking panel).
+ */
+export const WEB_SEARCH_FAILED_NOTICE =
+  "Web search was unavailable — continuing with the initial understanding.";
+
+// ---------------------------------------------------------------------------
 // v0.6.1 Sidebar v3 — responsive breakpoints
 // ---------------------------------------------------------------------------
 

@@ -5,10 +5,12 @@ import type {
   generateQuestionPayloadSchema,
   gapAssessmentSchema,
   intentSchema,
+  researchNeedSchema,
   understandingStateSchema,
   operationKindSchema,
   phaseSchema,
   sourceRefSchema,
+  searchEvidenceSchema,
   testConnectionPayloadSchema,
   updateIntentPayloadSchema,
   llmConfigSchema,
@@ -27,6 +29,8 @@ export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
 export type AgentReadyArtifact = z.infer<typeof agentReadyArtifactSchema>;
 export type LlmConfig = z.infer<typeof llmConfigSchema>;
 export type SourceRef = z.infer<typeof sourceRefSchema>;
+export type ResearchNeed = z.infer<typeof researchNeedSchema>;
+export type SearchEvidence = z.infer<typeof searchEvidenceSchema>;
 
 /** Operations of the LLM layer. The mock provider implements the same contract. */
 export type OperationPayload = {
@@ -43,6 +47,8 @@ export type OperationResultMap = {
     understanding: UnderstandingState;
     gaps: GapAssessment;
     sources?: SourceRef[];
+    /** v0.8: the model's semantic research decision (null = not requested). */
+    researchNeed?: ResearchNeed | null;
   };
   generateQuestion: { question: import("./schemas").ClarificationQuestion };
   updateIntent: { intent: IntentState; understanding: UnderstandingState; gaps: GapAssessment };
@@ -58,6 +64,9 @@ export function emptySession(): SessionState {
     sources: [],
     intent: null,
     understanding: null,
+    researchNeed: null,
+    researchStatus: "none",
+    researchEvidence: [],
     currentQuestion: null,
     pendingAnswer: null,
     history: [],
