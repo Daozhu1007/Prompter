@@ -24,9 +24,10 @@ export type {
  * Auto mode picks the primary provider deterministically from the Prompter
  * session id, so the same session stays stable while traffic distributes
  * across Exa/Parallel. A failing primary (timeout / 4xx / 5xx / unusable
- * response) gets exactly ONE fallback attempt with the other provider in auto
- * mode; a user-pinned provider is honored as-is. Search timeouts are fully
- * separate from the LLM progress-aware timeout/recovery system.
+ * response, including a structurally valid reply that normalizes to zero
+ * usable evidence) gets exactly ONE fallback attempt with the other provider
+ * in auto mode; a user-pinned provider is honored as-is. Search timeouts are
+ * fully separate from the LLM progress-aware timeout/recovery system.
  */
 
 /** Recommended initial per-provider-call budget (spec §3). */
@@ -103,6 +104,14 @@ export async function runWebSearch(options: {
           sessionId: options.sessionId,
         }),
       );
+      // A structurally valid MCP reply can still map to zero usable items
+      // (format drift, invalid URLs, empty highlights). That attempt is
+      // unusable — success requires at least one evidence item, so the
+      // auto fallback (if any) still applies.
+      if (evidence.length === 0) {
+        failures.push(`${id}: no usable evidence`);
+        continue;
+      }
       return { status: "ok", provider: id, evidence };
     } catch (error) {
       if (options.signal?.aborted) {

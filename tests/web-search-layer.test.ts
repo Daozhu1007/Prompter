@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { extractJsonRpcEnvelope, McpCallError } from "@/lib/search/mcp";
 import { parseExaText, parseParallelText } from "@/lib/search/providers";
 import { MAX_EVIDENCE_ITEMS, MAX_SEARCH_QUERIES, runWebSearch, selectAutoProviders } from "@/lib/search";
-import type { SearchFetch } from "@/lib/search/types";
+import type { SearchFetch, SearchProviderId } from "@/lib/search/types";
 
 /**
  * v0.8 Prompter Search Layer (spec §12 F/G/H + §2/§3): deterministic mocked
@@ -107,6 +107,14 @@ function hangingFetch(): SearchFetch {
         reject(new DOMException("The operation was aborted.", "TimeoutError")),
       );
     })) as SearchFetch;
+}
+
+/** A wire-shaped response the given provider's parser maps to real evidence —
+ *  Exa block text is only usable by the Exa parser, Parallel JSON only by Parallel's. */
+function usableResponse(id: SearchProviderId): Response {
+  return id === "exa"
+    ? sseResponse([jsonRpcToolResult(EXA_TEXT)])
+    : jsonResponse(jsonRpcToolResult(PARALLEL_TEXT));
 }
 
 const QUERIES = ["GPT-6 Astra capabilities benchmarks", "GPT-6 Astra release date availability"];
@@ -251,7 +259,7 @@ describe("runWebSearch outcomes", () => {
 
   it("falls back exactly once when the primary fails, then succeeds (§12 H)", async () => {
     const { fetch, calls } = mockFetch((url) =>
-      url === PRIMARY_ENDPOINT ? jsonResponse({ error: "rate limited" }, 429) : jsonResponse(jsonRpcToolResult(EXA_TEXT)),
+      url === PRIMARY_ENDPOINT ? jsonResponse({ error: "rate limited" }, 429) : usableResponse(SECONDARY),
     );
     const outcome = await runWebSearch({
       queries: [QUERIES[0]!],
@@ -271,7 +279,7 @@ describe("runWebSearch outcomes", () => {
       () => new Response("<<html>not json</html>", { status: 200 }),
     ]) {
       const { fetch, calls } = mockFetch((url) =>
-        url === PRIMARY_ENDPOINT ? primaryFailure() : jsonResponse(jsonRpcToolResult(EXA_TEXT)),
+        url === PRIMARY_ENDPOINT ? primaryFailure() : usableResponse(SECONDARY),
       );
       const outcome = await runWebSearch({
         queries: [QUERIES[0]!],
@@ -350,7 +358,7 @@ describe("runWebSearch outcomes", () => {
       const url = typeof _input === "string" ? _input : String(_input);
       calls.push(url);
       if (url === PRIMARY_ENDPOINT) return hangingFetch()(url, init);
-      return Promise.resolve(jsonResponse(jsonRpcToolResult(EXA_TEXT)));
+      return Promise.resolve(usableResponse(SECONDARY));
     }) as SearchFetch;
     const outcome = await runWebSearch({
       queries: ["q"],
@@ -391,6 +399,80 @@ describe("runWebSearch outcomes", () => {
     });
     expect(outcome.status).toBe("failed");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("zero-evidence attempts count as unusable (v0.8.1)", () => {
+  const SESSION = "session-alpha";
+  const [PRIMARY, SECONDARY] = selectAutoProviders(SESSION);
+  const PRIMARY_ENDPOINT = PRIMARY === "exa" ? EXA_ENDPOINT : PARALLEL_ENDPOINT;
+  // A structurally valid MCP tool result whose text no parser can map —
+  // the transport succeeds, but normalization yields zero usable evidence.
+  const UNUSABLE_TEXT = "total garbage, no blocks";
+
+  it("falls back when the primary returns a valid response with zero usable evidence (A)", async () => {
+    const { fetch, calls } = mockFetch((url) =>
+      url === PRIMARY_ENDPOINT
+        ? jsonResponse(jsonRpcToolResult(UNUSABLE_TEXT))
+        : usableResponse(SECONDARY),
+    );
+    const outcome = await runWebSearch({
+      queries: [QUERIES[0]!],
+      provider: "auto",
+      sessionId: SESSION,
+      fetchImpl: fetch,
+    });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(outcome.provider).toBe(SECONDARY);
+    expect(outcome.evidence.length).toBeGreaterThan(0);
+    expect(calls).toHaveLength(2); // primary + exactly one fallback
+  });
+
+  it("fails non-fatally when both providers return zero usable evidence (B)", async () => {
+    const { fetch, calls } = mockFetch(() => jsonResponse(jsonRpcToolResult(UNUSABLE_TEXT)));
+    const outcome = await runWebSearch({
+      queries: [QUERIES[0]!],
+      provider: "auto",
+      sessionId: SESSION,
+      fetchImpl: fetch,
+    });
+    expect(outcome.status).toBe("failed");
+    if (outcome.status !== "failed") return;
+    expect(outcome.reason).toContain("no usable evidence");
+    expect(calls).toHaveLength(2); // both tried, no third attempt
+  });
+
+  it("does not fall back when a pinned provider returns zero usable evidence (C)", async () => {
+    const { fetch, calls } = mockFetch(() =>
+      sseResponse([jsonRpcToolResult(UNUSABLE_TEXT)]),
+    );
+    const outcome = await runWebSearch({
+      queries: [QUERIES[0]!],
+      provider: "exa",
+      sessionId: SESSION,
+      fetchImpl: fetch,
+    });
+    expect(outcome.status).toBe("failed");
+    if (outcome.status !== "failed") return;
+    expect(outcome.reason).toContain("no usable evidence");
+    expect(calls).toHaveLength(1); // explicit choice honored as-is
+  });
+
+  it("returns the primary without fallback when it yields usable evidence (D)", async () => {
+    const { fetch, calls } = mockFetch((url) =>
+      url === PRIMARY_ENDPOINT ? usableResponse(PRIMARY) : usableResponse(SECONDARY),
+    );
+    const outcome = await runWebSearch({
+      queries: [QUERIES[0]!],
+      provider: "auto",
+      sessionId: SESSION,
+      fetchImpl: fetch,
+    });
+    expect(outcome.status).toBe("ok");
+    if (outcome.status !== "ok") return;
+    expect(outcome.provider).toBe(PRIMARY);
+    expect(calls).toHaveLength(1); // no unnecessary fallback
   });
 });
 
