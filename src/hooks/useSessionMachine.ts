@@ -60,6 +60,88 @@ function fetchFailureNotice(sources: SourceRef[] | undefined): string | undefine
   return `${failedUrls.length} linked sources could not be read (${labels}). The run continued without them.`;
 }
 
+/**
+ * v0.8.2 no-mystery-restarts — effect-run bookkeeping.
+ *
+ * Every effect re-fire is classified against the CURRENT run key:
+ * - SAME key → RE-ADOPT: the in-flight physical request keeps running. React
+ *   re-fires effects for reasons that mean "nothing logical changed" —
+ *   StrictMode mount double-invocation, Fast Refresh, config-identity churn —
+ *   and the previous design ABORTED the request in cleanup and early-returned,
+ *   silently killing the operation. Adoption instead revives the surviving
+ *   continuation (a pending teardown abort is cancelled, `cancelled` is
+ *   cleared) so results keep landing.
+ * - NEW key → SUPERSEDE: the previous run is marked cancelled and aborted
+ *   immediately. A new key comes only from a terminal transition or an
+ *   explicit user action (start / open a different session / retry), so this
+ *   is the ONE place in-flight work may be discarded — and it is never
+ *   re-issued for the same logical operation behind the user's back.
+ *
+ * The abort on teardown is DEFERRED by one tick: React always runs cleanup
+ * before the next setup, so a same-key re-adopt cancels the pending abort,
+ * while a real leave (unmount, reset, session switch) lets it fire.
+ */
+interface ActiveRun {
+  key: string;
+  controller: AbortController;
+  cancelled: boolean;
+  teardownTimer?: ReturnType<typeof setTimeout>;
+}
+
+function beginRun(
+  activeRunRef: { current: ActiveRun | null },
+  key: string,
+): { run: ActiveRun; adopted: boolean } {
+  const previous = activeRunRef.current;
+  if (previous && previous.key === key && !previous.controller.signal.aborted) {
+    if (previous.teardownTimer !== undefined) {
+      clearTimeout(previous.teardownTimer);
+      previous.teardownTimer = undefined;
+    }
+    previous.cancelled = false;
+    if (process.env.NODE_ENV !== "production") {
+      console.debug(`[prompter-run] re-adopted in-flight run ${key}`);
+    }
+    return { run: previous, adopted: true };
+  }
+  if (previous) {
+    previous.cancelled = true;
+    if (previous.teardownTimer !== undefined) clearTimeout(previous.teardownTimer);
+    if (process.env.NODE_ENV !== "production") {
+      console.debug(`[prompter-run] superseded run ${previous.key} -> ${key}`);
+    }
+    previous.controller.abort();
+  }
+  const run: ActiveRun = { key, controller: new AbortController(), cancelled: false };
+  activeRunRef.current = run;
+  if (process.env.NODE_ENV !== "production") {
+    console.debug(`[prompter-run] dispatched run ${key}`);
+  }
+  return { run, adopted: false };
+}
+
+function teardownRun(run: ActiveRun): void {
+  run.cancelled = true;
+  if (run.teardownTimer !== undefined) clearTimeout(run.teardownTimer);
+  run.teardownTimer = setTimeout(() => {
+    run.teardownTimer = undefined;
+    run.controller.abort();
+  }, 0);
+}
+
+/** Real leave from the async phase: kill the run now, forget the key. */
+function abandonRun(activeRunRef: { current: ActiveRun | null }): void {
+  const previous = activeRunRef.current;
+  activeRunRef.current = null;
+  if (!previous) return;
+  previous.cancelled = true;
+  if (previous.teardownTimer !== undefined) {
+    clearTimeout(previous.teardownTimer);
+    previous.teardownTimer = undefined;
+  }
+  previous.controller.abort();
+}
+
 /** §10: the search failure is non-fatal; the concrete reason stays compact. */
 function searchFailureNotice(reason: string): string {
   const trimmed = reason.length > 180 ? `${reason.slice(0, 180).trimEnd()}…` : reason;
@@ -79,6 +161,15 @@ function searchFailureNotice(reason: string): string {
  * which makes the effect idempotent under React StrictMode double-invocation,
  * safe across session switches, and the carrier of SELF-HEALING: a restored
  * transient phase re-dispatches its interrupted call automatically.
+ *
+ * v0.8.2 no-mystery-restarts: the run key no longer only guards DUPLICATES —
+ * it also decides whether an effect re-fire may touch the in-flight request
+ * at all. A same-key re-fire re-adopts the running request (StrictMode, Fast
+ * Refresh, config churn); a new key supersedes it, which only ever happens on
+ * terminal transitions or explicit user actions. Re-opening the active
+ * session is a no-op (openSession guard), so a clarification operation can
+ * never be silently aborted-and-restarted behind the user's back; a genuine
+ * post-reload self-heal carries a visible restore notice instead.
  */
 export function useSessionMachine(config: LlmConfig | null) {
   const [state, dispatch] = useReducer(sessionReducer, undefined, emptySession);
@@ -86,7 +177,11 @@ export function useSessionMachine(config: LlmConfig | null) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [runEpoch, setRunEpoch] = useState(0);
   const [thinking, setThinking] = useState("");
-  const lastRunKeyRef = useRef<string | null>(null);
+  // v0.8.2: the live effect run (key + abort controller + cancellation flag).
+  // Replaces the bare lastRunKeyRef: the key alone could only PREVENT a
+  // duplicate dispatch, while the effect cleanup still aborted the in-flight
+  // request on every re-fire — see ActiveRun above.
+  const activeRunRef = useRef<ActiveRun | null>(null);
   // v0.6.1 sidebar v3: workspace anchor for a session started from a project
   // group's [+] (spec §6.2 prefill). Metadata only — the state machine and
   // ignite-time binding are untouched.
@@ -130,15 +225,14 @@ export function useSessionMachine(config: LlmConfig | null) {
     if (phase === "researching" && config) {
       if (!state.researchNeed) {
         // Degenerate guard: cannot search without the persisted queries.
-        lastRunKeyRef.current = null;
+        abandonRun(activeRunRef);
+        setThinking("");
         return;
       }
       const runKey = `${runEpoch}:${phase}:${state.attempt}`;
-      if (lastRunKeyRef.current === runKey) return;
-      lastRunKeyRef.current = runKey;
+      const { run, adopted } = beginRun(activeRunRef, runKey);
+      if (adopted) return () => teardownRun(run);
 
-      const controller = new AbortController();
-      let cancelled = false;
       setThinking("");
       const queries = state.researchNeed.queries;
       setThinking(
@@ -152,9 +246,9 @@ export function useSessionMachine(config: LlmConfig | null) {
             queries,
             provider: settings.provider,
             sessionId: activeId ?? "session",
-            signal: controller.signal,
+            signal: run.controller.signal,
           });
-          if (cancelled) return;
+          if (run.cancelled) return;
           if (outcome.status === "ok") {
             setThinking((current) => `${current}Found ${outcome.evidence.length} usable result(s) via ${outcome.provider} — updating understanding…\n`);
           }
@@ -168,7 +262,7 @@ export function useSessionMachine(config: LlmConfig | null) {
         } catch (error) {
           // Belt and braces — the search layer never throws, but the research
           // pass must never enter the fatal error state regardless.
-          if (cancelled) return;
+          if (run.cancelled) return;
           dispatch({
             type: "researchOk",
             status: "failed",
@@ -181,29 +275,24 @@ export function useSessionMachine(config: LlmConfig | null) {
         }
       })();
 
-      return () => {
-        cancelled = true;
-        controller.abort();
-      };
+      return () => teardownRun(run);
     }
 
     const operation = OPERATION_FOR_PHASE[phase];
     if (!operation || !config) {
-      // Leaving an async phase (reset, rehydrate, error, done, …) invalidates
-      // the recorded run key: `reset` returns `attempt` to 0, so a later
-      // `start` would otherwise reproduce a stale key and be skipped as a
-      // duplicate, hanging the new session.
-      lastRunKeyRef.current = null;
+      // Leaving an async phase (reset, rehydrate, error, done, …) is a real
+      // leave: kill the run and invalidate the recorded key — `reset` returns
+      // `attempt` to 0, so a later `start` would otherwise reproduce a stale
+      // key and be skipped as a duplicate, hanging the new session.
+      abandonRun(activeRunRef);
       setThinking("");
       return;
     }
 
     const runKey = `${runEpoch}:${phase}:${state.attempt}`;
-    if (lastRunKeyRef.current === runKey) return;
-    lastRunKeyRef.current = runKey;
+    const { run, adopted } = beginRun(activeRunRef, runKey);
+    if (adopted) return () => teardownRun(run);
 
-    const controller = new AbortController();
-    let cancelled = false;
     setThinking("");
 
     // v0.7.1 transparent recovery: server repair/regeneration notices ride
@@ -212,16 +301,19 @@ export function useSessionMachine(config: LlmConfig | null) {
     // recovers — only terminal result/error events change it.
     const streamHandlers = {
       onReasoning: (delta: string) => {
-        if (!cancelled) setThinking((current) => current + delta);
+        if (!run.cancelled) setThinking((current) => current + delta);
       },
       onStatus: (message: string) => {
-        if (!cancelled) setThinking((current) => `${current}\n${message}\n`);
+        if (!run.cancelled) setThinking((current) => `${current}\n${message}\n`);
       },
-      signal: controller.signal,
+      signal: run.controller.signal,
+      // v0.8.2 observability: the logical run key rides to the server so each
+      // physical upstream generation can be attributed to it in the trace.
+      runKey: `${activeId ?? "session"}:${runKey}`,
     };
 
     const fail = (message: string, code: string, retryable: boolean) => {
-      if (cancelled) return;
+      if (run.cancelled) return;
       const action: SessionAction = {
         type: "llmFailed",
         operation,
@@ -269,7 +361,7 @@ export function useSessionMachine(config: LlmConfig | null) {
             );
             const normalized = normalizeAnalysisResult(result);
             const sources = (result as { sources?: SourceRef[] }).sources;
-            if (!cancelled) {
+            if (!run.cancelled) {
               dispatch({
                 type: "analysisOk",
                 intent: normalized.intent,
@@ -317,7 +409,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               streamHandlers,
             );
             const question = normalizeQuestionResult(result);
-            if (!cancelled) dispatch({ type: "questionOk", question });
+            if (!run.cancelled) dispatch({ type: "questionOk", question });
             break;
           }
 
@@ -348,7 +440,7 @@ export function useSessionMachine(config: LlmConfig | null) {
               streamHandlers,
             );
             const normalized = normalizeAnalysisResult(result);
-            if (!cancelled) {
+            if (!run.cancelled) {
               dispatch({
                 type: "updateOk",
                 intent: normalized.intent,
@@ -383,7 +475,7 @@ export function useSessionMachine(config: LlmConfig | null) {
             );
             const artifact = normalizeArtifactResult(result);
             const markdown = renderArtifact(artifact, state.sources);
-            if (!cancelled) dispatch({ type: "compileOk", artifact, markdown });
+            if (!run.cancelled) dispatch({ type: "compileOk", artifact, markdown });
             break;
           }
         }
@@ -396,12 +488,10 @@ export function useSessionMachine(config: LlmConfig | null) {
       }
     })();
 
-    return () => {
-      cancelled = true;
-      // Leaving the phase or switching sessions kills the physical request —
-      // its result would be discarded anyway.
-      controller.abort();
-    };
+    // v0.8.2: cleanup DEFERS the abort one tick — a same-key re-fire
+    // (StrictMode, Fast Refresh, config churn) re-adopts the run and cancels
+    // it; a real leave or unmount lets it fire and kills the request.
+    return () => teardownRun(run);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, config, runEpoch, activeId]);
 
@@ -443,8 +533,17 @@ export function useSessionMachine(config: LlmConfig | null) {
           notice: hasImages && !visionCapable ? VISION_OFF_NOTICE : undefined,
         });
       },
-      /** Opens a history entry; an interrupted transient phase self-heals. */
+      /**
+       * Opens a history entry; an interrupted transient phase self-heals.
+       * v0.8.2: opening the ALREADY-ACTIVE session is a no-op. Re-hydrating it
+       * would bump the attempt on the persisted mid-flight phase, abort the
+       * in-flight request, wipe the thinking panel and re-issue the SAME
+       * logical operation from scratch — the silent restart class. The
+       * sidebar row / context menu / drawer locate-fallbacks all funnel
+       * through here, so one guard covers every entry point.
+       */
       openSession: (id: string) => {
+        if (id === activeId) return;
         const { store } = loadSessionsStore();
         const entry = store.sessions.find((session) => session.id === id);
         if (!entry) return;

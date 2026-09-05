@@ -282,9 +282,18 @@ function enterAsync(state: SessionState, phase: Phase): SessionState {
  * the user opens the session. Stable phases are restored verbatim; `rehydrate`
  * itself stays a pure verbatim mount so restoring `waitingForUser` never
  * re-runs anything.
+ *
+ * v0.8.2 no-mystery-restarts: the re-dispatch is a REAL restart of the
+ * interrupted step (prior reasoning is gone), so it carries a visible notice
+ * instead of looking like uninterrupted continuation.
  */
+export const RESTORE_RESUME_NOTICE =
+  "Session restored — the interrupted step is running again from the start.";
+
 export function prepareRestore(state: SessionState): SessionState {
-  return ASYNC_PHASES.has(state.phase) ? { ...state, attempt: state.attempt + 1 } : state;
+  return ASYNC_PHASES.has(state.phase)
+    ? { ...state, attempt: state.attempt + 1, notice: RESTORE_RESUME_NOTICE }
+    : state;
 }
 
 function makeError(

@@ -5,6 +5,7 @@ import { operationPayloadSchemas, llmConfigSchema } from "@/lib/schemas";
 import { runLlmOperation } from "@/lib/llm/operations";
 import { isTimeoutAbort } from "@/lib/llm/abort";
 import { ConfigError } from "@/lib/llm/provider";
+import { readPhysicalRequests } from "@/lib/llm/trace";
 
 export const runtime = "nodejs";
 
@@ -52,7 +53,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // Log only the operation and provider id — never keys or full config.
     const message = error instanceof Error ? error.message : "Unknown error.";
-    console.error(`[llm] ${body.data.operation} via ${body.data.llmConfig.provider} failed: ${message}`);
+    const physical = readPhysicalRequests(error);
+    console.error(
+      `[llm] ${body.data.operation} via ${body.data.llmConfig.provider} failed: ${message} (physical requests: ${physical ?? "unknown"})`,
+    );
     if (isTimeoutAbort(error)) {
       return errorResponse(
         504,

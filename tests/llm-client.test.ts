@@ -31,6 +31,34 @@ afterEach(() => {
 });
 
 describe("callLlmStream", () => {
+  it("sends the logical run key as the x-prompter-run-key header (v0.8.2 observability)", async () => {
+    let capturedInit: RequestInit | undefined;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      capturedInit = init;
+      return sseResponse([{ type: "result", data: { ok: true } }]);
+    }) as typeof fetch;
+
+    await callLlmStream("analyzeIdea", { idea: "x" }, CONFIG, {
+      runKey: "session-1:3:analyzing:5",
+    });
+
+    const headers = new Headers(capturedInit?.headers);
+    expect(headers.get("x-prompter-run-key")).toBe("session-1:3:analyzing:5");
+    expect(headers.get("content-type")).toBe("application/json");
+  });
+
+  it("omits the run key header when no run key is provided", async () => {
+    let capturedInit: RequestInit | undefined;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      capturedInit = init;
+      return sseResponse([{ type: "result", data: { ok: true } }]);
+    }) as typeof fetch;
+
+    await callLlmStream("analyzeIdea", { idea: "x" }, CONFIG);
+
+    expect(new Headers(capturedInit?.headers).get("x-prompter-run-key")).toBeNull();
+  });
+
   it("forwards reasoning and status events and resolves with the terminal result", async () => {
     const reasoning: string[] = [];
     const statuses: string[] = [];

@@ -81,6 +81,12 @@ export interface LlmStreamHandlers {
   onStatus?: (message: string) => void;
   /** Aborts the request when the caller leaves the phase (session switch/reset). */
   signal?: AbortSignal;
+  /**
+   * v0.8.2 observability: the logical run key (session:epoch:phase:attempt —
+   * non-sensitive internal ids only) sent as the `x-prompter-run-key` header
+   * so the server trace can attribute each physical upstream request.
+   */
+  runKey?: string;
 }
 
 /**
@@ -103,7 +109,10 @@ export async function callLlmStream<K extends OperationKind>(
   try {
     response = await fetch("/api/llm/stream", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(handlers?.runKey ? { "x-prompter-run-key": handlers.runKey } : {}),
+      },
       body: JSON.stringify({ operation, payload, llmConfig: config }),
       signal,
     });

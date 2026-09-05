@@ -4,6 +4,7 @@ import {
   decideNextAfterUpdate,
   intentHasDelta,
   prepareRestore,
+  RESTORE_RESUME_NOTICE,
   sessionReducer,
 } from "@/lib/engine/reducer";
 import {
@@ -703,6 +704,18 @@ describe("prepareRestore — state-machine self-healing (v0.3)", () => {
       // key (`${epoch}:analyzing:5`) so the effect layer re-runs the call.
       expect(restored.phase).toBe(phase);
       expect(restored.attempt).toBe(5);
+    }
+  });
+
+  it("a restored transient phase carries the visible resume notice (v0.8.2 no-mystery-restarts)", () => {
+    for (const phase of ["analyzing", "questionGenerating", "updatingIntent", "compiling"] as const) {
+      const restored = prepareRestore({ ...emptySession(), phase, attempt: 4 });
+      expect(restored.notice).toBe(RESTORE_RESUME_NOTICE);
+    }
+    // Stable phases stay verbatim — no fabricated notice.
+    for (const phase of ["idle", "waitingForUser", "done", "error"] as const) {
+      const restored = prepareRestore({ ...emptySession(), phase, attempt: 4 });
+      expect(restored.notice).toBeNull();
     }
   });
 

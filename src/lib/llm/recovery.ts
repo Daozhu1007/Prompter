@@ -1,3 +1,4 @@
+import { APICallError } from "ai";
 import { z } from "zod";
 
 /**
@@ -234,4 +235,65 @@ export function createTimeoutRecovery(): TimeoutRecovery {
       return mayRetry;
     },
   };
+}
+
+/**
+ * v0.8.2 TRANSPORT RETRY POLICY — Prompter owns every physical upstream
+ * request. The AI SDK's own retry layer is disabled (maxRetries: 0 everywhere;
+ * verified against the installed ai@5.x: its retry wraps ONLY the initial
+ * doStream/doGenerate request — never a stream that already produced chunks —
+ * but it retries retryable failures invisibly, with a ~2s silent backoff and
+ * no callback, which Prompter's recovery semantics and trace cannot see).
+ *
+ * The policy Prompter applies instead, per the no-mystery-restarts invariant:
+ *
+ *   CATEGORY 1 — SAFE PRE-OUTPUT RETRY. A request that fails BEFORE any
+ *   reasoning/text reached Prompter may be retried exactly ONCE per
+ *   operation — and only for transient failures the provider itself flags
+ *   retryable (408/409/429/5xx per APICallError.isRetryable, connect-level
+ *   "fetch failed"). The retry is Prompter-issued: counted, traced, with no
+ *   silent backoff, and it never consumes the structured-recovery ladder.
+ *
+ *   CATEGORY 2 — OUTPUT HAS STARTED. Once meaningful output streamed, a
+ *   transport interruption is NEVER silently retried or regenerated; the
+ *   error surfaces to the caller (the routes map it to a retryable
+ *   provider_error). Structured-output failures after a COMPLETE response
+ *   remain the existing visible repair ladder.
+ *
+ * Verified shapes (installed ai@5.0.249 / @ai-sdk/openai-compatible@1.0.52):
+ * APICallError.isRetryable defaults to statusCode 408/409/429/>=500; fetch
+ * connection failures surface as APICallError(isRetryable: true).
+ */
+export function isRetryableUpstreamFailure(error: unknown): boolean {
+  if (APICallError.isInstance(error)) return error.isRetryable === true;
+  return (
+    error instanceof TypeError &&
+    ["fetch failed", "failed to fetch"].includes(error.message.toLowerCase())
+  );
+}
+
+/**
+ * How long to wait before the one Prompter-owned pre-output retry. Mirrors
+ * the SDK-era behavior of respecting Retry-After headers (429s) with a
+ * bounded default for everything else — capped well below the streaming idle
+ * watchdog so a slow retry can never look like a stall.
+ */
+export function preOutputRetryDelayMs(error: unknown): number {
+  const MAX_DELAY_MS = 5_000;
+  const DEFAULT_DELAY_MS = 1_000;
+  const headers = APICallError.isInstance(error) ? error.responseHeaders : undefined;
+  const retryAfterMs = headers?.["retry-after-ms"];
+  if (typeof retryAfterMs === "string") {
+    const parsed = Number.parseFloat(retryAfterMs);
+    if (!Number.isNaN(parsed) && parsed >= 0) return Math.min(parsed, MAX_DELAY_MS);
+  }
+  const retryAfter = headers?.["retry-after"];
+  if (typeof retryAfter === "string") {
+    const seconds = Number.parseFloat(retryAfter);
+    const delay = Number.isNaN(seconds)
+      ? Date.parse(retryAfter) - Date.now()
+      : seconds * 1000;
+    if (!Number.isNaN(delay) && delay >= 0) return Math.min(delay, MAX_DELAY_MS);
+  }
+  return DEFAULT_DELAY_MS;
 }

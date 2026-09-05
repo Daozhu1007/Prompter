@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isTimeoutAbort } from "@/lib/llm/abort";
 import { runLlmOperationStream } from "@/lib/llm/streaming";
 import { ConfigError } from "@/lib/llm/provider";
+import { readPhysicalRequests } from "@/lib/llm/trace";
 import { llmConfigSchema, operationPayloadSchemas } from "@/lib/schemas";
 
 export const runtime = "nodejs";
@@ -62,6 +63,10 @@ export async function POST(request: NextRequest) {
 
   const { operation, llmConfig } = body.data;
 
+  // v0.8.2 observability: the client's logical run key (non-sensitive internal
+  // ids) attributes every physical upstream request in the trace.
+  const logicalId = request.headers.get("x-prompter-run-key") ?? `anon-${Date.now().toString(36)}`;
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const push = (event: StreamEvent) => controller.enqueue(encodeEvent(event));
@@ -78,13 +83,17 @@ export async function POST(request: NextRequest) {
             onStatus: (message) => {
               if (message) push({ type: "status", message });
             },
+            logicalId,
           },
         );
         push({ type: "result", data });
       } catch (error) {
         // Log only the operation and provider id — never keys or full config.
         const message = error instanceof Error ? error.message : "Unknown error.";
-        console.error(`[llm-stream] ${operation} via ${llmConfig.provider} failed: ${message}`);
+        const physical = readPhysicalRequests(error);
+        console.error(
+          `[llm-stream] ${operation} via ${llmConfig.provider} failed: ${message} (physical requests: ${physical ?? "unknown"})`,
+        );
         if (isTimeoutAbort(error)) {
           push({
             type: "error",

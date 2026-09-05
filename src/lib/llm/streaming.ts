@@ -19,6 +19,8 @@ import {
   buildRepairPrompt,
   createTimeoutRecovery,
   failureFromStage,
+  isRetryableUpstreamFailure,
+  preOutputRetryDelayMs,
   STREAM_IDLE_TIMEOUT_MS,
   STRUCTURED_ATTEMPT_COUNT,
   StructuredOutputFailure,
@@ -28,6 +30,7 @@ import {
 } from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
+import { stampPhysicalRequests, traceLlm, type LlmTraceContext } from "./trace";
 
 /**
  * Streaming engine for the four clarification operations.
@@ -70,6 +73,11 @@ export interface LlmStreamOptions {
   mockReasoningDelayMs?: number;
   /** Test hook: replaces the server-side source fetcher (fake upstream). */
   sourceFetcher?: SourceFetcher;
+  /**
+   * v0.8.2 observability: the client's logical run key
+   * (session:epoch:phase:attempt) for the physical-request trace.
+   */
+  logicalId?: string;
 }
 
 const MOCK_REASONING: Record<OperationKind, readonly string[]> = {
@@ -127,7 +135,10 @@ export async function runLlmOperationStream(
   // result event, no reasoning deltas. runLlmOperation owns the upstream
   // budget for these single-shot paths.
   if (operation === "testConnection" || config.provider !== "openai-compatible") {
-    return runLlmOperation(operation, resolved, config, signal, { upstreamTimeoutMs: ceilingMs });
+    return runLlmOperation(operation, resolved, config, signal, {
+      upstreamTimeoutMs: ceilingMs,
+      logicalId: options?.logicalId,
+    });
   }
   // v0.7.2: the streaming ladder bounds itself with the absolute operation
   // ceiling (shared across all attempts) plus the per-attempt idle watchdog;
@@ -138,9 +149,12 @@ export async function runLlmOperationStream(
     config,
     signal,
     ceilingMs,
-    options?.onReasoning,
-    options?.onStatus,
-    options?.idleTimeoutMs,
+    {
+      onReasoning: options?.onReasoning,
+      onStatus: options?.onStatus,
+      idleTimeoutMs: options?.idleTimeoutMs,
+      trace: { logicalId: options?.logicalId ?? "anon", operation, provider: config.provider },
+    },
   );
 }
 
@@ -170,17 +184,33 @@ async function runMockStream(
  * is never aborted for elapsed wall time and never has its partial buffer
  * discarded mid-flight. The session stays in its async phase the whole time —
  * recovery is invisible to the reducer until a terminal result/error.
+ *
+ * v0.8.2 no-mystery-restarts: every physical upstream request is
+ * Prompter-owned. The AI SDK's own retry is disabled (maxRetries: 0 — its
+ * retry would silently re-issue the initial request with a ~2s backoff,
+ * invisible to this ladder); a transient failure BEFORE any output reached
+ * us gets exactly ONE Prompter-issued retry that does not consume the
+ * structured ladder; once output has streamed, a transport failure SURFACES —
+ * it is never silently turned into a second full generation. Every physical
+ * request is traced with its recovery reason (see trace.ts), and failures
+ * carry the physical request count for the routes' error logs.
  */
+interface StreamLadderHooks {
+  onReasoning?: (delta: string) => void;
+  onStatus?: (message: string) => void;
+  idleTimeoutMs?: number;
+  trace: LlmTraceContext;
+}
+
 async function streamWithRepair(
   operation: Exclude<OperationKind, "testConnection">,
   payload: OperationPayload[OperationKind],
   config: LlmConfig,
   signal: AbortSignal | undefined,
   ceilingMs: number,
-  onReasoning?: (delta: string) => void,
-  onStatus?: (message: string) => void,
-  idleTimeoutMs?: number,
+  hooks: StreamLadderHooks,
 ): Promise<unknown> {
+  const { onReasoning, onStatus } = hooks;
   const model = resolveModel(config);
   const schema = wireSchemaFor(operation);
   const system = systemPromptFor(operation);
@@ -198,64 +228,172 @@ async function streamWithRepair(
   // per-attempt time slice.
   const ceilingSignal = AbortSignal.timeout(ceilingMs);
   const timeoutRecovery = createTimeoutRecovery();
-  const idleMs = idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
+  const idleMs = hooks.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
   let lastText = "";
   let lastFailure: StructuredOutputFailure | undefined;
   let repairedOnce = false;
+  // v0.8.2: physical-request bookkeeping (trace + stamped count on errors).
+  const physical = { requests: 0 };
+  let preOutputRetryUsed = false;
+  let nextReasonOverride: string | null = null;
 
-  for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
-    // attempt 0 runs the normal generation; later attempts are planned from
-    // the previous failure (timeout → clean retry, structured → repair/regen).
-    const plan = planStructuredAttempt(lastFailure, repairedOnce);
-    if (plan.status) onStatus?.(plan.status);
-    const prompt =
-      plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastText, lastFailure!) : basePrompt;
-    if (plan.prompt === "repair") repairedOnce = true;
+  try {
+    for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
+      // attempt 0 runs the normal generation; later attempts are planned from
+      // the previous failure (timeout → clean retry, structured → repair/regen).
+      const plan = planStructuredAttempt(lastFailure, repairedOnce);
+      if (plan.status) onStatus?.(plan.status);
+      const reason =
+        nextReasonOverride ??
+        (lastFailure === undefined
+          ? "initial"
+          : lastFailure.stage === "timeout"
+            ? "timeout_retry"
+            : plan.prompt === "repair"
+              ? "structured_repair"
+              : "structured_regeneration");
+      nextReasonOverride = null;
+      const prompt =
+        plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastText, lastFailure!) : basePrompt;
+      if (plan.prompt === "repair") repairedOnce = true;
 
-    // Progress-aware attempt budget: the idle watchdog aborts only when the
-    // provider has produced NOTHING for the idle window; streamOnce resets it
-    // on every reasoning/text delta. The caller signal stays a pure
-    // caller-abort channel; the shared ceiling bounds the whole operation.
-    const idleController = new AbortController();
-    const stall = () =>
-      idleController.abort(
-        new DOMException(`The provider produced no output for ${Math.round(idleMs / 1000)}s.`, "TimeoutError"),
+      // Progress-aware attempt budget: the idle watchdog aborts only when the
+      // provider has produced NOTHING for the idle window; streamOnce resets it
+      // on every reasoning/text delta. The caller signal stays a pure
+      // caller-abort channel; the shared ceiling bounds the whole operation.
+      const idleController = new AbortController();
+      const stall = () =>
+        idleController.abort(
+          new DOMException(`The provider produced no output for ${Math.round(idleMs / 1000)}s.`, "TimeoutError"),
+        );
+      let idleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(stall, idleMs);
+      const resetIdle = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(stall, idleMs);
+      };
+      const attemptSignal = AbortSignal.any(
+        signal
+          ? [signal, ceilingSignal, idleController.signal]
+          : [ceilingSignal, idleController.signal],
       );
-    let idleTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(stall, idleMs);
-    const resetIdle = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(stall, idleMs);
-    };
-    const attemptSignal = AbortSignal.any(
-      signal
-        ? [signal, ceilingSignal, idleController.signal]
-        : [ceilingSignal, idleController.signal],
-    );
-    let text: string;
-    try {
-      text = await streamOnce({
-        model,
-        system,
-        prompt,
-        messages: messagesFor(prompt),
-        signal: attemptSignal,
-        onReasoning,
-        onProgress: resetIdle,
-      });
-    } catch (error) {
-      // Caller disconnect: nothing to recover with.
-      if (signal?.aborted) throw error;
-      if (idleController.signal.aborted || ceilingSignal.aborted || isTimeoutAbort(error)) {
-        // Idle watchdog or the absolute ceiling — recoverable at most once.
+      physical.requests += 1;
+      const requestIndex = physical.requests;
+      const startedAt = Date.now();
+      let firstDeltaMs: number | undefined;
+      const progress = { sawOutput: false };
+      traceLlm(hooks.trace, { request: requestIndex, attempt, reason });
+      let text: string;
+      try {
+        text = await streamOnce({
+          model,
+          system,
+          prompt,
+          messages: messagesFor(prompt),
+          signal: attemptSignal,
+          onReasoning,
+          onProgress: () => {
+            if (firstDeltaMs === undefined) firstDeltaMs = Date.now() - startedAt;
+            progress.sawOutput = true;
+            resetIdle();
+          },
+        });
+      } catch (error) {
+        // Caller disconnect: nothing to recover with.
+        if (signal?.aborted) {
+          traceLlm(hooks.trace, {
+            request: requestIndex,
+            sawOutput: progress.sawOutput,
+            firstDeltaMs,
+            durationMs: Date.now() - startedAt,
+            finish: "aborted:caller",
+          });
+          throw error;
+        }
+        if (idleController.signal.aborted || ceilingSignal.aborted || isTimeoutAbort(error)) {
+          // Idle watchdog or the absolute ceiling — recoverable at most once.
+          traceLlm(hooks.trace, {
+            request: requestIndex,
+            sawOutput: progress.sawOutput,
+            firstDeltaMs,
+            durationMs: Date.now() - startedAt,
+            finish: ceilingSignal.aborted ? "aborted:ceiling" : "aborted:idle_watchdog",
+          });
+          lastText = "";
+          lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+          if (
+            !timeoutRecovery.note(
+              idleController.signal.aborted
+                ? idleController.signal.reason
+                : ceilingSignal.aborted
+                  ? ceilingSignal.reason
+                  : error,
+              ceilingSignal.aborted,
+            )
+          ) {
+            break;
+          }
+          continue;
+        }
+        // v0.8.2 CATEGORY 1: a transient transport failure before ANY output
+        // reached us gets exactly one Prompter-owned retry. It re-runs this
+        // structured slot WITHOUT consuming the ladder; a provider-signaled
+        // Retry-After is respected, bounded below the idle watchdog.
+        if (!progress.sawOutput && !preOutputRetryUsed && isRetryableUpstreamFailure(error)) {
+          preOutputRetryUsed = true;
+          nextReasonOverride = "pre_output_retry";
+          traceLlm(hooks.trace, {
+            request: requestIndex,
+            sawOutput: false,
+            durationMs: Date.now() - startedAt,
+            finish: "transport:pre_output_retry",
+          });
+          await new Promise((resolve) => setTimeout(resolve, preOutputRetryDelayMs(error)));
+          attempt -= 1;
+          continue;
+        }
+        // v0.8.2 CATEGORY 2 (and non-retryable shapes): transport failures
+        // surface — never a silent second full generation.
+        traceLlm(hooks.trace, {
+          request: requestIndex,
+          sawOutput: progress.sawOutput,
+          firstDeltaMs,
+          durationMs: Date.now() - startedAt,
+          finish: `error:${error instanceof Error ? error.name : String(error)}`,
+        });
+        throw error;
+      } finally {
+        clearTimeout(idleTimer);
+      }
+      // The AI SDK terminates a stream QUIETLY when its abort signal fires, so
+      // caller aborts and watchdog/ceiling firings can also show up as a normal
+      // return (empty or partial text) instead of a throw — detect them from
+      // the signals. The idle/ceiling reasons are TimeoutError DOMExceptions,
+      // which the route maps to a retryable upstream_timeout.
+      if (signal?.aborted) {
+        traceLlm(hooks.trace, {
+          request: requestIndex,
+          sawOutput: progress.sawOutput,
+          firstDeltaMs,
+          durationMs: Date.now() - startedAt,
+          finish: "aborted:caller",
+        });
+        throw signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException("The request was aborted.", "AbortError");
+      }
+      if (idleController.signal.aborted || ceilingSignal.aborted) {
+        traceLlm(hooks.trace, {
+          request: requestIndex,
+          sawOutput: progress.sawOutput,
+          firstDeltaMs,
+          durationMs: Date.now() - startedAt,
+          finish: ceilingSignal.aborted ? "aborted:ceiling" : "aborted:idle_watchdog",
+        });
         lastText = "";
         lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
         if (
           !timeoutRecovery.note(
-            idleController.signal.aborted
-              ? idleController.signal.reason
-              : ceilingSignal.aborted
-                ? ceilingSignal.reason
-                : error,
+            idleController.signal.aborted ? idleController.signal.reason : ceilingSignal.reason,
             ceilingSignal.aborted,
           )
         ) {
@@ -263,74 +401,57 @@ async function streamWithRepair(
         }
         continue;
       }
-      // Transport/provider/config failures are not repairable — surface them.
-      throw error;
-    } finally {
-      clearTimeout(idleTimer);
-    }
-    // The AI SDK terminates a stream QUIETLY when its abort signal fires, so
-    // caller aborts and watchdog/ceiling firings can also show up as a normal
-    // return (empty or partial text) instead of a throw — detect them from
-    // the signals. The idle/ceiling reasons are TimeoutError DOMExceptions,
-    // which the route maps to a retryable upstream_timeout.
-    if (signal?.aborted) {
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : new DOMException("The request was aborted.", "AbortError");
-    }
-    if (idleController.signal.aborted || ceilingSignal.aborted) {
-      lastText = "";
-      lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
-      if (
-        !timeoutRecovery.note(
-          idleController.signal.aborted ? idleController.signal.reason : ceilingSignal.reason,
-          ceilingSignal.aborted,
-        )
-      ) {
-        break;
+      traceLlm(hooks.trace, {
+        request: requestIndex,
+        sawOutput: progress.sawOutput,
+        firstDeltaMs,
+        durationMs: Date.now() - startedAt,
+        finish: "delivered",
+      });
+      lastText = text;
+
+      const json = extractJsonObject(text);
+      if (!json) {
+        lastFailure = failureFromStage("extract");
+        continue;
       }
-      continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(json);
+      } catch (error) {
+        lastFailure = failureFromStage(
+          "json",
+          error instanceof Error ? error.message : String(error),
+        );
+        continue;
+      }
+      try {
+        const parsed = schema.parse(value);
+        return finalizeOperationResult(operation, parsed, payload);
+      } catch (error) {
+        lastFailure = new StructuredOutputFailure("schema", describeZodFailure(error));
+      }
     }
-    lastText = text;
 
-    const json = extractJsonObject(text);
-    if (!json) {
-      lastFailure = failureFromStage("extract");
-      continue;
+    // Every transparent attempt failed. A stall/deadline on the final attempt
+    // means the provider never delivered — surface it as upstream_timeout;
+    // otherwise the structured-output failure surfaces as the existing retryable
+    // invalid_output error. The UI never sees raw schema/debug details.
+    if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
+      throw timeoutRecovery.lastTimeoutError;
     }
-    let value: unknown;
-    try {
-      value = JSON.parse(json);
-    } catch (error) {
-      lastFailure = failureFromStage(
-        "json",
-        error instanceof Error ? error.message : String(error),
-      );
-      continue;
-    }
-    try {
-      const parsed = schema.parse(value);
-      return finalizeOperationResult(operation, parsed, payload);
-    } catch (error) {
-      lastFailure = new StructuredOutputFailure("schema", describeZodFailure(error));
-    }
+    throw new NoObjectGeneratedError({
+      message: "The model's response could not be parsed into the required structure.",
+      text: lastText,
+      cause: lastFailure,
+      response: { id: "", modelId: config.model, timestamp: new Date() },
+      usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
+      finishReason: "unknown",
+    });
+  } catch (error) {
+    stampPhysicalRequests(error, physical.requests);
+    throw error;
   }
-
-  // Every transparent attempt failed. A stall/deadline on the final attempt
-  // means the provider never delivered — surface it as upstream_timeout;
-  // otherwise the structured-output failure surfaces as the existing retryable
-  // invalid_output error. The UI never sees raw schema/debug details.
-  if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
-    throw timeoutRecovery.lastTimeoutError;
-  }
-  throw new NoObjectGeneratedError({
-    message: "The model's response could not be parsed into the required structure.",
-    text: lastText,
-    cause: lastFailure,
-    response: { id: "", modelId: config.model, timestamp: new Date() },
-    usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
-    finishReason: "unknown",
-  });
 }
 
 async function streamOnce(options: {
@@ -348,7 +469,11 @@ async function streamOnce(options: {
     model: options.model,
     system: options.system,
     ...(options.messages ? { messages: options.messages } : { prompt: options.prompt }),
-    maxRetries: 1,
+    // v0.8.2: the AI SDK's own retry is OFF. It wraps only the initial
+    // request, but it re-issues it silently (~2s backoff, no callback), which
+    // would create an unowned second physical upstream request. Prompter
+    // applies its documented pre-output retry policy instead (recovery.ts).
+    maxRetries: 0,
     abortSignal: options.signal,
   });
 

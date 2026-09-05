@@ -17,6 +17,8 @@ import {
   buildRepairPrompt,
   createTimeoutRecovery,
   failureFromCause,
+  isRetryableUpstreamFailure,
+  preOutputRetryDelayMs,
   NON_STREAMING_ATTEMPT_TIMEOUT_MS,
   planStructuredAttempt,
   StructuredOutputFailure,
@@ -25,6 +27,7 @@ import {
 } from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
+import { stampPhysicalRequests, traceLlm } from "./trace";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
 import { INTENT_ANALYSIS_SYSTEM, buildIntentAnalysisPrompt } from "./prompts/intent-analysis";
 import { INTENT_UPDATE_SYSTEM, buildIntentUpdatePrompt } from "./prompts/intent-update";
@@ -52,6 +55,8 @@ export interface LlmOperationOptions {
   attemptTimeoutMs?: number;
   /** Test hook: replaces the server-side source fetcher (fake upstream). */
   sourceFetcher?: SourceFetcher;
+  /** v0.8.2 observability: the client's logical run key for the trace. */
+  logicalId?: string;
 }
 
 /** The fetcher matching the provider: scripted for mock, real otherwise. */
@@ -124,6 +129,7 @@ export async function runLlmOperation<K extends OperationKind>(
     signal,
     ceilingMs,
     options?.attemptTimeoutMs,
+    options?.logicalId,
   );
   return result as OperationResultMap[K];
 }
@@ -247,6 +253,7 @@ async function runRealOperation(
   signal?: AbortSignal,
   ceilingMs: number = OPERATION_TIMEOUT_MS,
   attemptTimeoutMs?: number,
+  logicalId?: string,
 ): Promise<unknown> {
   const model = resolveModel(config);
   // The openai-compatible adapter sends plain json_object mode and drops the
@@ -274,17 +281,22 @@ async function runRealOperation(
         signal,
         ceilingMs,
         attemptTimeoutMs,
+        trace: { logicalId: logicalId ?? "anon", operation, provider: config.provider },
       });
       return finalizeOperationResult(operation, object, payload);
     }
 
     case "testConnection": {
       // Single tiny completion: the total budget aborts a stalled provider.
+      // v0.8.2: the AI SDK's own retry is off (maxRetries: 0) — a connection
+      // test surfaces provider failures directly instead of silently waiting
+      // through invisible backoff retries.
       const budget = AbortSignal.timeout(ceilingMs);
       await generateText({
         model,
         prompt: "Reply with the single word: ready.",
         maxOutputTokens: 200,
+        maxRetries: 0,
         abortSignal: signal ? AbortSignal.any([signal, budget]) : budget,
       });
       return { message: `Connected to ${config.model}.` };
@@ -362,6 +374,12 @@ export function schemaPromptSuffix(schema: z.ZodTypeAny): string {
  * through the JSON-repair path. Transport, provider and config errors are
  * never "repaired" — they surface immediately. Failures surface as
  * NoObjectGeneratedError (or the raw TimeoutError for stalls).
+ *
+ * v0.8.2 no-mystery-restarts: the AI SDK's own retry is disabled
+ * (maxRetries: 0); a transient retryable failure gets exactly ONE
+ * Prompter-owned pre-output retry per operation (this path cannot observe
+ * output, so any retryable transport failure counts as pre-output), and
+ * every physical request is traced (see trace.ts).
  */
 async function generateWithRepair(options: {
   model: LanguageModel;
@@ -374,6 +392,7 @@ async function generateWithRepair(options: {
   signal?: AbortSignal;
   ceilingMs: number;
   attemptTimeoutMs?: number;
+  trace: { logicalId: string; operation: string; provider: string };
 }): Promise<unknown> {
   const basePrompt = options.includeSchemaInPrompt
     ? options.prompt + schemaPromptSuffix(options.schema)
@@ -400,7 +419,9 @@ async function generateWithRepair(options: {
       schema: options.schema,
       system: options.system,
       ...(messages ? { messages } : { prompt: currentPrompt }),
-      maxRetries: 1,
+      // v0.8.2: Prompter owns retry policy (see recovery.ts) — the AI SDK's
+      // invisible initial-request retry is off.
+      maxRetries: 0,
       abortSignal: signal,
       experimental_repairText: extractJsonRepair,
     }).then((r) => r.object);
@@ -415,69 +436,130 @@ async function generateWithRepair(options: {
   let lastFailure: StructuredOutputFailure | undefined;
   let lastError: NoObjectGeneratedError | undefined;
   let repairedOnce = false;
+  const physical = { requests: 0 };
+  let preOutputRetryUsed = false;
+  let nextReasonOverride: string | null = null;
 
-  for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
-    // attempt 0 runs the normal generation; later attempts are planned from
-    // the previous failure (timeout → clean retry, structured → repair/regen).
-    const plan = planStructuredAttempt(lastFailure, repairedOnce);
-    const prompt =
-      plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastRaw, lastFailure!) : basePrompt;
-    if (plan.prompt === "repair") repairedOnce = true;
-    const attemptCapSignal = AbortSignal.timeout(attemptCapMs);
-    const attemptSignal = AbortSignal.any(
-      options.signal
-        ? [options.signal, ceilingSignal, attemptCapSignal]
-        : [ceilingSignal, attemptCapSignal],
-    );
-    try {
-      return await doCall(prompt, attemptSignal);
-    } catch (error) {
-      // Caller disconnect: nothing to recover with.
-      if (options.signal?.aborted) throw error;
-      if (ceilingSignal.aborted || attemptCapSignal.aborted || isTimeoutAbort(error)) {
-        // A stalled attempt (no progress is observable on this path, so the
-        // cap plays the role of the streaming idle watchdog) — recoverable
-        // at most once; the spent ceiling leaves no budget for a retry.
-        lastRaw = "";
-        lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
-        if (
-          !timeoutRecovery.note(
-            ceilingSignal.aborted
-              ? ceilingSignal.reason
-              : attemptCapSignal.aborted
-                ? attemptCapSignal.reason
-                : error,
-            ceilingSignal.aborted,
-          )
-        ) {
-          break;
+  try {
+    for (let attempt = 0; attempt < STRUCTURED_ATTEMPT_COUNT; attempt++) {
+      // attempt 0 runs the normal generation; later attempts are planned from
+      // the previous failure (timeout → clean retry, structured → repair/regen).
+      const plan = planStructuredAttempt(lastFailure, repairedOnce);
+      const reason =
+        nextReasonOverride ??
+        (lastFailure === undefined
+          ? "initial"
+          : lastFailure.stage === "timeout"
+            ? "timeout_retry"
+            : plan.prompt === "repair"
+              ? "structured_repair"
+              : "structured_regeneration");
+      nextReasonOverride = null;
+      const prompt =
+        plan.prompt === "repair" ? buildRepairPrompt(basePrompt, lastRaw, lastFailure!) : basePrompt;
+      if (plan.prompt === "repair") repairedOnce = true;
+      const attemptCapSignal = AbortSignal.timeout(attemptCapMs);
+      const attemptSignal = AbortSignal.any(
+        options.signal
+          ? [options.signal, ceilingSignal, attemptCapSignal]
+          : [ceilingSignal, attemptCapSignal],
+      );
+      physical.requests += 1;
+      const requestIndex = physical.requests;
+      const startedAt = Date.now();
+      traceLlm(options.trace, { request: requestIndex, attempt, reason });
+      try {
+        const object = await doCall(prompt, attemptSignal);
+        traceLlm(options.trace, {
+          request: requestIndex,
+          durationMs: Date.now() - startedAt,
+          finish: "delivered",
+        });
+        return object;
+      } catch (error) {
+        // Caller disconnect: nothing to recover with.
+        if (options.signal?.aborted) {
+          traceLlm(options.trace, {
+            request: requestIndex,
+            durationMs: Date.now() - startedAt,
+            finish: "aborted:caller",
+          });
+          throw error;
         }
-        continue;
+        if (ceilingSignal.aborted || attemptCapSignal.aborted || isTimeoutAbort(error)) {
+          // A stalled attempt (no progress is observable on this path, so the
+          // cap plays the role of the streaming idle watchdog) — recoverable
+          // at most once; the spent ceiling leaves no budget for a retry.
+          traceLlm(options.trace, {
+            request: requestIndex,
+            durationMs: Date.now() - startedAt,
+            finish: ceilingSignal.aborted ? "aborted:ceiling" : "aborted:attempt_cap",
+          });
+          lastRaw = "";
+          lastFailure = new StructuredOutputFailure("timeout", TIMEOUT_FAILURE_DETAIL);
+          if (
+            !timeoutRecovery.note(
+              ceilingSignal.aborted
+                ? ceilingSignal.reason
+                : attemptCapSignal.aborted
+                  ? attemptCapSignal.reason
+                  : error,
+              ceilingSignal.aborted,
+            )
+          ) {
+            break;
+          }
+          continue;
+        }
+        // v0.8.2 CATEGORY 1: one Prompter-owned retry for a transient
+        // retryable failure (this path cannot observe output, so any
+        // retryable transport failure counts as pre-output). Provider-signaled
+        // Retry-After is respected, bounded well below the attempt cap.
+        if (!preOutputRetryUsed && isRetryableUpstreamFailure(error)) {
+          preOutputRetryUsed = true;
+          nextReasonOverride = "pre_output_retry";
+          traceLlm(options.trace, {
+            request: requestIndex,
+            durationMs: Date.now() - startedAt,
+            finish: "transport:pre_output_retry",
+          });
+          await new Promise((resolve) => setTimeout(resolve, preOutputRetryDelayMs(error)));
+          attempt -= 1;
+          continue;
+        }
+        traceLlm(options.trace, {
+          request: requestIndex,
+          durationMs: Date.now() - startedAt,
+          finish: `error:${error instanceof Error ? error.name : String(error)}`,
+        });
+        if (!NoObjectGeneratedError.isInstance(error)) throw error;
+        lastError = error;
+        lastRaw =
+          typeof (error as { text?: unknown }).text === "string"
+            ? ((error as { text: string }).text ?? "")
+            : "";
+        lastFailure = failureFromCause(error);
       }
-      if (!NoObjectGeneratedError.isInstance(error)) throw error;
-      lastError = error;
-      lastRaw =
-        typeof (error as { text?: unknown }).text === "string"
-          ? ((error as { text: string }).text ?? "")
-          : "";
-      lastFailure = failureFromCause(error);
     }
-  }
 
-  // A stall/deadline on the final attempt means the provider never delivered
-  // — surface it as upstream_timeout; otherwise re-throw the structured-output
-  // failure (invalid_output for the routes).
-  if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
-    throw timeoutRecovery.lastTimeoutError;
+    // A stall/deadline on the final attempt means the provider never delivered
+    // — surface it as upstream_timeout; otherwise re-throw the structured-output
+    // failure (invalid_output for the routes).
+    if (timeoutRecovery.lastTimeoutError !== undefined && lastFailure?.stage === "timeout") {
+      throw timeoutRecovery.lastTimeoutError;
+    }
+    throw (
+      lastError ??
+      new NoObjectGeneratedError({
+        message: "The model's response could not be parsed into the required structure.",
+        text: lastRaw,
+        response: { id: "", modelId: "", timestamp: new Date() },
+        usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
+        finishReason: "unknown",
+      })
+    );
+  } catch (error) {
+    stampPhysicalRequests(error, physical.requests);
+    throw error;
   }
-  throw (
-    lastError ??
-    new NoObjectGeneratedError({
-      message: "The model's response could not be parsed into the required structure.",
-      text: lastRaw,
-      response: { id: "", modelId: "", timestamp: new Date() },
-      usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
-      finishReason: "unknown",
-    })
-  );
 }
