@@ -135,7 +135,10 @@ function EventRow({ event }: { event: TheaterEvent }) {
     case "tool":
       return (
         <p className={`theater-line theater-tool${event.state === "running" ? " theater-tool-running" : ""}`}>
-          <span className="theater-line-kind">⚙</span> {event.name} — {event.summary}
+          <span className="theater-line-kind" aria-hidden="true">
+            {event.state === "running" ? <span className="live-spinner theater-spin" /> : "✓"}
+          </span>{" "}
+          {event.name} — {event.summary}
         </p>
       );
     case "file":

@@ -1,6 +1,10 @@
 import type { LlmErrorInfo } from "@/lib/schemas";
 import { AlertIcon } from "./icons";
 
+/**
+ * v0.9 error view: inline and contextual (never a full-page crash state) —
+ * what failed, why, and the two honest ways forward.
+ */
 export function ErrorView({
   error,
   onRetry,
@@ -11,9 +15,11 @@ export function ErrorView({
   onReset: () => void;
 }) {
   return (
-    <section className="panel error-panel" role="alert">
+    <section className="error-panel" role="alert">
       <div className="error-head">
-        <AlertIcon className="error-icon" />
+        <span className="wb-entry-icon" aria-hidden="true">
+          <AlertIcon className="error-icon" />
+        </span>
         <div>
           <h1>Something went wrong</h1>
           <p className="error-message">{error.message}</p>

@@ -19,6 +19,9 @@ const DESKTOP_API = {
   openPath: (target: string) => ipcRenderer.invoke("prompter:open-path", target),
   openPreview: (sessionId: string, url?: string | null) =>
     ipcRenderer.invoke("prompter:open-preview", { sessionId, url }),
+  // v0.9 desktop polish: the renderer reports the resolved theme so the
+  // native window background always matches (fire-and-forget).
+  setTheme: (theme: "light" | "dark") => ipcRenderer.send("prompter:set-theme", theme),
   onTheaterEvent: (callback: (payload: unknown) => void) => {
     const listener = (_event: IpcRendererEvent, payload: unknown) => callback(payload);
     ipcRenderer.on("theater:event", listener);

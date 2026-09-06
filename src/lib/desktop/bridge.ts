@@ -51,6 +51,11 @@ export type DesktopBridge = {
   runningHarnesses: () => Promise<string[]>;
   openPath: (target: string) => Promise<boolean>;
   openPreview: (sessionId: string, url?: string | null) => Promise<boolean>;
+  /**
+   * v0.9 desktop polish: keep the native window background in step with the
+   * resolved app theme (no wrong-tone flash before first paint).
+   */
+  setTheme: (theme: "light" | "dark") => void;
   onTheaterEvent: (callback: (payload: TheaterEventPayload) => void) => () => void;
   onTheaterExit: (callback: (payload: TheaterExitPayload) => void) => () => void;
 };

@@ -75,6 +75,41 @@ function concise(text: string, max = 240): string {
   return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max).trimEnd()}…`;
 }
 
+/**
+ * v0.9 scripted research decision: an idea containing "[research]" requests
+ * web research; the queries are the ";"/newline-separated segments after the
+ * marker (at most two survive the schema cap — the layer's alpha limit). Any
+ * other idea keeps the offline never-research behavior.
+ */
+function mockResearchNeed(idea: string): {
+  needed: boolean;
+  reason: string | null;
+  queries: string[];
+  freshness: "current" | "recent" | "stable" | null;
+} {
+  const marker = idea.indexOf("[research]");
+  if (marker === -1) {
+    return {
+      needed: false,
+      reason: "Mock provider — web search is not simulated offline.",
+      queries: [],
+      freshness: null,
+    };
+  }
+  const queries = idea
+    .slice(marker + "[research]".length)
+    .split(/[;\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .slice(0, 2);
+  return {
+    needed: true,
+    reason: "Scripted mock request — the idea asked for current information.",
+    queries,
+    freshness: "current",
+  };
+}
+
 export async function runMockOperation<K extends OperationKind>(
   operation: K,
   payload: OperationPayload[K],
@@ -126,15 +161,17 @@ export async function runMockOperation<K extends OperationKind>(
           completeness: 0.5,
           rationale: "Mock: one generic direction decision remains; no domain understanding is simulated offline.",
         },
-        // v0.8: the offline mock never requests research (a real researchNeed
-        // would make an offline provider attempt live network search) — the
-        // research pass stays a real-provider feature.
-        researchNeed: {
-          needed: false,
-          reason: "Mock provider — web search is not simulated offline.",
-          queries: [],
-          freshness: null,
-        },
+        // v0.8: the offline mock never requests research on its own (a real
+        // researchNeed would make an offline provider attempt live network
+        // search) — the research pass stays a real-provider feature.
+        // v0.9 scripted exception: an idea containing the literal "[research]"
+        // marker asks for research, with the queries spelled out after the
+        // marker ("[research] query one; query two"). The mock still performs
+        // no search itself — the Prompter-owned search layer runs (or fails,
+        // non-fatally) exactly as it would for a real provider, which is what
+        // makes the marker a usable visual-acceptance fixture for the
+        // research receipt.
+        researchNeed: mockResearchNeed(idea),
         ...(sourceRefs.length > 0 ? { sources: sourceRefs } : {}),
       } as unknown as OperationResultMap[K];
     }

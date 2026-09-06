@@ -210,6 +210,7 @@ function renderThread(state: SessionState): string {
       phase: state.phase,
       originalIdea: state.originalIdea,
       sources: state.sources,
+      understanding: state.understanding,
       history: state.history,
       pendingAnswer: state.pendingAnswer,
       thinking: "",
@@ -220,6 +221,10 @@ function renderThread(state: SessionState): string {
       revisingAnswer: state.revisingAnswer,
       canBack: state.checkpoints.length > 0,
       error: state.error,
+      researchStatus: state.researchStatus,
+      researchEvidence: state.researchEvidence,
+      researchNeed: state.researchNeed,
+      notice: state.notice,
       onSelectOption: () => {},
       onSubmitCustom: () => {},
       onReshuffle: () => {},
@@ -230,6 +235,7 @@ function renderThread(state: SessionState): string {
       onRecompile: () => {},
       onNewSession: () => {},
       onRetry: () => {},
+      onOpenDetails: () => {},
     }),
   );
 }

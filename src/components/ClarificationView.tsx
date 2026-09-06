@@ -6,7 +6,7 @@ import type {
   ClarificationQuestion,
   UserAnswer,
 } from "@/lib/schemas";
-import { PencilIcon, RefreshIcon, StarIcon } from "./icons";
+import { ChevronIcon, PencilIcon, RefreshIcon, StarIcon } from "./icons";
 
 type Props = {
   question: ClarificationQuestion;
@@ -39,10 +39,10 @@ function summarizePrevious(answer: UserAnswer): string {
 }
 
 /**
- * The current question, rendered at the bottom of the thread (V3): choice
- * first, "Something else…" for the custom path, then Back / Reshuffle / Done /
- * Start over. Past questions and answers are thread entries, not a separate
- * list; the intent state lives in the Details drawer (V7).
+ * v0.9 decision-first clarification: while the workbench waits on the user,
+ * this panel is the dominant object on the screen — strongest container,
+ * largest type, choice-first options. Past turns stay compressed in the
+ * decision log; this is the one thing that needs an answer now.
  */
 export function ClarificationView({
   question,
@@ -79,11 +79,12 @@ export function ClarificationView({
   };
 
   return (
-    <>
-      <div className="clarify-meta">
-        <span className="pill">Question {questionNumber}</span>
+    <section className="decision-panel" aria-label="Clarification decision">
+      <div className="decision-kicker">
+        <span className="decision-live-dot" aria-hidden="true" />
+        <span className="kicker">Question {questionNumber}</span>
         {reshuffleCount > 0 && (
-          <span className="pill pill-muted">reshuffled ×{reshuffleCount}</span>
+          <span className="wb-entry-meta">reshuffled ×{reshuffleCount}</span>
         )}
       </div>
 
@@ -122,6 +123,7 @@ export function ClarificationView({
               )}
               <span className="option-label">{option.label}</span>
               {option.description && <span className="option-desc">{option.description}</span>}
+              <ChevronIcon className="option-go" />
             </button>
           );
         })}
@@ -195,6 +197,6 @@ export function ClarificationView({
           Start over
         </button>
       </div>
-    </>
+    </section>
   );
 }

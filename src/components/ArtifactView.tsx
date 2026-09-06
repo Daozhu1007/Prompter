@@ -39,7 +39,7 @@ export function ArtifactView({ artifact, markdown, onEdit, onRecompile, onNewSes
   };
 
   return (
-    <>
+    <section className="artifact-card" aria-label="Agent-ready artifact">
       <div className="artifact-header">
         <div>
           <span className="pill pill-accent">Agent-ready artifact</span>
@@ -111,6 +111,6 @@ export function ArtifactView({ artifact, markdown, onEdit, onRecompile, onNewSes
           Start a new session
         </button>
       </div>
-    </>
+    </section>
   );
 }

@@ -72,6 +72,27 @@ describe("mock analyzeIdea", () => {
       vague.understanding.decisionFrontier[0].id,
     );
   });
+
+  it("requests research only for the scripted [research] marker", async () => {
+    // Default: the offline mock never asks for research.
+    const plain = await analyze(IDEA);
+    expect(plain.researchNeed?.needed).toBe(false);
+
+    // The literal marker scripts the semantic decision; queries come from
+    // the idea text (the schema caps them at two).
+    const scripted = await analyze(
+      "Pick a note storage backend. [research] markdown vs sqlite for notes; note apps 2026",
+    );
+    expect(scripted.researchNeed?.needed).toBe(true);
+    expect(scripted.researchNeed?.queries).toEqual([
+      "markdown vs sqlite for notes",
+      "note apps 2026",
+    ]);
+
+    // More than two segments still clamps to the alpha cap.
+    const clamped = await analyze("[research] a; b; c; d");
+    expect(clamped.researchNeed?.queries).toHaveLength(2);
+  });
 });
 
 describe("mock question generation", () => {

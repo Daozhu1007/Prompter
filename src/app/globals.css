@@ -1,12 +1,15 @@
 /*
- * Prompter — conventional LLM web-app form (V1–V8).
- * Full-height sidebar + main column with its own header; scrolling thread;
- * dual theme via CSS variables on :root[data-theme]. Flat surfaces, 1px
- * low-contrast borders, no card-in-card floating panels, full-bleed content.
+ * Prompter v0.9 — Intent Workbench design system.
+ * Full-height sidebar + main column with its own header; a centered
+ * workbench thread built from semantic objects (idea, decision log,
+ * understanding, research, decision panel, artifact) instead of chat
+ * bubbles. Dual theme via CSS variables on :root[data-theme]. Flat
+ * surfaces, 1px low-contrast borders, one accent budget (teal), animation
+ * only to communicate state.
  *
- * Dark theme (v0.4.2): the neutral-charcoal ladder used by mainstream AI
- * apps — sidebar #171717 < canvas #212121 < raised #2f2f2f < hover #3a3a3a,
- * pure grays with no blue/green cast. Text #ececec / #b8b8b8 / #8a8a8a,
+ * Dark theme: the neutral-charcoal ladder used by mainstream AI apps —
+ * sidebar #171717 < canvas #212121 < raised #2f2f2f < hover #3a3a3a, pure
+ * grays with no blue/green cast. Text #ececec / #b8b8b8 / #8a8a8a,
  * white-alpha borders, teal restricted to brand/highlight, primary actions
  * on white surfaces. Dark-only component overrides live in the "dark
  * component overrides" section.
@@ -18,15 +21,15 @@
   color-scheme: light;
 
   /* backgrounds: 3 levels + a dedicated sidebar tone */
-  --bg: #f6f8f8; /* app canvas */
+  --bg: #f7f9f9; /* app canvas */
   --surface: #ffffff; /* raised chrome */
   --surface-sidebar: #ffffff; /* sidebar */
-  --surface-2: #edf1f0; /* hover, code, user bubble */
+  --surface-2: #eef2f1; /* hover, code, chips */
 
   /* text: strongest + 2 levels */
-  --ink: #14211f;
-  --text: #293835;
-  --text-muted: #63736e;
+  --ink: #16211f;
+  --text: #2b3937;
+  --text-muted: #64736f;
 
   /* accent (teal) */
   --primary: #0d9488;
@@ -35,7 +38,7 @@
   --primary-soft: #d9f0ec;
   --on-primary: #ffffff;
 
-  /* secondary accent (amber) + danger */
+  /* secondary accent (amber) + danger + ok */
   --accent: #ea580c;
   --accent-ink: #c2410c;
   --accent-soft: #fff1e6;
@@ -43,23 +46,32 @@
   --danger: #b91c1c;
   --danger-soft: #fdf0ef;
   --danger-border: #f0cdc7;
+  --ok: #15803d;
 
   /* borders: thin, low contrast */
-  --border: #e3e8e7;
+  --border: #e4e9e8;
   --border-strong: #ccd5d2;
 
   --overlay: rgba(15, 23, 22, 0.42);
   --radius: 14px;
   --radius-sm: 10px;
+  --radius-xs: 7px;
   --shadow-pop: 0 16px 48px rgba(2, 12, 10, 0.22);
   /* Overlays (drawer/dialog). Light value mirrors --shadow-pop exactly. */
   --shadow-overlay: 0 16px 48px rgba(2, 12, 10, 0.22);
+
+  /* type scale (v0.9): one family, six steps, no decorative sizes */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* motion: state communication only */
+  --speed: 0.16s;
 
   /* Sidebar v3 (v0.6.1): expanded vs rail widths. The responsive breakpoint
      lives in src/lib/constants.ts (SIDEBAR_DRAWER_MAX_WIDTH = 640) — keep the
      media query in sync. v0.7.4 removed the ≤900px auto-rail: the rail is
      user-controlled (persisted sidebarCollapsed preference). */
-  --sidebar-width: 260px;
+  --sidebar-width: 264px;
   --sidebar-rail-width: 56px;
 }
 
@@ -96,6 +108,7 @@
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.13);
   --danger-border: rgba(248, 113, 113, 0.38);
+  --ok: #4ade80;
 
   /* Borders: white-alpha per the dark standard. */
   --border: rgba(255, 255, 255, 0.08);
@@ -170,6 +183,22 @@
   background: transparent;
 }
 
+:root[data-theme="dark"] .understanding-card,
+:root[data-theme="dark"] .research-card,
+:root[data-theme="dark"] .decision-panel,
+:root[data-theme="dark"] .artifact-card {
+  background: var(--surface);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .option-card {
+  background: var(--surface);
+}
+
+:root[data-theme="dark"] .log-turn-mark::before {
+  background: rgba(255, 255, 255, 0.22);
+}
+
 /* Suggestion chips hover neutrally; teal is not for hover affordances. */
 :root[data-theme="dark"] .example-chip:hover {
   background: var(--surface-2);
@@ -182,9 +211,10 @@
   color: var(--text-muted);
 }
 
-/* Progress dots animate neutrally; teal is not for loaders. */
-:root[data-theme="dark"] .dots span {
-  background: var(--text-muted);
+/* Live spinner animates neutrally; teal stays on the ring. */
+:root[data-theme="dark"] .live-spinner {
+  border-color: rgba(45, 212, 191, 0.2);
+  border-top-color: var(--primary-strong);
 }
 
 :root[data-theme="dark"] .option-recommended {
@@ -210,8 +240,8 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  font-size: 15px;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
@@ -237,6 +267,16 @@ button {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 6px;
+}
+
+/* Shared meta-label style: the small caps voice of the workbench (section
+   kickers, rail labels). Muted, never interactive. */
+.kicker {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .app-loading {
@@ -388,8 +428,10 @@ button {
   background: var(--surface-2);
 }
 
+/* v0.9: the active row is calm — neutral raised fill, the teal stays on the
+   title. A saturated slab would make the whole sidebar shout. */
 .sidebar-item.active {
-  background: var(--primary-soft);
+  background: var(--surface-2);
 }
 
 .sidebar-item-main {
@@ -537,7 +579,7 @@ button {
 
 .main-header {
   flex: 0 0 auto;
-  height: 56px;
+  height: 52px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -551,10 +593,11 @@ button {
   display: none;
 }
 
-.header-title {  flex: 1;
+.header-title {
+  flex: 1;
   min-width: 0;
   font-weight: 600;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -565,7 +608,7 @@ button {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 /* ------------------------------------------------------------------ thread */
@@ -574,15 +617,17 @@ button {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
 }
 
 .thread {
   max-width: 760px;
   margin: 0 auto;
-  padding: 28px 20px 56px;
+  padding: 26px 20px 64px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 22px;
 }
 
 .thread-notice {
@@ -601,164 +646,345 @@ button {
   margin: 0;
 }
 
-/* User message: right-aligned soft bubble, like the mainstream form. */
-.msg-user {
-  align-self: flex-end;
-  max-width: 80%;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 14px 14px 4px 14px;
-  padding: 10px 15px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--ink);
-}
+/* -------------------------------------------------- workbench entry grammar
+   Every semantic object (idea, decision log, understanding, research,
+   live phase) shares one row grammar: a small circular rail marker + a body.
+   This is Prompter's activity timeline — calm rows, no chat bubbles. */
 
-/* Assistant message: avatar + full-bleed body directly on the canvas. */
-.msg-assistant {
+.wb-entry {
   display: flex;
   gap: 12px;
   align-items: flex-start;
 }
 
-.msg-avatar {
+.wb-entry-icon {
   flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  margin-top: 2px;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
   border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: var(--text-muted);
+}
+
+.wb-entry-icon.accent {
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary-strong);
 }
 
-.msg-body {
+.wb-entry-icon.ok {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.wb-entry-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.wb-entry-body {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
 }
 
-.msg-question {
-  font-size: 16.5px;
+.wb-entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wb-entry-title {
+  font-weight: 600;
+  font-size: 14px;
   color: var(--ink);
-  font-weight: 500;
+  line-height: 1.45;
+}
+
+.wb-entry-meta {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------- idea block
+   The user idea is the session's first semantic object — full text, not a
+   right-aligned chat bubble. */
+
+.idea-block-text {
+  font-size: 15.5px;
+  color: var(--ink);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Attachments keep the v0.5 class names (thumbs/chips) inside the block. */
+.msg-attachments {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.msg-attachment-thumb {
+  width: 96px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.msg-attachment-failed {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.msg-links {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.link-chip {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.link-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary-strong);
+}
+
+.link-chip-failed {
+  color: var(--accent-ink);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+/* ------------------------------------------------------------ decision log
+   Committed Q&A turns render as compact log rows: the question (muted) and
+   the chosen answer (ink) below it. History reads as a record of decisions,
+   not as dialogue. */
+
+.log-turn {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  position: relative;
+}
+
+.log-turn-mark {
+  flex: 0 0 auto;
+  width: 26px;
+  display: flex;
+  justify-content: center;
+  margin-top: 3px;
+}
+
+.log-turn-mark::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.log-turn-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 2px;
+}
+
+.log-q {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
   line-height: 1.55;
+}
+
+.log-a {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.log-a-check {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  transform: translateY(1px);
+  color: var(--ok);
+}
+
+/* Pending clarification turn (v0.7.5): the in-flight Q&A renders in the exact
+   committed-log form, one visible unit, directly above the working card. */
+.log-turn.pending .log-turn-mark::before {
+  background: var(--primary);
+  opacity: 0.5;
+}
+
+.log-a.pending-note {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 /* ---------------------------------------------------- transparent thinking */
 
+/* v0.9: reasoning is a quiet disclosure under the live row — collapsed by
+   default, one click from the raw stream. Never dominates the page. */
 .thinking-disclosure {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border: none;
+  background: transparent;
 }
 
 .thinking-disclosure summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   cursor: pointer;
-  padding: 8px 12px;
+  padding: 2px 0;
   color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 550;
   list-style: none;
   user-select: none;
+}
+
+.thinking-disclosure summary:hover {
+  color: var(--ink);
 }
 
 .thinking-disclosure summary::-webkit-details-marker {
   display: none;
 }
 
-.thinking-disclosure summary::after {
+.thinking-disclosure summary::before {
   content: "";
   width: 7px;
   height: 7px;
-  margin-left: auto;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
-  transition: transform 0.15s ease;
+  transition: transform var(--speed) ease;
 }
 
-.thinking-disclosure[open] summary::after {
+.thinking-disclosure[open] summary::before {
   transform: rotate(45deg);
 }
 
 .thinking-text {
-  max-height: 200px;
+  max-height: 220px;
   overflow-y: auto;
-  padding: 2px 12px 10px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 12.5px;
+  margin: 6px 0 2px;
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12px;
   line-height: 1.55;
   color: var(--text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* ---------------------------------------------------------------- progress */
+/* ---------------------------------------------------------------- progress
+   Live phase = one live row: spinner + what is happening + why. */
 
-.progress-panel {
+.live-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.live-row-icon {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-strong);
+  margin-top: 1px;
+}
+
+.live-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--primary-soft);
+  border-top-color: var(--primary-strong);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.live-row-body {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
 }
 
-.dots {
-  display: flex;
-  gap: 7px;
-  margin-bottom: 2px;
-}
-
-.dots span {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--primary);
-  opacity: 0.25;
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-.dots span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.dots span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.2;
-    transform: translateY(0);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-
-.progress-panel h2 {
-  font-size: 16.5px;
-  font-weight: 500;
+.live-row h2 {
+  font-size: 14.5px;
+  font-weight: 600;
   color: var(--ink);
+  line-height: 1.45;
 }
 
-.progress-panel > p:not(.dots) {
+.live-row > .live-row-body > p {
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 .progress-footer {
-  margin-top: 4px;
+  margin-top: 6px;
+  display: flex;
+  gap: 10px;
 }
 
 /* ----------------------------------------------------------------- buttons */
@@ -827,7 +1053,7 @@ button {
 
 .hero {
   min-height: 100%;
-  max-width: 680px;
+  max-width: 720px;
   margin: 0 auto;
   padding: 48px 20px 40px;
   display: flex;
@@ -835,17 +1061,33 @@ button {
   justify-content: center;
 }
 
+/* The home screen states Prompter's identity in one line: an Intent
+   Workbench, not a chat box. */
+.home-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.home-kicker .brand-mark {
+  color: var(--primary);
+}
+
 .start-title {
-  font-size: clamp(28px, 4vw, 32px);
+  font-size: clamp(26px, 3.6vw, 31px);
   letter-spacing: -0.02em;
   text-align: center;
+  line-height: 1.3;
 }
 
 .start-sub {
   color: var(--text-muted);
-  margin: 12px auto 28px;
-  max-width: 54ch;
+  margin: 14px auto 30px;
+  max-width: 58ch;
   text-align: center;
+  font-size: 14.5px;
 }
 
 /* Slim single-row input bar with the send action inline. */
@@ -853,11 +1095,12 @@ button {
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  padding: 10px 10px 10px 16px;
+  padding: 12px 12px 12px 16px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
-  transition: border-color 0.15s ease;
+  box-shadow: 0 1px 2px rgba(2, 12, 10, 0.04);
+  transition: border-color var(--speed) ease;
 }
 
 .input-bar:focus-within {
@@ -877,13 +1120,17 @@ button {
   line-height: 1.55;
 }
 
+.idea-input::placeholder {
+  color: var(--text-muted);
+}
+
 .idea-input:focus {
   outline: none;
 }
 
 .start-hint {
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13.5px;
   margin-top: 10px;
   text-align: center;
 }
@@ -895,7 +1142,7 @@ button {
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  margin-top: 24px;
+  margin-top: 26px;
   align-items: center;
 }
 
@@ -903,8 +1150,8 @@ button {
   flex-basis: 100%;
   text-align: center;
   font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  font-weight: 650;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
@@ -918,8 +1165,8 @@ button {
   font-size: 13px;
   cursor: pointer;
   transition:
-    border-color 0.15s ease,
-    color 0.15s ease;
+    border-color var(--speed) ease,
+    color var(--speed) ease;
   text-align: left;
 }
 
@@ -928,24 +1175,76 @@ button {
   color: var(--primary-strong);
 }
 
-/* ----------------------------------------------------------------- clarify */
-
-.clarify-meta {
+/* The pipeline strip: Prompter's shape — idea to agent-ready artifact — as a
+   quiet identity line, not an onboarding wall. */
+.pipeline {
   display: flex;
-  gap: 8px;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 34px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.pipeline-sep {
+  width: 12px;
+  height: 1px;
+  background: var(--border-strong);
+  flex: 0 0 auto;
+}
+
+.pipeline-step {
+  padding: 0 2px;
+}
+
+.pipeline-step.current {
+  color: var(--primary-strong);
+}
+
+/* --------------------------------------------------------- decision panel
+   The active clarification is the one thing the user must do next — it gets
+   the strongest container on the workbench and owns the screen. */
+
+.decision-panel {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 20px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 1px 2px rgba(2, 12, 10, 0.04);
+}
+
+.decision-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.decision-kicker .decision-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
 }
 
 .clarify-question {
-  font-size: 18.5px;
+  font-size: 19px;
   letter-spacing: -0.01em;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .options {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .option-card {
@@ -955,20 +1254,38 @@ button {
   gap: 4px;
   width: 100%;
   text-align: left;
-  padding: 14px 16px;
+  padding: 13px 40px 13px 16px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--bg);
   cursor: pointer;
   min-height: 44px;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease;
+    border-color var(--speed) ease,
+    background-color var(--speed) ease;
 }
 
 .option-card:hover {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+
+/* Hover affordance: a quiet go-chevron, honest about click-to-answer. */
+.option-go {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  color: var(--primary-strong);
+  opacity: 0;
+  transition: opacity var(--speed) ease;
+}
+
+.option-card:hover .option-go,
+.option-card:focus-visible .option-go {
+  opacity: 1;
 }
 
 .option-recommended {
@@ -1023,7 +1340,8 @@ button {
 .option-label {
   font-weight: 600;
   color: var(--ink);
-  font-size: 15.5px;
+  font-size: 15px;
+  padding-right: 22px;
 }
 
 .option-desc {
@@ -1079,7 +1397,7 @@ button {
 
 .rec-note {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 /* v0.7.3 reversible clarification: the "revising" banner above the options. */
@@ -1105,7 +1423,8 @@ button {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  padding-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 
 .btn-back {
@@ -1116,7 +1435,318 @@ button {
   color: var(--primary-strong);
 }
 
-/* ---------------------------------------------------------------- artifact */
+/* ------------------------------------------------------ understanding card
+   Prompter's most valuable capability, finally visible: a compact card that
+   states the current working theory, expands to the decision frontier, and
+   links to the full inspector. */
+
+.understanding-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.understanding-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.understanding-card-main:hover {
+  background: var(--surface-2);
+}
+
+.understanding-card-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.understanding-theory {
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.understanding-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 12px 52px;
+  flex-wrap: wrap;
+}
+
+.understanding-frontier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+/* Expanded frontier: the competing directions, briefly. */
+.understanding-frontier {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 14px 12px 52px;
+}
+
+.understanding-frontier-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.understanding-frontier-decision {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.understanding-frontier-why {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------- research receipt
+   The persistent, expandable record of what the Web research pass actually
+   did. Web-search provenance only — never user material. */
+
+.research-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.research-card summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.research-card summary::-webkit-details-marker {
+  display: none;
+}
+
+.research-card summary:hover {
+  background: var(--surface-2);
+}
+
+.research-caret {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+  transition: transform var(--speed) ease;
+}
+
+.research-card[open] .research-caret {
+  transform: rotate(90deg);
+}
+
+.research-summary-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.research-detail {
+  padding: 2px 14px 12px 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.research-queries {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.research-query {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.research-query::before {
+  content: "⌕";
+  margin-right: 6px;
+  color: var(--text-muted);
+}
+
+.research-sources {
+  display: flex;
+  flex-direction: column;
+}
+
+.research-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  text-decoration: none;
+}
+
+.research-source-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.research-source:hover .research-source-title {
+  color: var(--primary-strong);
+}
+
+.research-source-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.research-source-domain {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-source-snippet {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.research-card.failed {
+  border-style: dashed;
+}
+
+/* ---------------------------------------------------------- activity rows
+   System events (restore, source fetch failures, vision off) as quiet
+   timeline rows — visible, explainable, never alarming. */
+
+.activity-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.activity-row-body {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.activity-row-body strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.activity-row-body.activity-warn {
+  color: var(--accent-ink);
+}
+
+/* ------------------------------------------------------------ header chips */
+
+.header-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  transition: background-color var(--speed) ease, color var(--speed) ease;
+}
+
+.header-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.header-chip.on {
+  color: var(--primary-strong);
+}
+
+.header-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+
+/* ---------------------------------------------------------------- artifact
+   The compiled artifact is the milestone of the whole loop — it gets the
+   strongest card treatment on the workbench. */
+
+.artifact-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 1px 2px rgba(2, 12, 10, 0.04);
+}
 
 .artifact-header {
   display: flex;
@@ -1127,9 +1757,10 @@ button {
 }
 
 .artifact-objective {
-  font-size: clamp(19px, 3vw, 24px);
+  font-size: clamp(19px, 3vw, 23px);
   margin-top: 8px;
   letter-spacing: -0.01em;
+  line-height: 1.35;
 }
 
 .artifact-actions {
@@ -1139,11 +1770,11 @@ button {
 }
 
 .md {
-  font-size: 15px;
+  font-size: 14.5px;
 }
 
 .md h1 {
-  font-size: 21px;
+  font-size: 20px;
   margin: 18px 0 8px;
 }
 
@@ -1152,11 +1783,12 @@ button {
 }
 
 .md h2 {
-  font-size: 13px;
+  font-size: 12px;
   margin: 22px 0 8px;
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--primary-strong);
+  color: var(--text-muted);
+  font-weight: 650;
 }
 
 .md h3 {
@@ -1177,12 +1809,17 @@ button {
   margin: 4px 0;
 }
 
+.md li::marker {
+  color: var(--text-muted);
+}
+
 .md code {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 1px 5px;
-  font-size: 13px;
+  font-size: 12.5px;
+  font-family: var(--font-mono);
 }
 
 .md strong {
@@ -1191,8 +1828,8 @@ button {
 
 .artifact-editor textarea {
   width: 100%;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13.5px;
+  font-family: var(--font-mono);
+  font-size: 13px;
   line-height: 1.6;
   min-height: 380px;
   resize: vertical;
@@ -1200,7 +1837,7 @@ button {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   color: var(--ink);
-  background: var(--surface);
+  background: var(--bg);
 }
 
 .artifact-editor textarea:focus {
@@ -1210,7 +1847,7 @@ button {
 
 .editor-note {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
   margin-top: 8px;
 }
 
@@ -1231,10 +1868,26 @@ button {
 
 /* ------------------------------------------------------------------- error */
 
+.error-panel {
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .error-head {
   display: flex;
-  gap: 14px;
+  gap: 12px;
   align-items: flex-start;
+}
+
+.error-panel .wb-entry-icon {
+  border-color: transparent;
+  background: transparent;
+  color: var(--danger);
 }
 
 .error-icon {
@@ -1244,24 +1897,27 @@ button {
 }
 
 .error-head h1 {
-  font-size: 19px;
+  font-size: 16px;
 }
 
 .error-message {
   color: var(--text);
-  margin-top: 6px;
+  margin-top: 5px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .error-code {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 12px;
   margin-top: 4px;
 }
 
 .error-actions {
   display: flex;
   gap: 10px;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 /* ------------------------------------------------------------------ drawer */
@@ -1414,17 +2070,19 @@ button {
 
 /* ------------------------------------------------------------------- pills */
 
+/* v0.9: the default phase pill is neutral (teal is brand/highlight, not a
+   busy-state color); done keeps the amber accent, error the danger red. */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
 }
 
 .pill-muted {
@@ -1579,8 +2237,24 @@ button {
     padding: 0 14px;
   }
 
-  .msg-user {
-    max-width: 92%;
+  .decision-panel {
+    padding: 16px 14px 12px;
+  }
+
+  .artifact-card {
+    padding: 16px 14px 14px;
+  }
+
+  .understanding-card-foot,
+  .understanding-frontier,
+  .research-detail {
+    padding-left: 14px;
+  }
+
+  /* Ambient context chips move out of the way on narrow screens — the
+     phase pill and actions stay. */
+  .header-chips {
+    display: none;
   }
 }
 
@@ -1618,8 +2292,9 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dots span {
+  .live-spinner {
     animation: none;
+    border-top-color: var(--primary-strong);
     opacity: 0.6;
   }
 
@@ -2334,11 +3009,14 @@ button {
   color: var(--text-muted);
 }
 
-/* ------------------------------------------------------- v0.6 Theater (right panel during a run) */
+/* ------------------------------------------------- v0.6 Theater (right panel during a run)
+   v0.9 restyle: the execution timeline uses the same row grammar as the
+   workbench — tool rows are scannable cards, long output stays muted,
+   running state gets the shared spinner. Execution semantics untouched. */
 
 .theater-col {
-  flex: 0 0 360px;
-  width: 360px;
+  flex: 0 0 380px;
+  width: 380px;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -2366,26 +3044,27 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
+  gap: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  font-size: 12.5px;
   line-height: 1.55;
 }
 
 .theater-line {
   margin: 0;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
   word-break: break-word;
   color: var(--text);
 }
 
 .theater-line-kind {
   display: inline-block;
-  width: 14px;
+  width: 16px;
   color: var(--text-muted);
 }
 
@@ -2405,23 +3084,43 @@ button {
 
 .theater-thinking {
   color: var(--text-muted);
-  font-style: italic;
 }
 
 .theater-text {
   color: var(--ink);
 }
 
-.theater-tool-running {
-  color: var(--primary-strong);
-}
-
+/* Tool rows: the scan target — bordered, name emphasized, running state on
+   the shared teal. */
 .theater-tool {
   color: var(--text);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 6px 9px;
+}
+
+.theater-tool .theater-line-kind {
+  color: var(--text-muted);
+}
+
+/* Tiny spinner inside a running tool row. */
+.theater-spin {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  vertical-align: -1px;
+  border-width: 1.5px;
+}
+
+.theater-tool-running {
+  color: var(--primary-strong);
+  border-color: var(--primary);
 }
 
 .theater-fileline {
   color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .theater-url {

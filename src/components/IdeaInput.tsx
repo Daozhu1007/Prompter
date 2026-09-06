@@ -7,6 +7,7 @@ import { downscaleImage, estimateDataUrlBytes, assertImageBudget, ImageTooLargeE
 import { isImageStorageAvailable, putIdeaImage, ImageStoreUnavailableError } from "@/lib/sources/imageStore";
 import { isHttpUrl, extractUrls } from "@/lib/sources/urls";
 import type { IdeaAttachment } from "@/lib/sources/refs";
+import { TargetIcon } from "./icons";
 
 const EXAMPLES = [
   "I want to build a tool that helps students manage their study materials.",
@@ -134,11 +135,15 @@ export function IdeaInput({
 
   return (
     <section className="hero">
-      <h1 className="start-title">What are you trying to accomplish?</h1>
+      <div className="home-kicker">
+        <TargetIcon className="brand-mark" width={15} height={15} />
+        <span className="kicker">Prompter · Intent Workbench</span>
+      </div>
+      <h1 className="start-title">Tell Prompter what you want.</h1>
       <p className="start-sub">
-        Describe it in a sentence or two — rough is fine. Attach screenshots or paste links
-        (GitHub repos, docs) if that explains it faster. A few sharp questions will turn it
-        into something an AI agent can execute.
+        You don&apos;t need to know how to ask an AI correctly — rough is fine. Attach
+        screenshots or paste links if that explains it faster. Prompter asks a few sharp
+        questions and compiles a task any agent can execute.
       </p>
       <div
         className="input-bar"
@@ -271,6 +276,20 @@ export function IdeaInput({
             {example}
           </button>
         ))}
+      </div>
+
+      {/* The workbench shape as a quiet identity line — what this session
+          becomes, in order. Not an onboarding wall. */}
+      <div className="pipeline" aria-hidden="true">
+        <span className="pipeline-step current">Idea</span>
+        <span className="pipeline-sep" />
+        <span className="pipeline-step">Understanding</span>
+        <span className="pipeline-sep" />
+        <span className="pipeline-step">Research</span>
+        <span className="pipeline-sep" />
+        <span className="pipeline-step">Decisions</span>
+        <span className="pipeline-sep" />
+        <span className="pipeline-step">Artifact</span>
       </div>
     </section>
   );

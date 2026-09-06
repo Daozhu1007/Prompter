@@ -6,6 +6,7 @@ import {
   loadConfig,
   loadPinnedWorkspaces,
   loadThemePreference,
+  resolveWebSearch,
   saveConfig,
   savePinnedWorkspaces,
   saveThemePreference,
@@ -25,7 +26,7 @@ import { Sidebar } from "./Sidebar";
 import { StatusPill } from "./StatusPill";
 import { Theater, emptyTheater, MAX_THEATER_EVENTS, type TheaterState } from "./Theater";
 import { ThreadView } from "./ThreadView";
-import { GearIcon, InfoIcon, MenuIcon, MoonIcon, SunIcon } from "./icons";
+import { GearIcon, GlobeIcon, InfoIcon, MenuIcon, MoonIcon, SunIcon } from "./icons";
 
 export default function App() {
   const [config, setConfig] = useState<LlmConfig | null>(null);
@@ -119,18 +120,21 @@ export default function App() {
   }, [desktop, sessions]);
 
   // Dual theme (V2): the preference resolves to light/dark on <html> —
-  // "system" follows the OS live via the media query.
+  // "system" follows the OS live via the media query. The desktop shell is
+  // told the resolved theme so its window background matches (no gray flash
+  // before first paint).
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const resolved = themePref === "system" ? (media.matches ? "dark" : "light") : themePref;
       document.documentElement.dataset.theme = resolved;
       setResolvedTheme(resolved);
+      desktop?.setTheme(resolved);
     };
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [themePref]);
+  }, [themePref, desktop]);
 
   const toggleTheme = () => {
     const next: ThemePreference = resolvedTheme === "dark" ? "light" : "dark";
@@ -138,13 +142,20 @@ export default function App() {
     saveThemePreference(next);
   };
 
-  // Auto-scroll (V3): on new entries / phase changes, not per streaming token.
-  // Instant (not smooth): rapid mock-phase transitions would cancel an ongoing
-  // smooth animation mid-flight, leaving the thread stranded mid-scroll.
+  // Auto-scroll (V3, v0.9 refinement): follow the newest content only while
+  // the user is actually at the bottom — a scroll-up freezes the view (the
+  // benchmarked long-session behavior). Instant, not smooth: rapid mock-phase
+  // transitions would cancel an ongoing smooth animation mid-flight.
   const tailKey = `${state.history.length}|${state.phase}|${state.currentQuestion?.id ?? ""}|${state.artifact ? "a" : ""}`;
-  useEffect(() => {
+  const atBottomRef = useRef(true);
+  const handleThreadScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+  }, []);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !atBottomRef.current) return;
     el.scrollTo({ top: el.scrollHeight });
   }, [tailKey]);
 
@@ -171,6 +182,9 @@ export default function App() {
   const activeTheater = activeId ? theaters[activeId] : undefined;
   const activeSession = activeId ? sessions.find((entry) => entry.id === activeId) : undefined;
   const busyAnywhere = Object.values(theaters).some((theater) => theater.running);
+  // Header context chips (v0.9): ambient model + web-research state, one
+  // click from Settings. Lenient resolution keeps unknown configs quiet.
+  const webSearch = resolveWebSearch(config);
 
   const igniteNode: ReactNode =
     desktop && state.phase === "done" && state.artifact && activeId ? (
@@ -263,6 +277,33 @@ export default function App() {
           <span className="header-title" title={headerTitle}>
             {headerTitle}
           </span>
+          <div className="header-chips">
+            {config && (
+              <button
+                type="button"
+                className="header-chip"
+                onClick={() => setSettingsOpen(true)}
+                title="Model provider settings"
+              >
+                {config.model}
+              </button>
+            )}
+            {config && (
+              <button
+                type="button"
+                className={`header-chip${webSearch.enabled ? " on" : ""}`}
+                onClick={() => setSettingsOpen(true)}
+                title={
+                  webSearch.enabled
+                    ? "Web research is on — Prompter may check current sources (Settings → Web Search)"
+                    : "Web research is off — enable it in Settings → Web Search"
+                }
+              >
+                <GlobeIcon />
+                {webSearch.enabled ? "Web search on" : "Web search off"}
+              </button>
+            )}
+          </div>
           <div className="header-actions">
             <StatusPill phase={state.phase} />
             {sessionActive && (
@@ -297,15 +338,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="thread-scroll" ref={scrollRef}>
-          {state.notice && (
-            <div className="thread-notice">
-              <p className="session-notice" role="status">
-                {state.notice}
-              </p>
-            </div>
-          )}
-
+        <main className="thread-scroll" ref={scrollRef} onScroll={handleThreadScroll}>
           {!sessionActive ? (
             <IdeaInput
               disabled={needsConfig}
@@ -323,6 +356,7 @@ export default function App() {
               phase={state.phase}
               originalIdea={state.originalIdea}
               sources={state.sources}
+              understanding={state.understanding}
               history={state.history}
               pendingAnswer={state.pendingAnswer}
               thinking={thinking}
@@ -333,6 +367,10 @@ export default function App() {
               revisingAnswer={state.revisingAnswer}
               canBack={state.checkpoints.length > 0}
               error={state.error}
+              researchStatus={state.researchStatus}
+              researchEvidence={state.researchEvidence}
+              researchNeed={state.researchNeed}
+              notice={state.notice}
               onSelectOption={actions.selectOption}
               onSubmitCustom={actions.submitCustom}
               onReshuffle={actions.reshuffle}
@@ -343,6 +381,7 @@ export default function App() {
               onRecompile={actions.recompile}
               onNewSession={actions.reset}
               onRetry={actions.retry}
+              onOpenDetails={() => setDetailsOpen(true)}
               ignite={igniteNode}
             />
           )}

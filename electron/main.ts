@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
-import { BrowserWindow, app, dialog, ipcMain, shell } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, shell } from "electron";
 
 import {
   HARNESS_IDS,
@@ -442,6 +442,13 @@ function registerIpc(): void {
     homeDir: os.homedir(),
   }));
 
+  // v0.9 desktop polish: the renderer drives the window background so the
+  // native surface matches the app theme from the first paint onward.
+  ipcMain.on("prompter:set-theme", (_event, theme: unknown) => {
+    if (!mainWindow) return;
+    mainWindow.setBackgroundColor(theme === "dark" ? "#212121" : "#f7f9f9");
+  });
+
   ipcMain.handle("prompter:default-workspace", (_event, slug: unknown) => {
     const safeSlug = typeof slug === "string" && slug ? slug : "workspace";
     return path.normalize(defaultWorkspacePath(os.homedir(), safeSlug, yyyymmdd(new Date())));
@@ -529,6 +536,44 @@ function registerIpc(): void {
 // App lifecycle
 // ---------------------------------------------------------------------------
 
+/**
+ * v0.9 desktop polish: replace Electron's default File/Edit/View/Window/Help
+ * menu with the small set a focused tool actually needs — clipboard roles
+ * (Windows inputs rely on them), zoom, reload and devtools. No Prompter
+ * domain items live in the menu; everything stays in the UI.
+ */
+function installMinimalMenu(): void {
+  const menu = Menu.buildFromTemplate([
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+  ]);
+  Menu.setApplicationMenu(menu);
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -545,6 +590,7 @@ if (!gotLock) {
     PORT = await pickPort();
     console.log(`[main] port ${PORT}`);
     registerIpc();
+    installMinimalMenu();
     startNextServer();
     void waitForServer(PORT).then((ready) => {
       console.log(`[main] server ready=${ready}`);
@@ -559,7 +605,9 @@ if (!gotLock) {
         height: 860,
         minWidth: 720,
         title: "Prompter",
-        backgroundColor: "#141414",
+        // Dark canvas tone; the renderer corrects it to the resolved theme
+        // via prompter:set-theme right after boot.
+        backgroundColor: "#212121",
         webPreferences: {
           preload: path.join(__dirname, "preload.js"),
           contextIsolation: true,
