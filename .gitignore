@@ -10,3 +10,7 @@ next-env.d.ts
 # v0.6 desktop build output + local GUI-run logs
 dist-electron/
 .electron-gui*.log
+
+# AUQ-3.1 live-eval harness: local BYOK config — contains a real API key,
+# never commit (same contract as the other gated live tests).
+.live-config.tmp.json

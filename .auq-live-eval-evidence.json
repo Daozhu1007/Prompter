@@ -1,0 +1,236 @@
+{
+  "provider": "anthropic",
+  "model": "GLM-5.3",
+  "date": "2026-09-08T17:36:29.132Z",
+  "cases": [
+    {
+      "caseId": "A",
+      "category": "already-clear",
+      "run": 1,
+      "originalIdea": "Build a Rust CLI called todosync that syncs my local todo.txt to a GitHub Projects board through the GitHub REST API whenever I run `todosync push`. Keep task order stable, keep an offline-first local cache, and print a diff summary after each sync. Single user; auth via a GITHUB_TOKEN env var. The MVP is exactly this — nothing else.",
+      "intent": {
+        "schemaVersion": "1.0",
+        "goal": "Build a minimal Rust CLI named todosync that pushes a local todo.txt to a GitHub Projects board via the GitHub REST API whenever `todosync push` runs, preserving task order, keeping an offline-first local cache, and printing a diff summary after each sync.",
+        "context": "Personal single-user tool. The local todo.txt file is the task source; the GitHub Projects board is the remote mirror updated via the API.",
+        "requirements": [
+          "Rust CLI named todosync",
+          "Sync local todo.txt to a GitHub Projects board through the GitHub REST API",
+          "Sync triggered by the `todosync push` command",
+          "Keep task order stable across syncs",
+          "Maintain an offline-first local cache",
+          "Print a diff summary after each sync",
+          "Authenticate via the GITHUB_TOKEN env var",
+          "Support a single user"
+        ],
+        "constraints": [
+          "MVP scope is exactly the listed features — nothing else",
+          "Use the GitHub REST API",
+          "Single user only",
+          "Sync happens only when `todosync push` is run"
+        ],
+        "preferences": [],
+        "environment": "Rust CLI running locally where the todo.txt file lives; maintains a local on-disk cache; communicates with GitHub over the network",
+        "integrations": [
+          "GitHub REST API",
+          "GitHub Projects board",
+          "Local todo.txt file",
+          "GITHUB_TOKEN environment variable"
+        ],
+        "acceptanceCriteria": [
+          "Running `todosync push` syncs the local todo.txt to the GitHub Projects board via the GitHub REST API",
+          "Task order on the board matches the todo.txt order and remains stable across syncs",
+          "Tool operates offline-first, backed by a local cache",
+          "A diff summary is printed after each sync",
+          "Authentication uses the GITHUB_TOKEN environment variable"
+        ],
+        "decisions": [
+          "Auth via GITHUB_TOKEN environment variable",
+          "MVP scope locked to exactly the described features, nothing else",
+          "Sync command is `todosync push` (push from local todo.txt to GitHub)",
+          "Board sync goes through the GitHub REST API"
+        ],
+        "unresolvedQuestions": []
+      },
+      "workingTheory": "The user wants a minimal personal tool where todo.txt is the single source of truth and the GitHub Projects board is a mirrored view. `todosync push` performs a one-way push; the offline-first local cache stores the last-synced state so diffs can be computed without depending on network availability, enabling the post-sync diff summary; 'stable task order' means board item order should track file order across runs. Most remaining unknowns (board selection as runtime config, todo.txt-to-item field mapping, diff summary formatting, deletion propagation via cache tombstones) are implementation details with sensible defaults a capable agent can settle, consistent with the user's explicit 'MVP is exactly this — nothing else' framing. One material caveat: GitHub Projects (v2) boards are commonly accessible only via the GraphQL API, while the user explicitly specified the REST API — this is an objective fact to verify rather than a user preference, so it is routed to research, with the working assumption that if REST lacks Projects support the constraint will need to be surfaced and renegotiated.",
+      "researchNeed": {
+        "needed": true,
+        "reason": "The plan's feasibility hinges on whether the GitHub REST API can actually manage Projects (v2) boards and item ordering, since Projects v2 is widely GraphQL-only; if REST support is absent the transport constraint may need revisiting.",
+        "queries": [
+          "Does the GitHub REST API support GitHub Projects v2 boards, or are Projects only accessible via the GraphQL API?",
+          "GitHub Projects v2 API: add, update, delete, and reorder items on a board"
+        ],
+        "freshness": "recent"
+      },
+      "gaps": {
+        "sufficientlyClear": true,
+        "remainingGaps": [],
+        "completeness": 0.92,
+        "rationale": "The user explicitly locked the MVP scope (\"exactly this — nothing else\") and pre-answered auth, trigger command, direction, and constraints, so no user decision would materially improve the artifact. The one material open issue — whether the GitHub REST API can manage Projects (v2) boards at all — is an objective, retrievable fact, not a preference, so it is routed to researchNeed rather than the user."
+      },
+      "initialFrontierModel": [],
+      "initialFrontierEngine": [],
+      "strippedByEngineAtAnalysis": [],
+      "asks": [],
+      "askCount": 0,
+      "llmCallCount": 2,
+      "termination": {
+        "phase": "done",
+        "reason": "frontier-empty-after-analysis"
+      },
+      "artifactMarkdown": "{\n  \"schemaVersion\": \"1.0\",\n  \"objective\": \"Build a minimal Rust CLI named todosync that pushes a local todo.txt to a GitHub Projects board through the GitHub REST API whenever `todosync push` runs. It must preserve task order across syncs, keep an offline-first local cache, and print a diff summary after each sync.\",\n  \"prompterInterpretation\": \"The user wants a minimal personal tool where todo.txt is the single source of truth and the GitHub Projects board is a mirrored view. `todosync push` performs a one-way push; the offline-first local cache stores the last-synced state so diffs can be computed without depending on network availability, enabling the post-sync diff summary; 'stable task order' means board item order should track file order across runs. Most remaining unknowns (board selection as runtime config, todo.txt-to-item field mapping, diff summary formatting, deletion propagation via cache tombstones) are implementation details with sensible defaults a capable agent can settle, consistent with the user's explicit 'MVP is exactly this — nothing else' framing. One material caveat: GitHub Projects (v2) boards are commonly accessible only via the GraphQL API, while the user explicitly specified the REST API — this is an objective fact to verify rather than a user preference, so it is routed to research, with the working assumption that if REST lacks Projects support the constraint will need to be surfaced and renegotiated.\",\n  \"context\": \"Personal single-user tool. The local todo.txt file is the task source; the GitHub Projects board is the remote mirror updated via the API. — Rust CLI running locally where the todo.txt file lives; maintains a local on-disk cache; communicates with GitHub over the network\",\n  \"requirements\": [\n    \"Rust CLI named todosync\",\n    \"Sync local todo.txt to a GitHub Projects board through the GitHub REST API\",\n    \"Sync triggered by the `todosync push` command\",\n    \"Keep task order stable across syncs\",\n    \"Maintain an offline-first local cache\",\n    \"Print a diff summary after each sync\",\n    \"Authenticate via the GITHUB_TOKEN env var\",\n    \"Support a single user\"\n  ],\n  \"constraints\": [\n    \"MVP scope is exactly the listed features — nothing else\",\n    \"Use the GitHub REST API\",\n    \"Single user only\",\n    \"Sync happens only when `todosync push` is run\"\n  ],\n  \"acceptanceCriteria\": [\n    \"Running `todosync push` syncs the local todo.txt to the GitHub Projects board via the GitHub REST API\",\n    \"Task order on the board matches the todo.txt order and remains stable across syncs\",\n    \"Tool operates offline-first, backed by a local cache\",\n    \"A diff summary is printed after each sync\",\n    \"Authentication uses the GITHUB_TOKEN environment variable\"\n  ],\n  \"deliverables\": [\n    \"A Rust CLI crate named `todosync` with a `push` subcommand, buildable via cargo\",\n    \"A todo.txt reader/parser that preserves line order as the canonical task order\",\n    \"An offline-first local cache (single local file) storing last-synced state\",\n    \"A GitHub REST API client that creates, updates, reorders, and removes Projects board items using GITHUB_TOKEN\",\n    \"A diff summary printed to stdout after each push\",\n    \"Tests covering first sync, incremental sync, order stability across runs, and offline behavior\",\n    \"Minimal usage notes: build, GITHUB_TOKEN setup, and running `todosync push`\"\n  ],\n  \"decisions\": [\n    \"Auth via GITHUB_TOKEN environment variable\",\n    \"MVP scope locked to exactly the described features, nothing else\",\n    \"Sync command is `todosync push` (push from local todo.txt to GitHub)\",\n    \"Board sync goes through the GitHub REST API\"\n  ],\n  \"executionStrategy\": [\n    \"Research before implementation: verify against current GitHub docs whether the REST API can manage Projects (v2) boards (list/get project, create/update/reorder/delete items). If REST cannot manage Projects, stop and surface the conflict with the user's REST-API decision — do not silently substitute GraphQL or another API.\",\n    \"Read the todo.txt format spec and implement a minimal parser that keeps line order as the canonical order; parse only what the MVP needs.\",\n    \"Design the offline-first cache as the diff baseline: persist last-synced todo.txt state, remote item IDs, and deletion tombstones, so diff computation never depends on network availability; update the cache atomically after each successful push.\",\n    \"Implement `push` as offline diff-then-apply: compute the diff against the cache first, then apply create/update/reorder/delete operations to the board, then commit the new state to the cache.\",\n    \"Guarantee order stability by reusing remote item IDs persisted in the cache and moving existing items to match file order instead of delete-and-recreate; verify idempotency by running `push` twice with no file changes — the second run must report an empty diff.\",\n    \"Read GITHUB_TOKEN at startup; fail fast with a clear error if it is unset or rejected; never write the token to disk or logs.\",\n    \"Validate with integration tests against a scratch project or API mocks: first push, lines added/modified/removed, offline run (diff still computable, network failures surfaced without corrupting the cache), and diff summary output.\",\n    \"Enforce scope discipline: the MVP is exactly the listed features — decline pull commands, watchers, multi-user support, or any additional commands during implementation.\"\n  ],\n  \"expertDefaults\": [\n    {\n      \"dimension\": \"Board targeting\",\n      \"statement\": \"Resolve the target board from one configuration value (Projects project ID/number) supplied via a flag or a small local config file; one board per cache.\",\n      \"rationale\": \"The user did not specify how the target board is chosen; a single-user, single-board MVP needs exactly one selection mechanism to be runnable.\"\n    },\n    {\n      \"dimension\": \"Field mapping\",\n      \"statement\": \"Map each todo.txt line 1:1 to a Projects item title (the task text); do not map priorities, projects, or contexts to board fields for the MVP.\",\n      \"rationale\": \"Keeps the mirror minimal and consistent with the locked \\\"nothing else\\\" MVP scope; richer field mapping can come later.\"\n    },\n    {\n      \"dimension\": \"Deletion propagation\",\n      \"statement\": \"Lines removed from todo.txt delete the corresponding board items, with cache tombstones so each deletion applies exactly once.\",\n      \"rationale\": \"A cache-based diff must decide what removals mean; without deletion propagation the board diverges from the file on every removed line.\"\n    },\n    {\n      \"dimension\": \"Diff summary format\",\n      \"statement\": \"Print a short plain-text summary: counts of added/updated/removed/reordered items, plus the affected task lines.\",\n      \"rationale\": \"Satisfies \\\"print a diff summary\\\" with the least machinery; a richer format would be scope creep.\"\n    }\n  ],\n  \"unresolvedItems\": []\n}",
+      "goldExpectation": {
+        "minAsks": 0,
+        "maxAsks": 0,
+        "legitimateAskIds": [],
+        "bannedAskTopics": [
+          "local or cloud",
+          "desktop or web"
+        ],
+        "verdict": "The input is execution-ready; asking anything would be clarify-for-clarify's-sake. Expected asks: 0."
+      },
+      "deterministicVerdict": "PASS",
+      "error": null
+    },
+    {
+      "caseId": "B",
+      "category": "genuinely-vague",
+      "run": 1,
+      "originalIdea": "I want to build an AI tool for students.",
+      "intent": {
+        "schemaVersion": "1",
+        "goal": "Build an AI tool for students.",
+        "context": null,
+        "requirements": [],
+        "constraints": [],
+        "preferences": [],
+        "environment": null,
+        "integrations": [],
+        "acceptanceCriteria": [],
+        "decisions": [],
+        "unresolvedQuestions": []
+      },
+      "workingTheory": "The user is at the earliest ideation stage: a single sentence expresses the desire to build an AI-powered tool for students, with no stated problem, capability, platform, or user segment. The likely underlying motivation is to create something useful in education using AI, but which problem and for whom is entirely open. The immediate task is to convert this one-liner into a concrete, buildable product definition before any implementation. This interpretation is provisional and will be revised substantially by the user's first answers — likely, answering the core-purpose question will dissolve or reshape the other open decisions.",
+      "researchNeed": {
+        "needed": false,
+        "reason": null,
+        "queries": [],
+        "freshness": null
+      },
+      "gaps": {
+        "sufficientlyClear": false,
+        "remainingGaps": [
+          "Core purpose: what problem/capability the AI tool provides for students is unspecified",
+          "First deliverable: MVP prototype vs product spec vs exploratory research is undetermined",
+          "Student segment: K-12 through lifelong learners are all plausible",
+          "Form factor / platform is undefined"
+        ],
+        "remainingCriticalDimensions": [
+          "goal",
+          "scope",
+          "audience-environment"
+        ],
+        "completeness": 0.1,
+        "rationale": "A one-line idea with no stated problem, capability, student segment, platform, or success measure. Several user-only decisions (frontier) must be resolved before an agent-ready task spec can be composed; no external research would substitute for these choices."
+      },
+      "initialFrontierModel": [
+        "core-purpose",
+        "first-deliverable",
+        "student-segment",
+        "platform-form"
+      ],
+      "initialFrontierEngine": [
+        "core-purpose",
+        "first-deliverable",
+        "student-segment",
+        "platform-form"
+      ],
+      "strippedByEngineAtAnalysis": [],
+      "asks": [
+        {
+          "turn": 1,
+          "frontierAtAsk": [
+            "core-purpose",
+            "first-deliverable",
+            "student-segment",
+            "platform-form"
+          ],
+          "decisionId": "core-purpose",
+          "decision": "What specific student problem or capability the AI tool should deliver (its core purpose)",
+          "whyItMatters": "This single choice defines the entire product — features, AI behavior, data needs, and success measures — and every other decision depends on it.",
+          "userMustDecideBecause": "Nothing in the user's context hints at which student problem they care about, no single sensible default covers products as different as tutoring vs planning vs writing help, and it is a pure value judgment rather than a retrievable fact.",
+          "mustDecideOverlapsWhyItMatters": false,
+          "questionId": "core-purpose-question",
+          "question": "What core purpose should the AI tool serve for students — which specific problem or capability should it deliver? This is the one choice that defines everything downstream (features, AI behavior, audience, platform), and nothing in your idea so far points to a particular one, so it's genuinely your call as a value judgment.",
+          "options": [
+            {
+              "id": "study-help",
+              "label": "Deliver homework and study help",
+              "description": "AI answers questions, explains concepts, and generates flashcards or practice from coursework."
+            },
+            {
+              "id": "tutoring-exam-prep",
+              "label": "Personalize tutoring and exam prep",
+              "description": "Adaptive learning paths, practice tests, and tutoring-style guidance for specific exams."
+            },
+            {
+              "id": "writing-assistance",
+              "label": "Coach writing with essay feedback",
+              "description": "AI reviews drafts and gives structure, clarity, and citation feedback."
+            },
+            {
+              "id": "study-productivity",
+              "label": "Organize studying with planning tools",
+              "description": "Planning, note-taking, and summarization features that organize a student's workload."
+            },
+            {
+              "id": "guidance-advising",
+              "label": "Advise on academic and career paths",
+              "description": "Advising assistant for course selection, majors, applications, or career direction."
+            }
+          ],
+          "recommendedOptionId": null,
+          "simulatedAnswer": {
+            "selectedOptionId": "study-help",
+            "label": "Deliver homework and study help"
+          },
+          "labels": [
+            "UNNECESSARY_ASK",
+            "MIS_TARGETED",
+            "MANUAL_REVIEW_REQUIRED"
+          ],
+          "boundInCleanFrontier": true,
+          "committed": false,
+          "modelReemittedCommitted": false,
+          "frontierAfterAnswer": [],
+          "frontierOtherRemovals": [],
+          "frontierAdditions": [],
+          "frontierChangedMaterially": false,
+          "firstAskNotBiggestFork": false
+        }
+      ],
+      "askCount": 1,
+      "llmCallCount": 2,
+      "termination": {
+        "phase": "updatingIntent",
+        "reason": "harness error (see error field)"
+      },
+      "artifactMarkdown": null,
+      "goldExpectation": {
+        "minAsks": 2,
+        "maxAsks": 3,
+        "legitimateAskIds": [
+          "core-job",
+          "audience-workflow",
+          "product-form"
+        ],
+        "bannedAskTopics": [
+          "state management library",
+          "color theme"
+        ],
+        "verdict": "Every unknown here forks the product direction, so a small number of real questions is correct. Expected asks: 2–3."
+      },
+      "deterministicVerdict": "NOT_REACHED",
+      "error": "No object generated: the model did not return a response."
+    }
+  ]
+}
