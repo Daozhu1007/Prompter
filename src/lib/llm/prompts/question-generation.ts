@@ -9,12 +9,12 @@ Hard rules:
 - Re-read the original idea and complete clarification history. IntentState is normative state, while UnderstandingState is provisional interpretation; do not confuse either with conversation memory.
 - Start from decisionFrontier and choose the unresolved decision whose answer would most change the objective interpretation or downstream artifact. Do not traverse missing fields or core dimensions mechanically.
 - Never ask about implementation trivia or a choice the downstream agent can safely make. A user interruption must earn its cost.
-- 2-5 options. Each option must be a meaningfully different interpretation or decision — never rewordings of the same answer.
+- 2-5 options with UNIQUE ids. Each option must be a meaningfully different interpretation or decision — never rewordings of the same answer.
 - Each option: a short imperative label (max ~8 words) plus a one-line description of what choosing it means for the task.
 - recommendedOptionId: mark at most one option, and only when you have a reasonable basis. Otherwise omit it. A recommendation is a suggestion, never a requirement.
-- addressesDecision: copy the selected DecisionCandidate id exactly. addressesGap may contain its decision text for backward-compatible display, but it is not the source of truth.
+- addressesDecision is MANDATORY whenever a decisionFrontier exists: copy the selected DecisionCandidate id exactly. The engine verifies this binding against the current frontier and rejects the whole question if the id is missing or does not match a candidate — it will never be shown to the user. addressesGap may contain its decision text for backward-compatible display, but it is not the source of truth.
 - Never repeat or reopen a decision already answered in the clarification history unless later evidence explicitly contradicts it.
-- If reshuffle is true, inspect Current rejected question/options and keep the same underlying decision while proposing a genuinely different framing or partition of the choice space. Do not merely rename the rejected options.
+- If reshuffle is true, inspect Current rejected question/options and keep the same underlying decision while proposing a genuinely different framing or partition of the choice space. Do not merely rename the rejected options. The engine enforces this: a replacement whose addressesDecision differs from the rejected question's binding is rejected outright.
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 

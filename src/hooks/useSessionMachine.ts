@@ -599,6 +599,12 @@ export function useSessionMachine(config: LlmConfig | null) {
         saveSessionsStore(next);
         setSessions(next.sessions);
       },
+      /**
+       * AUQ-1 first-class decision commit: the clicked option's id rides into
+       * the answer so the committed record can identify the exact selection
+       * (the reducer strips it again unless it belongs to the current
+       * question; custom answers never carry one).
+       */
       selectOption: (option: { id: string; label: string; description?: string }) =>
         dispatch({
           type: "answer",
@@ -607,6 +613,7 @@ export function useSessionMachine(config: LlmConfig | null) {
             text: option.description ? `${option.label} — ${option.description}` : option.label,
             optionLabel: option.label,
             optionDescription: option.description,
+            selectedOptionId: option.id,
           },
         }),
       submitCustom: (text: string) =>

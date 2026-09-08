@@ -53,6 +53,9 @@ function makeQuestion(id: string, label: string): ClarificationQuestion {
       { id: `${id}-b`, label: `Other (${id})`, description: "Second direction." },
     ],
     recommendedOptionId: `${id}-a`,
+    // AUQ-1: questions must bind a frontier decision — this fixture's
+    // understanding always keeps the single d1 candidate in the frontier.
+    addressesDecision: "d1",
   };
 }
 

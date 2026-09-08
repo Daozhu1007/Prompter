@@ -470,6 +470,13 @@ export const userAnswerSchema = z.object({
   text: z.string(),
   optionLabel: z.string().optional(),
   optionDescription: z.string().optional(),
+  /**
+   * AUQ-1 first-class decision commit: the exact option id the user clicked,
+   * preserved from the answered question's options. Present only when
+   * kind === "option"; the engine strips unverifiable ids at the `answer`
+   * gate and NEVER fabricates one for a custom answer.
+   */
+  selectedOptionId: z.string().optional(),
 });
 
 export type UserAnswer = z.infer<typeof userAnswerSchema>;
@@ -479,9 +486,56 @@ export const answerRecordSchema = z.object({
   questionText: z.string(),
   answer: userAnswerSchema,
   answeredAt: z.string(),
+  /**
+   * AUQ-1 first-class decision commit — machine-owned binding written by the
+   * engine at the same updateOk that commits the answer. Additive and optional
+   * so pre-AUQ-1 records (and sessions) load unchanged; `committedDecisions`
+   * simply skips records without them. The LLM never supplies these fields:
+   * the update result carries only intent/understanding/gaps.
+   */
+  commitId: z.string().optional(),
+  decisionId: z.string().optional(),
+  decisionText: z.string().optional(),
 });
 
 export type AnswerRecord = z.infer<typeof answerRecordSchema>;
+
+/**
+ * AUQ-1 read model: one committed decision, projected from the history
+ * transcript (never stored separately — history remains the single
+ * transcript). Machine-queryable answers to: which decision was resolved, by
+ * which user answer, which option was selected, and which question produced
+ * it. Records without a decision binding (pre-AUQ-1, or legacy questions
+ * without a frontier target) are not commits and are skipped.
+ */
+export const decisionCommitSchema = z.object({
+  commitId: z.string(),
+  decisionId: z.string(),
+  decisionText: z.string().optional(),
+  questionId: z.string(),
+  questionText: z.string(),
+  answer: userAnswerSchema,
+  committedAt: z.string(),
+});
+
+export type DecisionCommit = z.infer<typeof decisionCommitSchema>;
+
+export function committedDecisions(history: ReadonlyArray<AnswerRecord>): DecisionCommit[] {
+  const commits: DecisionCommit[] = [];
+  for (const record of history) {
+    if (!record.commitId || !record.decisionId) continue;
+    commits.push({
+      commitId: record.commitId,
+      decisionId: record.decisionId,
+      ...(record.decisionText ? { decisionText: record.decisionText } : {}),
+      questionId: record.questionId,
+      questionText: record.questionText,
+      answer: record.answer,
+      committedAt: record.answeredAt,
+    });
+  }
+  return commits;
+}
 
 /**
  * Reversible clarification (v0.7.3): a deterministic per-turn snapshot of the

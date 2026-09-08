@@ -8,6 +8,7 @@ import {
 import { emptySession } from "../types";
 import type {
   AgentReadyArtifact,
+  AnswerRecord,
   ClarificationCheckpoint,
   ClarificationQuestion,
   GapAssessment,
@@ -308,6 +309,80 @@ function makeError(
   };
 }
 
+function newCommitId(): string {
+  try {
+    if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  } catch {
+    // Fall through to the manual id below.
+  }
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * AUQ-1 QUESTION → DECISION BINDING (runtime guarantee, not a prompt wish).
+ * A generated question is shown to the user only when it passes every rule:
+ *
+ * 1. Structure — 2–5 options with UNIQUE ids (duplicate ids would make
+ *    `selectedOptionId` ambiguous).
+ * 2. Binding — while a non-empty decision frontier exists, the question MUST
+ *    name exactly one frontier candidate in `addressesDecision`. A missing or
+ *    nonexistent target never reaches the UI: the caller turns the problem
+ *    into the same retryable invalid-question error as a broken shape.
+ * 3. Reshuffle identity — when regenerating alternatives for a question that
+ *    had a binding, the replacement MUST target the SAME decision. Wording,
+ *    options, recommendations and descriptions may all change; the target
+ *    may not. (An unbound legacy question only frees rule 3 — rule 2 still
+ *    requires the replacement itself to bind.)
+ */
+export function questionBindingProblem(
+  question: ClarificationQuestion | null,
+  context: {
+    understanding: UnderstandingState | null;
+    /** The question being replaced, when this entry regenerates alternatives. */
+    reshufflingFrom: ClarificationQuestion | null;
+  },
+): string | null {
+  if (!question) return "no question was returned";
+  if (question.options.length < 2 || question.options.length > 5) {
+    return `expected 2-5 options, got ${question.options.length}`;
+  }
+  if (new Set(question.options.map((option) => option.id)).size !== question.options.length) {
+    return "duplicate option ids";
+  }
+  const frontier = context.understanding?.decisionFrontier ?? [];
+  if (frontier.length > 0) {
+    if (!question.addressesDecision) return "no addressesDecision binding";
+    if (!frontier.some((candidate) => candidate.id === question.addressesDecision)) {
+      return `addressesDecision "${question.addressesDecision}" is not in the current decision frontier`;
+    }
+  }
+  const previousTarget = context.reshufflingFrom?.addressesDecision;
+  if (previousTarget != null && question.addressesDecision !== previousTarget) {
+    return `reshuffle changed the decision target from "${previousTarget}" to "${question.addressesDecision}"`;
+  }
+  return null;
+}
+
+/**
+ * AUQ-1 OPTION IDENTITY: the clicked option id is preserved only when it
+ * verifiably belongs to the question being answered. A custom answer never
+ * carries one, and a foreign id is stripped rather than remapped — free text
+ * is never forced onto a preset option.
+ */
+export function sanitizeUserAnswerForQuestion(
+  answer: UserAnswer,
+  question: ClarificationQuestion,
+): UserAnswer {
+  const { selectedOptionId } = answer;
+  if (selectedOptionId === undefined) return answer;
+  const verified =
+    answer.kind === "option" &&
+    question.options.some((option) => option.id === selectedOptionId);
+  if (verified) return answer;
+  const { selectedOptionId: _discarded, ...rest } = answer;
+  return rest;
+}
+
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
     case "rehydrate":
@@ -392,9 +467,14 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 
     case "questionOk": {
       if (state.phase !== "questionGenerating") return state;
-      const q = action.question;
-      // Never render a broken question UI (§31): reject structurally invalid ones.
-      if (!q || q.options.length < 2 || q.options.length > 5) {
+      // AUQ-1: an unbound, drift-targeting, or structurally broken question is
+      // never rendered — it becomes the same retryable invalid-question error,
+      // so the model regenerates instead of the user answering garbage.
+      const problem = questionBindingProblem(action.question, {
+        understanding: state.understanding,
+        reshufflingFrom: state.currentQuestion,
+      });
+      if (problem) {
         return {
           ...state,
           phase: "error",
@@ -402,17 +482,21 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
             operation: "generateQuestion",
             phaseToRetry: "questionGenerating",
             code: "invalid_question",
-            message: "The model returned an invalid clarification question.",
+            message: `The model returned an invalid clarification question (${problem}).`,
             retryable: true,
           },
         };
       }
-      return { ...state, currentQuestion: q, phase: "waitingForUser", error: null };
+      return { ...state, currentQuestion: action.question, phase: "waitingForUser", error: null };
     }
 
     case "answer": {
       if (state.phase !== "waitingForUser" || !state.currentQuestion) return state;
-      return enterAsync({ ...state, pendingAnswer: action.answer }, "updatingIntent");
+      // AUQ-1: the answer becomes PENDING information only — the commit is
+      // written by updateOk, so an LLM failure here can never leave the
+      // session believing the decision took effect.
+      const answer = sanitizeUserAnswerForQuestion(action.answer, state.currentQuestion);
+      return enterAsync({ ...state, pendingAnswer: answer }, "updatingIntent");
     }
 
     case "updateOk": {
@@ -425,11 +509,28 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       ) {
         return state;
       }
-      const record = {
+      // AUQ-1 FIRST-CLASS DECISION COMMIT — written HERE, by the engine, only
+      // because updateIntent succeeded. The LLM cannot supply or alter any of
+      // these fields (its result carries only intent/understanding/gaps):
+      // commitId identities this commit (a Back + replacement answer yields a
+      // NEW commitId for the same question), decisionId is the validated
+      // question binding, and decisionText snapshots the frontier candidate at
+      // commit time (omitted when no longer findable — never invented).
+      const decisionId = state.currentQuestion.addressesDecision;
+      const decisionText = decisionId
+        ? state.understanding?.decisionFrontier.find(
+            (candidate) => candidate.id === decisionId,
+          )?.decision
+        : undefined;
+      const record: AnswerRecord = {
         questionId: state.currentQuestion.id,
         questionText: state.currentQuestion.question,
         answer: state.pendingAnswer,
         answeredAt: new Date().toISOString(),
+        commitId: newCommitId(),
+        ...(decisionId
+          ? { decisionId, ...(decisionText ? { decisionText } : {}) }
+          : {}),
       };
       // v0.7.3 REVERSIBLE CLARIFICATION: before this answer's effects land,
       // snapshot the pre-answer semantic state as this turn's checkpoint. One

@@ -73,6 +73,9 @@ const question: ClarificationQuestion = {
     { id: "b", label: "Second direction", description: "The other option." },
   ],
   recommendedOptionId: "a",
+  // AUQ-1: questions must bind a frontier decision (d1 exists while the
+  // fixture understanding is in play; sessionOldWaiting nulls it afterwards).
+  addressesDecision: "d1",
 };
 
 function makeEvidence(query: string, provider: "exa" | "parallel", title: string): SearchEvidence {

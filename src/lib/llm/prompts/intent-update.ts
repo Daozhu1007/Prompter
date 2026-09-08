@@ -10,6 +10,7 @@ Input: the original idea, complete prior clarification history, current normativ
 Your job is to re-evaluate the whole body of evidence and produce a full replacement IntentState, UnderstandingState, and GapAssessment. This is not a field-level patch operation.
 
 Hard rules:
+- The current answer arrives as an engine-verified DECISION COMMIT: "Decision being resolved" names the exact frontier decision it answers, and for an option answer the selected option id is fixed by the engine. This is authoritative user evidence. Re-evaluate IntentState, UnderstandingState, and GapAssessment around it freely — but NEVER reassign which decision the answer resolves, NEVER swap or invent the selected option, and NEVER treat it as mere conversational text.
 - Treat the new answer as user evidence in the context of the exact question and options. Restate its meaning precisely; do not copy a short option label as a requirement.
 - Preserve previously established user intent unless later user evidence revises or contradicts it. When evidence conflicts, the newer explicit answer wins and stale intent/decisions must be corrected rather than accumulated.
 - IntentState remains strictly normative. Never write your working theory, source-derived claims, recommendations, or guesses into requirements, constraints, preferences, acceptance criteria, or decisions.
@@ -28,6 +29,21 @@ export function buildIntentUpdatePrompt(input: OperationPayload["updateIntent"])
           input.answer.optionDescription ? ` (${input.answer.optionDescription})` : ``
         }.`
       : `The user provided a free-form answer: "${input.answer.text}".`;
+
+  // AUQ-1 first-class decision commit: the engine owns the binding, so the
+  // model is told exactly which decision this answer resolves and which
+  // option was selected — it never has to guess from "The user selected …".
+  const decisionBlock = [
+    `Decision being resolved by this answer (engine-verified, authoritative):`,
+    input.question.addressesDecision
+      ? `- decision id: ${input.question.addressesDecision}${
+          input.question.addressesGap ? ` — "${input.question.addressesGap}"` : ``
+        }`
+      : `- decision id: (this question predates decision binding — resolve it in the context of the question text)`,
+    input.answer.kind === "option"
+      ? `- selected option: ${input.answer.selectedOptionId ?? "(unrecorded legacy answer)"} — "${input.answer.optionLabel ?? input.answer.text}" (fixed; the engine recorded this selection)`
+      : `- custom free-form answer (no option was selected; do not map it onto any preset option)`,
+  ].join("\n");
 
   return [
     `Original user idea (verbatim evidence):`,
@@ -53,6 +69,8 @@ export function buildIntentUpdatePrompt(input: OperationPayload["updateIntent"])
     ``,
     `Question that was asked:`,
     JSON.stringify(input.question, null, 2),
+    ``,
+    decisionBlock,
     ``,
     answer,
   ].join("\n");

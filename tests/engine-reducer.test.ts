@@ -48,6 +48,9 @@ const question: ClarificationQuestion = {
     { id: "b", label: "Search", description: "Find fast." },
   ],
   recommendedOptionId: "a",
+  // AUQ-1: valid whenever a frontier exists — every d1-bearing fixture in
+  // this file keeps "d1" as its frontier candidate.
+  addressesDecision: "d1",
 };
 
 const artifact: AgentReadyArtifact = {
