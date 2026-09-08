@@ -88,6 +88,14 @@ export const decisionCandidateSchema = z.object({
   id: z.string(),
   decision: z.string(),
   whyItMatters: z.string(),
+  /**
+   * AUQ-3 no-orphan-decisions contract: the reason this decision cannot be
+   * reasonably INFERRED from context, RETRIEVED via search/tool, or DEFERRED
+   * to the downstream agent — i.e. why the user personally must decide it.
+   * Optional (additive): a model that never emits it keeps working exactly as
+   * before; the prompts require it for every candidate.
+   */
+  userMustDecideBecause: z.string().optional(),
   competingDirections: z.array(z.string()).min(2).max(5),
 });
 
@@ -105,6 +113,7 @@ export const wireDecisionCandidateSchema = z.object({
   id: z.string().min(1),
   decision: z.string().min(1),
   whyItMatters: z.string().min(1),
+  userMustDecideBecause: z.string().min(1).nullish(),
   competingDirections: z.array(z.string().min(1)).min(2).max(5),
 });
 
@@ -120,6 +129,9 @@ export function normalizeDecisionCandidate(
     id: raw.id.trim(),
     decision: raw.decision.trim(),
     whyItMatters: raw.whyItMatters.trim(),
+    userMustDecideBecause: raw.userMustDecideBecause?.trim()
+      ? raw.userMustDecideBecause.trim()
+      : undefined,
     competingDirections: raw.competingDirections.map((direction) => direction.trim()),
   };
 }

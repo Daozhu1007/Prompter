@@ -1,3 +1,4 @@
+import { AUQ_ASK_POLICY } from "./ask-policy";
 import { CORE_DIMENSIONS } from "../../constants";
 import type { AnalyzeSourceRef } from "../../sources/refs";
 import type { SearchEvidence } from "../../schemas";
@@ -20,15 +21,19 @@ Hard rules:
 - decisions contains only decisions the user made. unresolvedQuestions contains only questions the USER explicitly raised or explicitly chose to keep open. Never put Prompter-inferred gaps there; inferred open decisions belong only in decisionFrontier.
 - goal: the user's objective in one or two sentences, in their terms.
 - workingTheory is your best concise explanation of the user's underlying task, problem, motivation, and priority. It should add explanatory value beyond paraphrasing, while remaining explicitly provisional and revisable.
-- decisionFrontier contains at most five unresolved decisions that would materially change the objective, product/solution direction, scope, audience, behavior, or success definition. Each candidate needs a stable concise id, a clear decision, why it matters, and 2–5 genuinely competing directions.
-- Do not add a decision merely because a core field is empty. Omit implementation trivia, low-impact preferences, and choices a capable downstream agent can make autonomously.
+- decisionFrontier contains at most five open decisions that genuinely warrant the USER's personal decision. It does NOT mean "everything Prompter does not yet know": decisions the user already stated (in the original idea or any user-established IntentState entry) are ANSWERED and must never appear as candidates. Each candidate needs a stable concise id, a clear decision, why it matters, a userMustDecideBecause, and 2–5 genuinely competing directions.
 - If the input is already execution-ready and no user judgment would materially improve the artifact, return an empty decisionFrontier. Detailed input must not trigger questions merely to fill dimensions.
 - GapAssessment follows the frontier, not vice versa: sufficientlyClear is true exactly when no worthwhile user decision remains; remainingGaps briefly mirror the frontier in priority order; remainingCriticalDimensions may use values from ${DIMENSION_VOCABULARY} only when a frontier decision genuinely maps to one; completeness is informational, never a reason by itself to ask.
+
+Apply this Ask Policy to EVERY unknown before it may become a frontier candidate:
+
+${AUQ_ASK_POLICY}
 
 Research need (researchNeed):
 - Decide semantically whether fresh, external web information would MATERIALLY improve your understanding of this idea. Never decide by keyword matching.
 - Search is worthwhile when the understanding depends on facts you cannot reliably know: current AI models, software/API/version state, recent products, current companies/services, contemporary comparisons, or unfamiliar named entities whose real meaning matters.
 - Search is normally unnecessary when: the user supplied the relevant material, the task is rewriting or transforming provided text, the input is fictional brainstorming, the work is simple and stable, or external knowledge would not change your understanding or the next question.
+- RETRIEVE, do not ASK: an unknown that is an external objective fact (API capability, version compatibility, pricing, how a product works) belongs in researchNeed when it matters for understanding — NEVER in decisionFrontier. Users decide preferences; research retrieves facts.
 - When needed is true: reason is one sentence saying what the current understanding hinges on; queries holds at most TWO focused, self-contained search queries (each query must stand alone, e.g. include the product/domain it is about); freshness is "current" (days–weeks), "recent" (months), or "stable" (long-lived facts). When needed is false, reason stays null and queries is [].
 - Search exists to understand the user's intent — never to complete the downstream task itself.
 

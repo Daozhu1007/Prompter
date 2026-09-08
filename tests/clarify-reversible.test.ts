@@ -44,7 +44,7 @@ const gapsOpen2: GapAssessment = {
 
 const gapsClear: GapAssessment = { sufficientlyClear: true, remainingGaps: [] };
 
-function makeQuestion(id: string, label: string): ClarificationQuestion {
+function makeQuestion(id: string, label: string, decisionId = "d1"): ClarificationQuestion {
   return {
     id,
     question: `Question ${id}?`,
@@ -53,9 +53,11 @@ function makeQuestion(id: string, label: string): ClarificationQuestion {
       { id: `${id}-b`, label: `Other (${id})`, description: "Second direction." },
     ],
     recommendedOptionId: `${id}-a`,
-    // AUQ-1: questions must bind a frontier decision — this fixture's
-    // understanding always keeps the single d1 candidate in the frontier.
-    addressesDecision: "d1",
+    // AUQ-1: questions must bind a frontier decision. AUQ-3: each scripted
+    // update resolves the answered candidate and contributes the NEXT fresh
+    // candidate (a re-emitted id is engine-stripped), so each question binds
+    // its own decision id.
+    addressesDecision: decisionId,
   };
 }
 
@@ -67,6 +69,32 @@ const understanding: UnderstandingState = {
       decision: "Which direction?",
       whyItMatters: "It changes the outcome.",
       competingDirections: ["A", "B"],
+    },
+  ],
+};
+
+// AUQ-3 no-re-ask: an updateOk that should keep the loop asking contributes a
+// FRESH open decision for the next question to bind.
+const understanding2: UnderstandingState = {
+  workingTheory: "The first decision resolved; a second opens.",
+  decisionFrontier: [
+    {
+      id: "d2",
+      decision: "Which platform?",
+      whyItMatters: "It forks the build.",
+      competingDirections: ["Web", "Desktop"],
+    },
+  ],
+};
+
+const understanding3: UnderstandingState = {
+  workingTheory: "Two decisions resolved; a third opens.",
+  decisionFrontier: [
+    {
+      id: "d3",
+      decision: "Which sync model?",
+      whyItMatters: "It decides the data layer.",
+      competingDirections: ["Realtime", "Manual"],
     },
   ],
 };
@@ -106,8 +134,14 @@ function sessionOnSecondQuestion(): {
   const answer1 = optionAnswer("q1-a", "Organize");
   state = run(state, [
     { type: "answer", answer: answer1 },
-    { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2, cap: 12 },
-    { type: "questionOk", question: makeQuestion("q2", "Search") },
+    {
+      type: "updateOk",
+      intent: { ...emptyIntent(), goal: "Organize things" } as never,
+      understanding: understanding2,
+      gaps: gapsOpen2,
+      cap: 12,
+    },
+    { type: "questionOk", question: makeQuestion("q2", "Search", "d2") },
   ]);
   return { state, intentBeforeAnswer, understandingBeforeAnswer, gapsBeforeAnswer, question1, answer1 };
 }
@@ -175,11 +209,21 @@ describe("back — revision invalidates the future", () => {
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
       { type: "answer", answer: optionAnswer("q1-a", "Organize") },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2 },
-      { type: "questionOk", question: makeQuestion("q2", "Search") },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Organize things" } as never,
+        understanding: understanding2,
+        gaps: gapsOpen2,
+      },
+      { type: "questionOk", question: makeQuestion("q2", "Search", "d2") },
       { type: "answer", answer: optionAnswer("q2-a", "Search") }, // the wrong answer
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Search things" } as never, gaps: gapsOpen },
-      { type: "questionOk", question: makeQuestion("q3", "Wrong downstream question") },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Search things" } as never,
+        understanding: understanding3,
+        gaps: gapsOpen,
+      },
+      { type: "questionOk", question: makeQuestion("q3", "Wrong downstream question", "d3") },
     ]);
     expect(state.history).toHaveLength(2);
     expect(state.currentQuestion?.id).toBe("q3");
@@ -200,6 +244,7 @@ describe("back — revision invalidates the future", () => {
       {
         type: "updateOk",
         intent: { ...emptyIntent(), goal: "Search things, revised" } as never,
+        understanding: understanding3,
         gaps: gapsOpen,
       },
     ]);
@@ -210,7 +255,7 @@ describe("back — revision invalidates the future", () => {
     expect(state.currentQuestion).toBeNull(); // old q3 never survives
     expect(state.checkpoints).toHaveLength(2); // lockstep with history
 
-    state = run(state, [{ type: "questionOk", question: makeQuestion("q3-fresh", "Fresh downstream") }]);
+    state = run(state, [{ type: "questionOk", question: makeQuestion("q3-fresh", "Fresh downstream", "d3") }]);
     expect(state.currentQuestion?.id).toBe("q3-fresh");
   });
 
@@ -219,8 +264,13 @@ describe("back — revision invalidates the future", () => {
     for (let cycle = 0; cycle < 3; cycle += 1) {
       state = run(state, [
         { type: "answer", answer: optionAnswer("q2-a", `Search v${cycle}`) },
-        { type: "updateOk", intent: { ...emptyIntent(), goal: `Search v${cycle}` } as never, gaps: gapsOpen2 },
-        { type: "questionOk", question: makeQuestion("q3", "Next?") },
+        {
+          type: "updateOk",
+          intent: { ...emptyIntent(), goal: `Search v${cycle}` } as never,
+          understanding: understanding3,
+          gaps: gapsOpen2,
+        },
+        { type: "questionOk", question: makeQuestion("q3", "Next?", "d3") },
       ]);
       expect(state.history).toHaveLength(2);
       expect(state.checkpoints).toHaveLength(2);
@@ -240,11 +290,21 @@ describe("back — revision invalidates the future", () => {
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
       { type: "answer", answer: optionAnswer("q1-a", "Organize") },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2 },
-      { type: "questionOk", question: makeQuestion("q2", "Search") },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Organize things" } as never,
+        understanding: understanding2,
+        gaps: gapsOpen2,
+      },
+      { type: "questionOk", question: makeQuestion("q2", "Search", "d2") },
       { type: "answer", answer: optionAnswer("q2-a", "Search") },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Search things" } as never, gaps: gapsOpen },
-      { type: "questionOk", question: makeQuestion("q3", "Third?") },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Search things" } as never,
+        understanding: understanding3,
+        gaps: gapsOpen,
+      },
+      { type: "questionOk", question: makeQuestion("q3", "Third?", "d3") },
     ]);
 
     state = run(state, [{ type: "back" }]);
@@ -259,12 +319,17 @@ describe("back — revision invalidates the future", () => {
     // Revising the FIRST answer rebuilds exactly one checkpoint for the turn.
     state = run(state, [
       { type: "answer", answer: optionAnswer("q1-a", "Organize-revised") },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize, revised" } as never, gaps: gapsOpen2 },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Organize, revised" } as never,
+        understanding: understanding2,
+        gaps: gapsOpen2,
+      },
     ]);
     expect(state.phase).toBe("questionGenerating");
     expect(state.history.map((record) => record.questionId)).toEqual(["q1"]);
     expect(state.checkpoints).toHaveLength(1);
-    state = run(state, [{ type: "questionOk", question: makeQuestion("q2-rebuilt", "Search again") }]);
+    state = run(state, [{ type: "questionOk", question: makeQuestion("q2-rebuilt", "Search again", "d2") }]);
     state = run(state, [{ type: "back" }]);
     expect(state.currentQuestion?.id).toBe("q1");
     expect(state.revisingAnswer?.optionLabel).toBe("Organize-revised");
@@ -278,8 +343,13 @@ describe("back — revision invalidates the future", () => {
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
       { type: "answer", answer: { kind: "custom", text: "A long free-form answer" } },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Custom goal" } as never, gaps: gapsOpen2 },
-      { type: "questionOk", question: makeQuestion("q2", "Search") },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Custom goal" } as never,
+        understanding: understanding2,
+        gaps: gapsOpen2,
+      },
+      { type: "questionOk", question: makeQuestion("q2", "Search", "d2") },
     ]);
 
     state = run(state, [{ type: "back" }]);
@@ -322,7 +392,12 @@ describe("back — revision invalidates the future", () => {
 
     state = run(state, [
       { type: "retry" },
-      { type: "updateOk", intent: { ...emptyIntent(), goal: "Recovered" } as never, gaps: gapsOpen2 },
+      {
+        type: "updateOk",
+        intent: { ...emptyIntent(), goal: "Recovered" } as never,
+        understanding: understanding2,
+        gaps: gapsOpen2,
+      },
     ]);
     expect(state.phase).toBe("questionGenerating");
     expect(state.history).toHaveLength(1); // the revision recorded exactly once
@@ -373,10 +448,13 @@ describe("back — cap and stall bookkeeping", () => {
   });
 
   it("the restored no-delta streak is the pre-answer one — abandoned rounds do not leak", () => {
-    // Round 1 produces no intent delta → streak 1 while asking Q2.
+    // Round 1 produces no intent delta → streak 1 while asking Q2. (No
+    // understanding fixture: the legacy gap path is where a round can be
+    // genuinely delta-free now — with a frontier, resolving the bound
+    // candidate always shrinks it and therefore always counts as a delta.)
     let state = run(emptySession(), [
       { type: "start", idea: "A vague idea" },
-      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, understanding, gaps: gapsOpen },
+      { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
       { type: "answer", answer: optionAnswer("q1-a", "Organize") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },

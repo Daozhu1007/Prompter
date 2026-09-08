@@ -579,11 +579,19 @@ describe("error handling & recovery (§33)", () => {
         { id: "d1", decision: "Which direction?", whyItMatters: "It changes the outcome.", competingDirections: ["A", "B"] },
       ],
     } as never;
+    // AUQ-3 no-re-ask: the scripted update resolves d1 and contributes a
+    // fresh candidate, so the loop legitimately keeps asking.
+    const nextUnderstanding = {
+      workingTheory: "The first decision resolved; a second opens.",
+      decisionFrontier: [
+        { id: "d2", decision: "Which platform?", whyItMatters: "It forks the build.", competingDirections: ["Web", "Desktop"] },
+      ],
+    } as never;
     let state = run(startedSession(), [
       { type: "analysisOk", intent, understanding, gaps: gapsOpen },
       { type: "questionOk", question },
       { type: "answer", answer: { kind: "option", text: "A — Categorize.", optionLabel: "A", selectedOptionId: "a" } },
-      { type: "updateOk", intent, understanding, gaps: gapsOpen, cap: 5 },
+      { type: "updateOk", intent, understanding: nextUnderstanding, gaps: gapsOpen, cap: 5 },
     ]);
     expect(state.phase).toBe("questionGenerating");
     expect(state.history).toHaveLength(1);

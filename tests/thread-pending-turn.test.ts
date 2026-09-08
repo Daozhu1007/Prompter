@@ -39,7 +39,7 @@ const A1_TEXT = "CRDT-based local-first store";
 const A2_TEXT = "Inline resolve UI on the doc";
 const A3_TEXT = "Web and desktop first";
 
-function makeQuestion(id: string, text: string): ClarificationQuestion {
+function makeQuestion(id: string, text: string, decisionId = "d1"): ClarificationQuestion {
   return {
     id,
     question: text,
@@ -48,15 +48,16 @@ function makeQuestion(id: string, text: string): ClarificationQuestion {
       { id: `${id}-b`, label: "Second direction", description: "The other option." },
     ],
     recommendedOptionId: `${id}-a`,
-    // AUQ-1: questions must bind a frontier decision — this fixture's
-    // understanding keeps the single d1 candidate in the frontier.
-    addressesDecision: "d1",
+    // AUQ-1: questions must bind a frontier decision. AUQ-3: each scripted
+    // update contributes the NEXT fresh candidate (a re-emitted id is
+    // engine-stripped), so each question binds its own decision id.
+    addressesDecision: decisionId,
   };
 }
 
-const question1 = makeQuestion("q1", Q1_TEXT);
-const question2 = makeQuestion("q2", Q2_TEXT);
-const question3 = makeQuestion("q3", Q3_TEXT);
+const question1 = makeQuestion("q1", Q1_TEXT, "d1");
+const question2 = makeQuestion("q2", Q2_TEXT, "d2");
+const question3 = makeQuestion("q3", Q3_TEXT, "d3");
 const answer1: UserAnswer = { kind: "option", text: A1_TEXT, optionLabel: "First direction", selectedOptionId: "q1-a" };
 const answer2: UserAnswer = { kind: "custom", text: A2_TEXT };
 const answer3: UserAnswer = { kind: "option", text: A3_TEXT, optionLabel: "First direction", selectedOptionId: "q3-a" };
@@ -69,6 +70,32 @@ const understanding: UnderstandingState = {
       decision: "Which direction?",
       whyItMatters: "It changes the outcome.",
       competingDirections: ["A", "B"],
+    },
+  ],
+};
+
+// AUQ-3 no-re-ask: an updateOk that should keep the loop asking contributes a
+// FRESH open decision for the next question to bind.
+const understanding2: UnderstandingState = {
+  workingTheory: "The first decision resolved; a second opens.",
+  decisionFrontier: [
+    {
+      id: "d2",
+      decision: "Which platform?",
+      whyItMatters: "It forks the build.",
+      competingDirections: ["Web", "Desktop"],
+    },
+  ],
+};
+
+const understanding3: UnderstandingState = {
+  workingTheory: "Two decisions resolved; a third opens.",
+  decisionFrontier: [
+    {
+      id: "d3",
+      decision: "Which sync model?",
+      whyItMatters: "It decides the data layer.",
+      competingDirections: ["Realtime", "Manual"],
     },
   ],
 };
@@ -123,6 +150,7 @@ function sessionWaitingOnThirdQuestion(): SessionState {
     {
       type: "updateOk",
       intent: { ...emptyIntent(), goal: "Sync engine" } as never,
+      understanding: understanding3,
       gaps: gapsOpen,
     },
     { type: "questionOk", question: question3 },
@@ -160,6 +188,7 @@ function sessionCommittedAskingNext(): SessionState {
     {
       type: "updateOk",
       intent: { ...emptyIntent(), goal: "Sync engine" } as never,
+      understanding: understanding2,
       gaps: gapsOpen,
     },
   ]);

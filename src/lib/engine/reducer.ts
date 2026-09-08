@@ -5,6 +5,7 @@ import {
   UNLIMITED_THERMAL_CEILING,
   type QuestionCap,
 } from "../constants";
+import { committedDecisions, emptyIntent } from "../schemas";
 import { emptySession } from "../types";
 import type {
   AgentReadyArtifact,
@@ -46,6 +47,12 @@ import type {
  * `researchStatus` guard makes every later path inert — a second-pass
  * analysis that still asks for research, retries, Back/revision, and
  * reloaded sessions never search again.
+ *
+ * AUQ-3 NO RE-ASK: a decision already committed through the question →
+ * answer → commit boundary is ANSWERED. Every frontier that lands
+ * (analysisOk / updateOk) is stripped of committed decisionIds before the
+ * ask/compile decision, so an answered decision can never re-enter the loop
+ * even when a model re-emits it (see stripCommittedFrontierCandidates).
  *
  * `attempt` increases every time the machine ENTERS an async phase, so the
  * effect layer can key side effects on `${phase}:${attempt}` without re-running
@@ -394,6 +401,47 @@ export function answerIntegrityProblem(
   return null;
 }
 
+/**
+ * AUQ-3 NO RE-ASK GUARD — already answered means never asked again.
+ *
+ * Decision identity is machine-verifiable (AUQ-1 bindings): every answered
+ * question produced a commit record carrying the frontier candidate id it
+ * resolved. When a freshly analyzed or recomputed frontier lands, the engine
+ * strips any candidate whose id is a committed decision — plus the decision
+ * the just-answered question resolved — so a model that re-emits an answered
+ * decision can never resurrect it into a new question. This is identity
+ * matching, never question-text similarity.
+ *
+ * Back/revision stays legitimate: truncation removes the commit record from
+ * the active history, so the next landing frontier no longer matches the
+ * restored candidate and the decision can be asked again. If later evidence
+ * genuinely reopens an answered decision without a Back, the model must
+ * express it as a NEW candidate id (prompt contract) — committed ids are
+ * permanently inert.
+ */
+export function collectCommittedDecisionIds(
+  history: ReadonlyArray<AnswerRecord>,
+  alsoResolved: string | null | undefined,
+): Set<string> {
+  const ids = new Set(committedDecisions(history).map((commit) => commit.decisionId));
+  if (alsoResolved) ids.add(alsoResolved);
+  return ids;
+}
+
+/** Returns the same understanding when nothing is stripped (no re-allocation). */
+export function stripCommittedFrontierCandidates(
+  understanding: UnderstandingState | null | undefined,
+  committedDecisionIds: ReadonlySet<string>,
+): UnderstandingState | null | undefined {
+  if (!understanding) return understanding;
+  const filtered = understanding.decisionFrontier.filter(
+    (candidate) => !committedDecisionIds.has(candidate.id),
+  );
+  return filtered.length === understanding.decisionFrontier.length
+    ? understanding
+    : { ...understanding, decisionFrontier: filtered };
+}
+
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
   switch (action.type) {
     case "rehydrate":
@@ -412,10 +460,18 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
 
     case "analysisOk": {
       if (state.phase !== "analyzing") return state;
+      // AUQ-3: the engine's accepted frontier never contains an
+      // already-committed decision — a re-emitted candidate is stripped here,
+      // before the ask/compile decision and before persistence.
+      const understanding =
+        stripCommittedFrontierCandidates(
+          action.understanding ?? state.understanding,
+          collectCommittedDecisionIds(state.history, null),
+        ) ?? null;
       const withIntent: SessionState = {
         ...state,
         intent: action.intent,
-        understanding: action.understanding ?? state.understanding,
+        understanding,
         gapAssessment: action.gaps,
         // Refined refs (fetch status + per-source notes) replace the initial ones.
         sources: action.sources ?? state.sources,
@@ -576,10 +632,17 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         notice: state.notice,
         reshuffleCount: state.reshuffleCount,
       };
-      const nextUnderstanding = action.understanding ?? state.understanding;
+      const nextUnderstanding =
+        stripCommittedFrontierCandidates(
+          action.understanding ?? state.understanding,
+          collectCommittedDecisionIds(state.history, state.currentQuestion.addressesDecision),
+        ) ?? null;
       // Stall breaker + cap resolution at decision time (C1/C3): the hook
       // passes the currently configured cap with every dispatched result, so
-      // restored sessions pick up the user's latest setting immediately.
+      // restored sessions pick up the user's latest setting immediately. The
+      // engine's accepted (stripped) understanding feeds the delta/stall logic
+      // and the stored state alike — a model re-emitting an answered decision
+      // counts as frontier progress (it shrank), never as a re-ask.
       const outcome = decideNextAfterUpdate({
         intentBefore: state.intent,
         intentAfter: action.intent,

@@ -432,7 +432,27 @@ describe("Back / re-answer — revoked commits never reach the compile provenanc
       },
     ],
   };
+  // AUQ-3 no-re-ask: after the storage decision commits, the scripted update
+  // contributes a FRESH open decision for the next question to bind (the old
+  // fixture re-asked d-storage, which the engine now strips).
+  const understandingAfterStorage = {
+    workingTheory: "Storage resolved; the export question opens.",
+    decisionFrontier: [
+      {
+        id: "d-export",
+        decision: "How should exports work?",
+        whyItMatters: "It decides the output layer.",
+        competingDirections: ["Markdown", "JSON"],
+      },
+    ],
+  };
   const question: ClarificationQuestion = STORAGE_QUESTION;
+  const nextQuestion: ClarificationQuestion = {
+    ...STORAGE_QUESTION,
+    id: "q-next",
+    question: "How should exports work?",
+    addressesDecision: "d-export",
+  };
 
   function run(state: ReturnType<typeof emptySession>, actions: SessionAction[]) {
     return actions.reduce(sessionReducer, state);
@@ -455,10 +475,16 @@ describe("Back / re-answer — revoked commits never reach the compile provenanc
     ]);
     state = run(state, [
       { type: "answer", answer: answer("opt-local", "Local storage", "Everything stays on this device.") },
-      { type: "updateOk", intent: intentWithCommit(), gaps: gapsOpen, cap: 12 },
-      // The loop asks the next question (still on the same frontier decision
-      // in this fixture) — Back is only valid from waitingForUser.
-      { type: "questionOk", question: { ...question, id: "q-next" } },
+      {
+        type: "updateOk",
+        intent: intentWithCommit(),
+        understanding: understandingAfterStorage,
+        gaps: gapsOpen,
+        cap: 12,
+      },
+      // The loop asks the NEXT fresh decision — Back is only valid from
+      // waitingForUser.
+      { type: "questionOk", question: nextQuestion },
     ]);
     const commitA = committedDecisions(state.history);
     expect(commitA).toHaveLength(1);

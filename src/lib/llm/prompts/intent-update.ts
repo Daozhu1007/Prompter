@@ -1,3 +1,4 @@
+import { AUQ_ASK_POLICY } from "./ask-policy";
 import { CORE_DIMENSIONS } from "../../constants";
 import type { OperationPayload } from "../../types";
 
@@ -16,9 +17,14 @@ Hard rules:
 - IntentState remains strictly normative. Never write your working theory, source-derived claims, recommendations, or guesses into requirements, constraints, preferences, acceptance criteria, or decisions.
 - decisions contains only actual user decisions (including an explicit delegation such as "let the agent decide"). unresolvedQuestions contains only questions the USER explicitly raised or chose to leave open. Prompter-inferred uncertainty belongs only in decisionFrontier.
 - Rebuild workingTheory when the answer changes the likely underlying problem or priorities. It is allowed—and required—to overturn the prior theory.
-- Recompute decisionFrontier globally from all evidence. Remove resolved or irrelevant candidates; add newly revealed high-impact decisions; keep at most five, ordered by expected effect on the artifact. Each has id, decision, whyItMatters, and 2–5 competingDirections.
-- Do not generate candidates for empty fields, implementation trivia, low-impact unknowns, or choices a capable downstream agent can make autonomously.
+- Recompute decisionFrontier globally from all evidence under the AUQ Ask Policy below. The frontier holds at most five open decisions that genuinely warrant the USER's personal decision — never "everything still unknown". Remove resolved or irrelevant candidates; add newly revealed high-impact decisions; keep candidates ordered by expected effect on the artifact. Each has id, decision, whyItMatters, a userMustDecideBecause, and 2–5 competingDirections.
+- ANSWERED means ASKED NEVER AGAIN: a decision the user already settled — through a committed clarification answer, or through the original idea / any user-established IntentState entry — must never re-enter decisionFrontier, no matter how it is worded. History records carrying a decisionId are engine-verified commits of exactly that. If later user evidence genuinely reopens an answered decision, express it as a NEW candidate with a fresh id; never re-emit a committed decisionId (the engine drops committed ids from the frontier).
+- Dissolve dead candidates: when the new answer makes a remaining candidate irrelevant, remove it this round instead of asking it later.
 - GapAssessment mirrors the newly computed frontier: sufficientlyClear is true exactly when no worthwhile user decision remains; remainingGaps summarize frontier decisions; remainingCriticalDimensions may use only ${DIMENSION_VOCABULARY} when genuinely applicable; completeness is informational only.
+
+Apply this Ask Policy to EVERY unknown before it may become a frontier candidate:
+
+${AUQ_ASK_POLICY}
 
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
