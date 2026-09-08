@@ -14,3 +14,9 @@ dist-electron/
 # AUQ-3.1 live-eval harness: local BYOK config — contains a real API key,
 # never commit (same contract as the other gated live tests).
 .live-config.tmp.json
+
+# AUQ-3.2 live-eval evidence: per-run directories (.auq-live-eval/<runId>/)
+# hold full transcripts of every paid run locally; they stay out of git —
+# the durable record is the AUQ-x.y report in the repo.
+.auq-live-eval/
+

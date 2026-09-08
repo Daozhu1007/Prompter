@@ -6,6 +6,7 @@ import { runLlmOperation } from "@/lib/llm/operations";
 import { isTimeoutAbort } from "@/lib/llm/abort";
 import { ConfigError } from "@/lib/llm/provider";
 import { readPhysicalRequests } from "@/lib/llm/trace";
+import { readFailureClass } from "@/lib/llm/classify";
 
 export const runtime = "nodejs";
 
@@ -54,8 +55,9 @@ export async function POST(request: NextRequest) {
     // Log only the operation and provider id — never keys or full config.
     const message = error instanceof Error ? error.message : "Unknown error.";
     const physical = readPhysicalRequests(error);
+    const failureClass = readFailureClass(error);
     console.error(
-      `[llm] ${body.data.operation} via ${body.data.llmConfig.provider} failed: ${message} (physical requests: ${physical ?? "unknown"})`,
+      `[llm] ${body.data.operation} via ${body.data.llmConfig.provider} failed: ${message} (physical requests: ${physical ?? "unknown"}${failureClass ? `, class: ${failureClass}` : ""})`,
     );
     if (isTimeoutAbort(error)) {
       return errorResponse(

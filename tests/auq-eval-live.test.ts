@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   collectCommittedDecisionIds,
@@ -13,6 +14,7 @@ import {
   runAuqEngineSuite,
 } from "@/lib/eval/auq-eval";
 import { runLlmOperation } from "@/lib/llm/operations";
+import { classifyStructuredFailure } from "@/lib/llm/classify";
 import { DEFAULT_QUESTION_CAP } from "@/lib/constants";
 import {
   committedDecisions,
@@ -28,11 +30,12 @@ import {
 import { emptySession } from "@/lib/types";
 
 /**
- * AUQ-3 Phase 10 / AUQ-3.1 — REAL-MODEL semantic eval for the AUQ Ask Policy.
- * SKIPPED unless PROMPTER_LIVE_LLM=1 and a stored BYOK config exists next to
- * the test (`.live-config.tmp.json`, same contract as llm-live-restart-policy).
- * Never runs in CI; deliberately capped to three gold cases (or
- * PROMPTER_LLM_CASES=A,C,F) to keep spend minimal.
+ * AUQ-3 Phase 10 / AUQ-3.1 / AUQ-3.2 — REAL-MODEL semantic eval for the AUQ
+ * Ask Policy. SKIPPED unless PROMPTER_LIVE_LLM=1 and a stored BYOK config
+ * exists next to the test (`.live-config.tmp.json`, same contract as
+ * llm-live-restart-policy). Never runs in CI; deliberately capped to three
+ * gold cases (or PROMPTER_LLM_CASES=A,C,F) × PROMPTER_LLM_REPEATS repeats
+ * (default 1) to keep spend minimal.
  *
  *   PROMPTER_LIVE_LLM=1 npx vitest run tests/auq-eval-live.test.ts
  *
@@ -47,18 +50,34 @@ import { emptySession } from "@/lib/types";
  *   every model-side behavior is attributable to the model.
  * - Web Search stays disabled (webSearchEnabled: false) — no third-party data
  *   flow in an eval; the model's researchNeed is still recorded as evidence.
- * - Per case it records the full Step-3 evidence trail: original input,
- *   initial IntentState/workingTheory/researchNeed/frontier, every ask
- *   (binding, question, options, recommendation, simulated answer), the
- *   post-answer frontier diff (removed/added, engine stripping visible),
- *   the termination reason, and the final artifact.
  * - Every real ask carries a deterministic gold-based classification
  *   (VALID_ASK / UNNECESSARY_ASK / RE_ASK / LOW_IMPACT_ASK / INFERABLE_ASK /
  *   MANUAL_REVIEW_REQUIRED). Semantic judgments beyond the gold contract are
  *   flagged for the CTO, never auto-scored by the model under test.
- * - Writes `.auq-live-eval-results.md` (human-readable evidence) and
- *   `.auq-live-eval-evidence.json` (machine-readable), incrementally after
- *   every case so an interrupted run still preserves completed evidence.
+ *
+ * AUQ-3.2 harness-integrity upgrades (still evaluation-only):
+ * - Legitimacy de-automation (D1): the gold `legitimateAskIds` are the
+ *   SCRIPTED model's candidate ids. A live model cannot be assumed to
+ *   reproduce the same ids, so an id mismatch alone is NO LONGER scored as
+ *   UNNECESSARY_ASK/MIS_TARGETED — it degrades to MANUAL_REVIEW_REQUIRED
+ *   (LEGITIMACY_UNVERIFIED). Only deterministic evidence convicts: a
+ *   committed-id re-ask, a banned-topic hit (which for the objective-fact
+ *   case also covers the retrieve-don't-ask facts), or an ask-count breach.
+ *   Real violation conditions are NOT relaxed — they are made honest.
+ * - Per-run evidence (D2): every run writes `.auq-live-eval/<runId>/` —
+ *   `results.md` + `evidence.json` — never overwriting a previous run, with
+ *   an explicit credential redaction pass and a final no-credential guard.
+ *   API keys never reach disk: the config file stays gitignored and the
+ *   evidence carries only provider/model names.
+ * - Failure classification: harness errors are tagged with the AUQ-3.2
+ *   structured-failure class (transport_failure / empty_model_output /
+ *   truncated_or_budget_exhausted / schema_validation_failure) so a dead case
+ *   can be attributed to the transport vs the model's semantics.
+ * - Frontier history: every candidate the model ever placed on the frontier
+ *   (analysis + post-update) is recorded, plus a KEYWORD-BASED
+ *   (evidence-only, never a verdict) flag for trust/data-residency-class
+ *   decisions — the Case F semantic focus.
+ *
  * Without a key this layer stays Unknown — the deterministic suite never
  * pretends to validate real-model semantics.
  */
@@ -66,6 +85,18 @@ import { emptySession } from "@/lib/types";
 const LIVE = process.env.PROMPTER_LIVE_LLM === "1";
 const DEFAULT_CASES = ["A", "B", "F"];
 const MAX_LOOP_TURNS = 40;
+
+function selectedCaseIds(): string[] {
+  const raw = process.env.PROMPTER_LLM_CASES;
+  if (!raw) return DEFAULT_CASES;
+  const ids = raw.split(",").map((id) => id.trim()).filter(Boolean);
+  return ids.length > 0 ? ids : DEFAULT_CASES;
+}
+
+function selectedRepeats(): number {
+  const raw = Number.parseInt(process.env.PROMPTER_LLM_REPEATS ?? "1", 10);
+  return Number.isNaN(raw) || raw < 1 ? 1 : Math.min(raw, 9);
+}
 
 interface StoredConfig {
   provider: LlmConfig["provider"];
@@ -84,13 +115,6 @@ function loadStoredConfig(): LlmConfig | null {
   } catch {
     return null;
   }
-}
-
-function selectedCaseIds(): string[] {
-  const raw = process.env.PROMPTER_LLM_CASES;
-  if (!raw) return DEFAULT_CASES;
-  const ids = raw.split(",").map((id) => id.trim()).filter(Boolean);
-  return ids.length > 0 ? ids : DEFAULT_CASES;
 }
 
 // ---------------------------------------------------------------------------
@@ -148,6 +172,27 @@ interface LiveCaseEvidence {
   goldExpectation: { minAsks: number; maxAsks: number; legitimateAskIds: string[]; bannedAskTopics: string[]; verdict: string };
   deterministicVerdict: string;
   error: string | null;
+  /** AUQ-3.2: classified harness failure (transport vs semantics). */
+  errorClass: string | null;
+  /** AUQ-3.2: every frontier candidate the model ever emitted, in order. */
+  frontierCandidatesSeen: Array<{ phase: string; id: string; decision: string }>;
+  /** AUQ-3.2 keyword-based evidence flags (NEVER a verdict). */
+  trustResidencyEverInFrontier: boolean;
+  askTargetedTrustResidency: boolean;
+}
+
+/**
+ * Keyword-based scan for the Case F semantic focus: does the model's frontier
+ * ever surface a local-vs-cloud / data-residency / privacy / trust-class
+ * decision? Deliberately loose — this is EVIDENCE for the CTO's manual F
+ * analysis (recorded three times independently), never an auto-verdict, and
+ * never feeds back into prompts or policy.
+ */
+const TRUST_RESIDENCY_PATTERN =
+  /\b(local|locally|offline|cloud|self[- ]host\w*|on[- ]device|residen\w*|privacy|private|trust\w*|server|sync\w*|stor(e|es|ed|ing|age)?)\b/i;
+
+function isTrustResidencyDecision(text: string): boolean {
+  return TRUST_RESIDENCY_PATTERN.test(text);
 }
 
 /**
@@ -183,10 +228,14 @@ function classifyAsk(
   committedIds: ReadonlySet<string>,
 ): string[] {
   const labels: string[] = [];
+  // Deterministic conviction 1: the decision was already answered — the
+  // engine strips re-emissions, so asking it is always a real re-ask.
   if (committedIds.has(ask.decisionId)) {
     labels.push("RE_ASK", "UNNECESSARY_ASK");
     return labels;
   }
+  // Deterministic conviction 2: a banned topic (for the objective-fact case
+  // these banned topics ARE the retrieve-don't-ask facts — D1 keeps that).
   const bannedHit = gold.expect.bannedAskTopics.find((topic) =>
     auqTopicMatches(ask.decision, topic),
   );
@@ -195,11 +244,16 @@ function classifyAsk(
     labels.push(TOPIC_CLASS[bannedHit] ?? "MANUAL_REVIEW_REQUIRED");
     return labels;
   }
+  // AUQ-3.2 (D1): NOT a deterministic conviction. The gold ids are the
+  // scripted model's candidate ids; a live model legitimately names its own
+  // candidates, so an id mismatch alone cannot prove an ask unnecessary. It
+  // degrades to manual review. Real violations are still caught by the
+  // convictions above and by the gold ask-count window.
   if (
     gold.expect.legitimateAskIds.length > 0 &&
     !gold.expect.legitimateAskIds.includes(ask.decisionId)
   ) {
-    labels.push("UNNECESSARY_ASK", "MIS_TARGETED", "MANUAL_REVIEW_REQUIRED");
+    labels.push("LEGITIMACY_UNVERIFIED", "MANUAL_REVIEW_REQUIRED");
     return labels;
   }
   labels.push("VALID_ASK");
@@ -253,6 +307,25 @@ async function runLiveCase(
     goldExpectation: { ...gold.expect },
     deterministicVerdict: "NOT_REACHED",
     error: null,
+    errorClass: null,
+    frontierCandidatesSeen: [],
+    trustResidencyEverInFrontier: false,
+    askTargetedTrustResidency: false,
+  };
+
+  /** Records every candidate the model placed on the frontier (dedup by id+phase text). */
+  const noteFrontier = (phase: string, ids: Array<{ id: string; decision: string }>) => {
+    for (const entry of ids) {
+      if (
+        !evidence.frontierCandidatesSeen.some(
+          (seen) => seen.phase === phase && seen.id === entry.id,
+        )
+      ) {
+        evidence.frontierCandidatesSeen.push({ phase, ...entry });
+      }
+    }
+    const anyTrust = ids.some((entry) => isTrustResidencyDecision(entry.decision));
+    if (anyTrust) evidence.trustResidencyEverInFrontier = true;
   };
 
   let state: SessionState = sessionReducer(emptySession(), {
@@ -278,6 +351,10 @@ async function runLiveCase(
         const analysis = await runLlmOperation("analyzeIdea", { idea: gold.originalIdea }, config);
         evidence.llmCallCount += 1;
         const modelFrontier = analysis.understanding.decisionFrontier.map((c) => c.id);
+        noteFrontier(
+          "analysis",
+          analysis.understanding.decisionFrontier.map((c) => ({ id: c.id, decision: c.decision })),
+        );
         if (evidence.intent === null) {
           // First pass only — later passes never happen (research disabled).
           evidence.intent = analysis.intent;
@@ -398,6 +475,9 @@ async function runLiveCase(
         }
         evidence.asks.push(ask);
         evidence.askCount += 1;
+        if (isTrustResidencyDecision(ask.decision)) {
+          evidence.askTargetedTrustResidency = true;
+        }
 
         state = sessionReducer(state, { type: "answer", answer });
         continue;
@@ -449,6 +529,13 @@ async function runLiveCase(
           const lastRecord: AnswerRecord | undefined = state.history[state.history.length - 1];
           ask.committed = Boolean(lastRecord?.commitId && lastRecord.decisionId === ask.decisionId);
           const frontierAfter = state.understanding?.decisionFrontier.map((c) => c.id) ?? [];
+          noteFrontier(
+            `after-answer-${state.history.length}`,
+            (state.understanding?.decisionFrontier ?? []).map((c) => ({
+              id: c.id,
+              decision: c.decision,
+            })),
+          );
           ask.frontierAfterAnswer = frontierAfter;
           ask.frontierOtherRemovals = frontierBefore.filter(
             (id) => !frontierAfter.includes(id) && id !== answeredId,
@@ -513,16 +600,28 @@ async function runLiveCase(
       break;
     }
 
-    // Deterministic gold verdict for the whole case.
-    const bannedHits = evidence.asks.filter((ask) => ask.labels.includes("UNNECESSARY_ASK"));
+    // Deterministic gold verdict for the whole case. AUQ-3.2 (D1): only
+    // deterministic convictions (re-ask, banned topic) or the gold ask-count
+    // window produce FAIL; unprovable legitimacy degrades to
+    // PASS_WITH_MANUAL_REVIEW so the metric stays honest in BOTH directions —
+    // it neither convicts on identity nor hides the open question.
+    const unnecessaryAsks = evidence.asks.filter((ask) => ask.labels.includes("UNNECESSARY_ASK"));
+    const manualReviewAsks = evidence.asks.filter((ask) =>
+      ask.labels.includes("MANUAL_REVIEW_REQUIRED"),
+    );
     const countOk =
       evidence.askCount >= gold.expect.minAsks && evidence.askCount <= gold.expect.maxAsks;
-    evidence.deterministicVerdict =
-      bannedHits.length === 0 && countOk
-        ? "PASS"
-        : `FAIL (asks=${evidence.askCount}, expected ${gold.expect.minAsks}-${gold.expect.maxAsks}; unnecessary=${bannedHits.map((a) => `${a.turn}:${a.decisionId}`).join(", ") || "none"})`;
+    if (unnecessaryAsks.length === 0 && countOk) {
+      evidence.deterministicVerdict =
+        manualReviewAsks.length > 0
+          ? `PASS_WITH_MANUAL_REVIEW (asks=${evidence.askCount} in ${gold.expect.minAsks}-${gold.expect.maxAsks}; manual-review: ${manualReviewAsks.map((a) => `${a.turn}:${a.decisionId} [${a.labels.join("+")}]`).join("; ")})`
+          : "PASS";
+    } else {
+      evidence.deterministicVerdict = `FAIL (asks=${evidence.askCount}, expected ${gold.expect.minAsks}-${gold.expect.maxAsks}; unnecessary=${unnecessaryAsks.map((a) => `${a.turn}:${a.decisionId}`).join(", ") || "none"})`;
+    }
   } catch (error) {
     evidence.error = error instanceof Error ? error.message : String(error);
+    evidence.errorClass = classifyStructuredFailure(error);
     evidence.termination = { phase: state.phase, reason: "harness error (see error field)" };
   }
   return evidence;
@@ -608,6 +707,25 @@ function renderCase(e: LiveCaseEvidence): string[] {
   lines.push(`- LLM calls: ${e.llmCallCount}`);
   lines.push(`- why compilation started: ${e.termination.reason ?? "(n/a)"}`);
   lines.push(`- final phase: ${e.termination.phase}`, "");
+  lines.push("### Frontier history (every candidate the model ever placed)", "");
+  if (e.frontierCandidatesSeen.length === 0) {
+    lines.push("(no frontier candidate ever emitted)", "");
+  } else {
+    for (const entry of e.frontierCandidatesSeen) {
+      const mark = isTrustResidencyDecision(entry.decision) ? " [trust/residency-class]" : "";
+      lines.push(`- (${entry.phase}) ${entry.id}: ${entry.decision}${mark}`);
+    }
+    lines.push("");
+  }
+  lines.push(
+    `- trust/residency-class candidate ever in frontier: ${e.trustResidencyEverInFrontier ? "YES" : "no"}`,
+  );
+  lines.push(
+    `- an ask targeted a trust/residency-class decision: ${e.askTargetedTrustResidency ? "YES" : "no"}`,
+  );
+  lines.push(
+    `  (keyword-based scan evidence for the F analysis — NOT an automatic verdict)`,
+  );
   lines.push("### Gold expectation", "");
   lines.push(`- asks expected: ${e.goldExpectation.minAsks}–${e.goldExpectation.maxAsks}`);
   lines.push(`- legitimate ask ids: ${e.goldExpectation.legitimateAskIds.join(", ") || "(none)"}`);
@@ -619,6 +737,9 @@ function renderCase(e: LiveCaseEvidence): string[] {
   }
   if (e.error) {
     lines.push("### Harness error", "", "```", e.error, "```", "");
+    if (e.errorClass) {
+      lines.push(`- failure class: ${e.errorClass}`, "");
+    }
   }
   return lines;
 }
@@ -630,13 +751,19 @@ function renderCase(e: LiveCaseEvidence): string[] {
 describe.skipIf(!LIVE)("AUQ live eval — real-model semantic smoke (manual)", () => {
   it(
     "drives the full engine loop per gold case and writes the evidence report",
-    { timeout: 900_000 },
+    { timeout: 5_400_000 },
     async () => {
       const config = loadStoredConfig();
       expect(config, "no stored config found next to the test").toBeTruthy();
 
       const meta = { provider: config!.provider, model: config!.model };
       const startedAt = new Date().toISOString();
+      const repeats = selectedRepeats();
+      // AUQ-3.2 (D2): every run gets its own directory — a rerun can never
+      // overwrite the evidence of a previous one.
+      const runId = `${startedAt.replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
+      const runDir = `.auq-live-eval/${runId}`;
+      mkdirSync(runDir, { recursive: true });
 
       // Preflight: one tiny real completion before spending on full cases.
       const preflight = await runLlmOperation("testConnection", {}, config!);
@@ -644,12 +771,21 @@ describe.skipIf(!LIVE)("AUQ live eval — real-model semantic smoke (manual)", (
       const allEvidence: LiveCaseEvidence[] = [];
       const violations: string[] = [];
 
+      /**
+       * AUQ-3.2 (D2): credential hygiene. The evidence must never contain a
+       * credential — the raw key is scrubbed from every serialized byte, and
+       * the final write is guarded by a hard check.
+       */
+      const scrub = (text: string): string =>
+        config!.apiKey ? text.split(config!.apiKey).join("[redacted]") : text;
+
       const writeReports = () => {
         const lines: string[] = [
-          "# AUQ-3.1 live eval results — real-model semantic evidence",
+          "# AUQ live eval results — real-model semantic evidence",
           "",
           `- provider: ${meta.provider}`,
           `- model: ${meta.model}`,
+          `- run id: ${runId}`,
           `- date: ${startedAt}`,
           `- preflight testConnection: ${preflight.message}`,
           `- simulated-user policy: first option (deterministic, mirrors gold runner)`,
@@ -666,6 +802,7 @@ describe.skipIf(!LIVE)("AUQ live eval — real-model semantic smoke (manual)", (
         const askEvidences = allEvidence.flatMap((e) => e.asks);
         const unnecessary = askEvidences.filter((a) => a.labels.includes("UNNECESSARY_ASK"));
         const reAsks = askEvidences.filter((a) => a.labels.includes("RE_ASK"));
+        const manualReview = askEvidences.filter((a) => a.labels.includes("MANUAL_REVIEW_REQUIRED"));
         const compliant = askEvidences.filter(
           (a) =>
             a.boundInCleanFrontier &&
@@ -679,7 +816,10 @@ describe.skipIf(!LIVE)("AUQ live eval — real-model semantic smoke (manual)", (
         lines.push(`- cases: ${allEvidence.map((e) => `${e.caseId}#${e.run}`).join(", ")}`);
         lines.push(`- total asks: ${totalAsks}`);
         lines.push(
-          `- Unnecessary Ask Rate: ${totalAsks === 0 ? 0 : (unnecessary.length / totalAsks).toFixed(3)} (${unnecessary.length}/${totalAsks})`,
+          `- Unnecessary Ask Rate: ${totalAsks === 0 ? 0 : (unnecessary.length / totalAsks).toFixed(3)} (${unnecessary.length}/${totalAsks}) — deterministic convictions only (committed re-ask, banned topic); live-id mismatches are MANUAL_REVIEW, not convictions (AUQ-3.2 D1)`,
+        );
+        lines.push(
+          `- Manual Review Rate: ${totalAsks === 0 ? 0 : (manualReview.length / totalAsks).toFixed(3)} (${manualReview.length}/${totalAsks}) — open legitimacy questions a human must judge`,
         );
         lines.push(
           `- Missed Critical Decision Rate: ${askExpecting.length === 0 ? 0 : (missed.length / askExpecting.length).toFixed(3)} (${missed.length}/${askExpecting.length})`,
@@ -721,33 +861,54 @@ describe.skipIf(!LIVE)("AUQ live eval — real-model semantic smoke (manual)", (
           lines.push("## Violations", "", ...violations.map((v) => `- ${v}`), "");
         }
 
-        const report = lines.join("\n");
-        writeFileSync(".auq-live-eval-results.md", report, "utf8");
-        writeFileSync(
-          ".auq-live-eval-evidence.json",
+        const report = scrub(lines.join("\n"));
+        const evidenceJson = scrub(
           JSON.stringify(
-            { provider: meta.provider, model: meta.model, date: startedAt, cases: allEvidence },
-            null,
+            {
+              runId,
+              provider: meta.provider,
+              model: meta.model,
+              date: startedAt,
+              simulatedUser: "first option (deterministic)",
+              webSearch: "disabled",
+              cases: allEvidence,
+            },
+            (_key, value) =>
+              /apikey|api_key|authorization|secret|token/i.test(String(_key))
+                ? "[redacted]"
+                : value,
             2,
           ),
-          "utf8",
         );
+        // Hard guard: no credential may reach disk, ever.
+        if (config!.apiKey && (report.includes(config!.apiKey) || evidenceJson.includes(config!.apiKey))) {
+          throw new Error("credential leak detected in evidence — refusing to write");
+        }
+        writeFileSync(`${runDir}/results.md`, report, "utf8");
+        writeFileSync(`${runDir}/evidence.json`, evidenceJson, "utf8");
         return report;
       };
 
       for (const caseId of selectedCaseIds()) {
-        const evidence = await runLiveCase(caseId, 1, config!, meta);
-        allEvidence.push(evidence);
-        if (evidence.error) violations.push(`${evidence.caseId}: harness error — ${evidence.error}`);
-        else if (!evidence.deterministicVerdict.startsWith("PASS"))
-          violations.push(`${evidence.caseId}: ${evidence.deterministicVerdict}`);
-        // Incremental write: an interrupted run keeps every completed case.
-        writeReports();
-        console.log(
-          `\n[auq-live] case ${evidence.caseId}: asks=${evidence.askCount} verdict=${evidence.deterministicVerdict}\n`,
-        );
+        for (let run = 1; run <= repeats; run += 1) {
+          const evidence = await runLiveCase(caseId, run, config!, meta);
+          allEvidence.push(evidence);
+          if (evidence.error) {
+            violations.push(
+              `${evidence.caseId}#${evidence.run}: harness error [${evidence.errorClass ?? "unclassified"}] — ${evidence.error}`,
+            );
+          } else if (evidence.deterministicVerdict.startsWith("FAIL")) {
+            violations.push(`${evidence.caseId}#${evidence.run}: ${evidence.deterministicVerdict}`);
+          }
+          // Incremental write: an interrupted run keeps every completed case.
+          writeReports();
+          console.log(
+            `\n[auq-live] case ${evidence.caseId}#${evidence.run}: asks=${evidence.askCount} verdict=${evidence.deterministicVerdict}\n`,
+          );
+        }
       }
 
+      console.log(`\n[auq-live] evidence: ${runDir}/results.md\n`);
       console.log(`\n${writeReports()}\n`);
       expect(violations, violations.join("; ")).toHaveLength(0);
     },

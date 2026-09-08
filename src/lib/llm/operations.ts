@@ -27,6 +27,7 @@ import {
 } from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
+import { stampFailureClass } from "./classify";
 import { stampPhysicalRequests, traceLlm } from "./trace";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
 import { INTENT_ANALYSIS_SYSTEM, buildIntentAnalysisPrompt } from "./prompts/intent-analysis";
@@ -47,6 +48,24 @@ import {
  */
 export const OPERATION_TIMEOUT_MS = 300_000;
 export const TEST_CONNECTION_TIMEOUT_MS = 30_000;
+
+/**
+ * Prompter-owned output budget for every structured operation, set explicitly
+ * on generateObject/streamText so no provider adapter ever invents one for us
+ * (AUQ-3.1: @ai-sdk/anthropic silently clamps UNKNOWN model ids to 4096 when
+ * maxOutputTokens is unset — long reasoning plus the JSON payload then gets
+ * truncated or emptied; known Claude ids meanwhile receive the model's full
+ * maximum as max_tokens. Both shapes are the provider deciding Prompter's
+ * protocol budget). Sizing is measured, not aspirational: the largest real
+ * wire schema is ~660 tokens, real GLM-5.3 outputs measured ≤ ~1.8k tokens
+ * (full artifact), and a 4096 budget is observed to be too small once model
+ * reasoning shares it — 8192 gives ≥2× headroom over the largest observed
+ * reasoning+payload, while staying at or below every known provider limit
+ * (e.g. DeepSeek chat's 8192 output max), so explicit budgets cannot break a
+ * provider that works today. Model-neutral by design: no model-name logic,
+ * bounded, and known-model limits are still enforced upstream by the SDK.
+ */
+export const STRUCTURED_OUTPUT_TOKEN_BUDGET = 8192;
 
 /** Overrides for tests; production callers use the defaults. */
 export interface LlmOperationOptions {
@@ -278,6 +297,7 @@ async function runRealOperation(
         prompt,
         messages: buildMessagesWithImages(prompt, images),
         includeSchemaInPrompt,
+        maxOutputTokens: STRUCTURED_OUTPUT_TOKEN_BUDGET,
         signal,
         ceilingMs,
         attemptTimeoutMs,
@@ -389,6 +409,8 @@ async function generateWithRepair(options: {
   /** Set when images ride along (analyzeIdea, vision-capable). */
   messages?: ImagePromptMessage[];
   includeSchemaInPrompt: boolean;
+  /** Prompter-owned output budget, set on every physical request. */
+  maxOutputTokens: number;
   signal?: AbortSignal;
   ceilingMs: number;
   attemptTimeoutMs?: number;
@@ -419,6 +441,9 @@ async function generateWithRepair(options: {
       schema: options.schema,
       system: options.system,
       ...(messages ? { messages } : { prompt: currentPrompt }),
+      // Prompter's own output budget — the provider must never invent one
+      // (the unknown-model 4096 clamp is exactly what this prevents).
+      maxOutputTokens: options.maxOutputTokens,
       // v0.8.2: Prompter owns retry policy (see recovery.ts) — the AI SDK's
       // invisible initial-request retry is off.
       maxRetries: 0,
@@ -560,6 +585,7 @@ async function generateWithRepair(options: {
     );
   } catch (error) {
     stampPhysicalRequests(error, physical.requests);
+    stampFailureClass(error);
     throw error;
   }
 }

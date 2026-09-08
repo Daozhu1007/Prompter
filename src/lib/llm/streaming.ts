@@ -9,12 +9,14 @@ import {
   OPERATION_TIMEOUT_MS,
   runLlmOperation,
   schemaPromptSuffix,
+  STRUCTURED_OUTPUT_TOKEN_BUDGET,
   systemPromptFor,
   TEST_CONNECTION_TIMEOUT_MS,
   wireSchemaFor,
   type ImagePromptMessage,
 } from "./operations";
 import { isTimeoutAbort } from "./abort";
+import { stampFailureClass } from "./classify";
 import {
   buildRepairPrompt,
   createTimeoutRecovery,
@@ -289,6 +291,7 @@ async function streamWithRepair(
           system,
           prompt,
           messages: messagesFor(prompt),
+          maxOutputTokens: STRUCTURED_OUTPUT_TOKEN_BUDGET,
           signal: attemptSignal,
           onReasoning,
           onProgress: () => {
@@ -450,6 +453,7 @@ async function streamWithRepair(
     });
   } catch (error) {
     stampPhysicalRequests(error, physical.requests);
+    stampFailureClass(error);
     throw error;
   }
 }
@@ -460,6 +464,8 @@ async function streamOnce(options: {
   prompt: string;
   /** Set when image parts ride along (analyzeIdea, vision-capable). */
   messages?: ImagePromptMessage[];
+  /** Prompter-owned output budget, set on every physical request. */
+  maxOutputTokens: number;
   signal?: AbortSignal;
   onReasoning?: (delta: string) => void;
   /** Called on every reasoning/text delta so the caller can reset its idle watchdog. */
@@ -469,6 +475,8 @@ async function streamOnce(options: {
     model: options.model,
     system: options.system,
     ...(options.messages ? { messages: options.messages } : { prompt: options.prompt }),
+    // Prompter's own output budget — the provider must never invent one.
+    maxOutputTokens: options.maxOutputTokens,
     // v0.8.2: the AI SDK's own retry is OFF. It wraps only the initial
     // request, but it re-issues it silently (~2s backoff, no callback), which
     // would create an unowned second physical upstream request. Prompter

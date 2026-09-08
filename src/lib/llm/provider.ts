@@ -18,7 +18,23 @@ export class ConfigError extends Error {
 }
 
 const OPENAI_BASE_URL = "https://api.openai.com/v1";
-const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
+const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
+
+/**
+ * The @ai-sdk/anthropic request URL is `${baseURL}/messages`, so the base must
+ * already carry the `/v1` path segment of the Anthropic Messages API contract
+ * (`/v1/messages`). Any Anthropic-compatible endpoint a user configures is
+ * normalized to the same convention: a value already ending in `/v1` (modulo
+ * trailing slashes) is kept verbatim — never doubled — and any other value
+ * gets `/v1` appended exactly once. OpenAI-shaped providers are untouched:
+ * their adapters join paths differently and their base URLs pass through as
+ * configured.
+ */
+export function resolveAnthropicBaseURL(raw?: string): string {
+  const trimmed = (raw ?? "").trim().replace(/\/+$/, "");
+  const base = trimmed.length > 0 ? trimmed : ANTHROPIC_BASE_URL;
+  return base.endsWith("/v1") ? base : `${base}/v1`;
+}
 
 /**
  * DeepSeek V4 reasoning controls travel as extra-body fields
@@ -61,7 +77,7 @@ export function resolveModel(config: LlmConfig): LanguageModel {
     case "anthropic": {
       const anthropic = createAnthropic({
         apiKey: config.apiKey,
-        baseURL: config.baseURL ?? ANTHROPIC_BASE_URL,
+        baseURL: resolveAnthropicBaseURL(config.baseURL),
       });
       return anthropic(config.model);
     }
