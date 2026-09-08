@@ -95,6 +95,7 @@ describe("mock flow end-to-end", () => {
                 kind: "option" as const,
                 text: state.currentQuestion.options[0].label,
                 optionLabel: state.currentQuestion.options[0].label,
+                selectedOptionId: state.currentQuestion.options[0].id,
               },
             }
           : await drivePhase(state);

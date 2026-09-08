@@ -364,23 +364,34 @@ export function questionBindingProblem(
 }
 
 /**
- * AUQ-1 OPTION IDENTITY: the clicked option id is preserved only when it
- * verifiably belongs to the question being answered. A custom answer never
- * carries one, and a foreign id is stripped rather than remapped — free text
- * is never forced onto a preset option.
+ * AUQ-1.1 OPTION INTEGRITY: an answer may only enter updatingIntent when its
+ * identity is fully verifiable against the question being answered. An option
+ * answer MUST carry a selectedOptionId that exists on the current question and
+ * matches exactly one option; a custom answer never carries one. There is no
+ * stripping, remapping, or silent conversion — an unverifiable answer is a
+ * rejected answer (the caller turns the problem into the retryable
+ * invalid_answer error, leaving the question intact for the user to answer).
  */
-export function sanitizeUserAnswerForQuestion(
+export function answerIntegrityProblem(
   answer: UserAnswer,
   question: ClarificationQuestion,
-): UserAnswer {
-  const { selectedOptionId } = answer;
-  if (selectedOptionId === undefined) return answer;
-  const verified =
-    answer.kind === "option" &&
-    question.options.some((option) => option.id === selectedOptionId);
-  if (verified) return answer;
-  const { selectedOptionId: _discarded, ...rest } = answer;
-  return rest;
+): string | null {
+  if (answer.kind === "custom") {
+    return answer.selectedOptionId !== undefined
+      ? "custom answers never carry a selectedOptionId"
+      : null;
+  }
+  if (answer.selectedOptionId === undefined) {
+    return "option answers require the selectedOptionId of a question option";
+  }
+  const matches = question.options.filter((option) => option.id === answer.selectedOptionId);
+  if (matches.length === 0) {
+    return `selectedOptionId "${answer.selectedOptionId}" is not one of the current question's options`;
+  }
+  if (matches.length > 1) {
+    return `selectedOptionId "${answer.selectedOptionId}" matches ${matches.length} options`;
+  }
+  return null;
 }
 
 export function sessionReducer(state: SessionState, action: SessionAction): SessionState {
@@ -495,8 +506,25 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       // AUQ-1: the answer becomes PENDING information only — the commit is
       // written by updateOk, so an LLM failure here can never leave the
       // session believing the decision took effect.
-      const answer = sanitizeUserAnswerForQuestion(action.answer, state.currentQuestion);
-      return enterAsync({ ...state, pendingAnswer: answer }, "updatingIntent");
+      // AUQ-1.1: an answer whose identity cannot be verified against the
+      // current question never enters updatingIntent — same philosophy as a
+      // broken question: retryable error, nothing mutated, the question stays
+      // up for the user to answer again.
+      const problem = answerIntegrityProblem(action.answer, state.currentQuestion);
+      if (problem) {
+        return {
+          ...state,
+          phase: "error",
+          error: {
+            operation: "none",
+            phaseToRetry: "waitingForUser",
+            code: "invalid_answer",
+            message: `The answer does not match the current question (${problem}).`,
+            retryable: true,
+          },
+        };
+      }
+      return enterAsync({ ...state, pendingAnswer: action.answer }, "updatingIntent");
     }
 
     case "updateOk": {

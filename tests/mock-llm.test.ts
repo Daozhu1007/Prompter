@@ -40,7 +40,7 @@ async function answer(input: {
   gaps: GapAssessment;
   history: AnswerRecord[];
   question: ClarificationQuestion;
-}, userAnswer: { kind: "option" | "custom"; text: string; optionLabel?: string }) {
+}, userAnswer: { kind: "option" | "custom"; text: string; optionLabel?: string; selectedOptionId?: string }) {
   const result = await runMockOperation("updateIntent", { ...input, answer: userAnswer });
   return normalizeAnalysisResult(result);
 }
@@ -130,7 +130,7 @@ describe("mock question generation", () => {
         history: [],
         question: q1,
       },
-      { kind: "option", text: q1.options[0].label, optionLabel: q1.options[0].label },
+      { kind: "option", text: q1.options[0].label, optionLabel: q1.options[0].label, selectedOptionId: q1.options[0].id },
     );
     expect(updated.understanding.decisionFrontier.map((d) => d.id)).not.toContain(q1.addressesDecision);
     expect(updated.understanding.decisionFrontier).toHaveLength(0);
@@ -202,7 +202,7 @@ describe("mock full loop", () => {
         history: [],
         question,
       },
-      { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label },
+      { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label, selectedOptionId: question.options[0].id },
     );
 
     // The deterministic loop terminates: no unresolved decision left to ask.
@@ -216,7 +216,7 @@ describe("mock full loop", () => {
         {
           questionId: question.id,
           questionText: question.question,
-          answer: { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label },
+          answer: { kind: "option", text: question.options[0].label, optionLabel: question.options[0].label, selectedOptionId: question.options[0].id },
           answeredAt: "2026-09-04T00:00:00.000Z",
         },
       ],

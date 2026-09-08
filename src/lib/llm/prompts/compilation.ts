@@ -1,4 +1,5 @@
 import type { OperationPayload } from "../../types";
+import { committedDecisions, type DecisionCommit } from "../../schemas";
 
 export const COMPILATION_SYSTEM = `You are the compilation module of an Intent Compiler.
 You transform user evidence, confirmed IntentState, and Prompter's provisional UnderstandingState into an execution-capable artifact for an AI agent (e.g. Claude Code, Codex, Gemini CLI).
@@ -6,6 +7,7 @@ The artifact must create real execution lift over simply reformatting the user's
 
 Hard rules:
 - requirements / constraints / decisions contain ONLY user-established normative content. Rephrase faithfully but never add, strengthen, or drop commitments. Source notes, working theory, and your recommendations must never appear there as if the user decided them.
+- When the prompt lists Authoritative user decision commits, they are engine-verified records of what the user explicitly decided (each pairs the question with the user's exact answer and, for option answers, the exact selected option id). They outrank every other signal: never reverse one, never rewrite it to mean the opposite, never demote it to Prompter interpretation or an expert default, and never present an option the user did not select as user-required — unselected options are alternatives the user did not choose, not user rejections (unless the user's own words reject them). Committed decisions belong in the user-confirmed sections, phrased faithfully.
 - objective: synthesize goal + requirements into 1-3 crisp sentences. No new facts.
 - context: concise user-established context/environment. Do not disguise assumptions as context.
 - acceptanceCriteria: turn stated requirements and behaviors into checkable statements. Only derive from stated content; if nothing can be derived, return [].
@@ -23,6 +25,46 @@ Hard rules:
 Output a single JSON object matching the required schema. No markdown, no commentary.`;
 
 /**
+ * AUQ-2 compile provenance — the prompt block carries the engine-verified
+ * decision commits. They are derived HERE, inside the compile boundary, from
+ * the payload's active history via committedDecisions(): the source can only
+ * ever be the transcript that survived Back truncation — never an old
+ * checkpoint, revisingAnswer, or a revoked turn. The wire view deliberately
+ * keeps the identity fields the model must respect (decisionId, questionId,
+ * selected option id) and drops bookkeeping (commitId, committedAt).
+ */
+export function authoritativeCommits(
+  history: OperationPayload["compileArtifact"]["history"],
+): DecisionCommit[] {
+  return committedDecisions(history ?? []);
+}
+
+function commitWireView(commit: DecisionCommit) {
+  return {
+    decisionId: commit.decisionId,
+    ...(commit.decisionText ? { decisionText: commit.decisionText } : {}),
+    questionId: commit.questionId,
+    questionText: commit.questionText,
+    answer: {
+      kind: commit.answer.kind,
+      text: commit.answer.text,
+      ...(commit.answer.selectedOptionId
+        ? { selectedOptionId: commit.answer.selectedOptionId }
+        : {}),
+      ...(commit.answer.optionLabel ? { optionLabel: commit.answer.optionLabel } : {}),
+    },
+  };
+}
+
+export const COMMIT_AUTHORITY_RULES = [
+  "These commits are engine-verified records of what the user explicitly decided — each pairs a question with the user's exact answer and, for option answers, the exact selected option id. Treat them as the highest authority on their decisions:",
+  "- Never reverse a committed decision or rewrite it to mean the opposite.",
+  "- Never demote a committed decision to a Prompter assumption, interpretation, or expert default.",
+  "- Never present an option the user did not select as user-required; unselected options are merely alternatives the user did not choose — NOT user rejections, unless the user's own answer words explicitly reject them.",
+  "- Every committed decision must appear in the user-confirmed sections (requirements / constraints / decisions), phrased faithfully.",
+].join("\n");
+
+/**
  * C5: when the payload carries the current gap assessment, it is included so
  * Expert Defaults target the dimensions the loop actually judged uncovered.
  * v0.5: cited-background source NOTES travel with the compile payload so a
@@ -37,13 +79,25 @@ export function buildCompilationPrompt(input: OperationPayload["compileArtifact"
     "",
     "Complete clarification history (questions and user answers, JSON):",
     input.history && input.history.length > 0 ? JSON.stringify(input.history, null, 2) : "(none)",
+  ];
+  const commits = authoritativeCommits(input.history);
+  if (commits.length > 0) {
+    lines.push(
+      "",
+      "Authoritative user decision commits (engine-verified, JSON):",
+      JSON.stringify(commits.map(commitWireView), null, 2),
+      "",
+      COMMIT_AUTHORITY_RULES,
+    );
+  }
+  lines.push(
     "",
     "Final IntentState (user-established normative content, JSON):",
     JSON.stringify(input.intent, null, 2),
     "",
     "Final provisional UnderstandingState (Prompter interpretation, not requirements, JSON):",
     input.understanding ? JSON.stringify(input.understanding, null, 2) : "(none available)",
-  ];
+  );
   if (input.gaps) {
     lines.push(
       "",

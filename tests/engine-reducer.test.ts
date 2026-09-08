@@ -168,7 +168,7 @@ describe("happy path", () => {
       { type: "questionOk", question },
       {
         type: "answer",
-        answer: { kind: "option", text: "Organize — Categorize.", optionLabel: "Organize" },
+        answer: { kind: "option", text: "Organize — Categorize.", optionLabel: "Organize", selectedOptionId: "a" },
       },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize" } as never, gaps: gapsOpen },
     ]);
@@ -582,7 +582,7 @@ describe("error handling & recovery (§33)", () => {
     let state = run(startedSession(), [
       { type: "analysisOk", intent, understanding, gaps: gapsOpen },
       { type: "questionOk", question },
-      { type: "answer", answer: { kind: "option", text: "A — Categorize.", optionLabel: "A" } },
+      { type: "answer", answer: { kind: "option", text: "A — Categorize.", optionLabel: "A", selectedOptionId: "a" } },
       { type: "updateOk", intent, understanding, gaps: gapsOpen, cap: 5 },
     ]);
     expect(state.phase).toBe("questionGenerating");

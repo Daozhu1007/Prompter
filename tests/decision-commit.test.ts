@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerIntegrityProblem,
   questionBindingProblem,
-  sanitizeUserAnswerForQuestion,
   sessionReducer,
   type SessionAction,
 } from "@/lib/engine/reducer";
@@ -207,25 +207,108 @@ describe("identity — selectedOptionId", () => {
     expect(state.pendingAnswer?.selectedOptionId).toBe("opt-2");
   });
 
-  it("strips an id that does not belong to the current question", () => {
-    const question = makeQuestion();
-    const foreign = sanitizeUserAnswerForQuestion(optionAnswer("opt-9", "Go Z"), question);
-    expect(foreign.selectedOptionId).toBeUndefined();
-    expect(foreign.optionLabel).toBe("Go Z"); // text survives; only the unverifiable id is dropped
+  it("a foreign id is a hard rejection — no strip-and-continue, no silent conversion", () => {
+    const problem = answerIntegrityProblem(optionAnswer("opt-9", "Go Z"), makeQuestion());
+    expect(problem).toContain('selectedOptionId "opt-9"');
+    expect(problem).toContain("not one of the current question's options");
+  });
+});
 
-    const verified = sanitizeUserAnswerForQuestion(optionAnswer("opt-1", "Go A"), question);
-    expect(verified.selectedOptionId).toBe("opt-1");
+// ---------------------------------------------------------------------------
+// AUQ-1.1 — option integrity: only verifiable answers enter updatingIntent
+// ---------------------------------------------------------------------------
+
+describe("AUQ-1.1 option integrity", () => {
+  it("accepts an option answer whose id belongs to the current question", () => {
+    expect(answerIntegrityProblem(optionAnswer("opt-1", "Go A"), makeQuestion())).toBeNull();
+    let state = run(sessionWaitingOnQuestion(), [
+      { type: "answer", answer: optionAnswer("opt-2", "Go B") },
+    ]);
+    expect(state.phase).toBe("updatingIntent");
+    expect(state.pendingAnswer?.selectedOptionId).toBe("opt-2");
   });
 
-  it("never fabricates an option id for a custom answer", () => {
-    const question = makeQuestion();
-    const smuggled = sanitizeUserAnswerForQuestion(
-      { kind: "custom", text: "Something else entirely", selectedOptionId: "opt-1" },
-      question,
+  it("rejects a stale/foreign selectedOptionId — it never enters updatingIntent", () => {
+    let state = run(sessionWaitingOnQuestion(), [
+      { type: "answer", answer: optionAnswer("opt-9", "Go Z") },
+    ]);
+    expect(state.phase).toBe("error");
+    expect(state.error?.code).toBe("invalid_answer");
+    expect(state.error?.retryable).toBe(true);
+    expect(state.error?.phaseToRetry).toBe("waitingForUser");
+    expect(state.pendingAnswer).toBeNull();
+    // Nothing is consumed: the question stays up, retry returns to it.
+    expect(state.currentQuestion?.id).toBe("q1");
+    state = run(state, [{ type: "retry" }]);
+    expect(state.phase).toBe("waitingForUser");
+    expect(state.error).toBeNull();
+    expect(state.currentQuestion?.id).toBe("q1");
+    // And a valid answer is still accepted afterwards.
+    state = run(state, [{ type: "answer", answer: optionAnswer("opt-1", "Go A") }]);
+    expect(state.phase).toBe("updatingIntent");
+  });
+
+  it("rejects an option answer without any selectedOptionId — existence is mandatory", () => {
+    const problem = answerIntegrityProblem(
+      { kind: "option", text: "Go A — First direction.", optionLabel: "Go A" },
+      makeQuestion(),
     );
-    expect(smuggled.kind).toBe("custom");
-    expect(smuggled.selectedOptionId).toBeUndefined();
-    expect(smuggled.text).toBe("Something else entirely");
+    expect(problem).toContain("require the selectedOptionId");
+
+    const state = run(sessionWaitingOnQuestion(), [
+      { type: "answer", answer: { kind: "option", text: "Go A", optionLabel: "Go A" } },
+    ]);
+    expect(state.phase).toBe("error");
+    expect(state.error?.code).toBe("invalid_answer");
+    expect(state.pendingAnswer).toBeNull();
+  });
+
+  it("rejects a custom answer carrying a selectedOptionId — the shapes stay disjoint", () => {
+    const problem = answerIntegrityProblem(
+      { kind: "custom", text: "Something else entirely", selectedOptionId: "opt-1" },
+      makeQuestion(),
+    );
+    expect(problem).toContain("custom answers never carry a selectedOptionId");
+
+    const state = run(sessionWaitingOnQuestion(), [
+      {
+        type: "answer",
+        answer: { kind: "custom", text: "Something else entirely", selectedOptionId: "opt-1" },
+      },
+    ]);
+    expect(state.phase).toBe("error");
+    expect(state.error?.code).toBe("invalid_answer");
+    expect(state.pendingAnswer).toBeNull();
+  });
+
+  it("rejects an id matching several options — the selection must stay unambiguous", () => {
+    const ambiguousQuestion = makeQuestion({
+      options: [
+        { id: "dup", label: "First", description: "d" },
+        { id: "dup", label: "Second", description: "d" },
+      ],
+    });
+    expect(answerIntegrityProblem(optionAnswer("dup", "First"), ambiguousQuestion)).toContain(
+      'matches 2 options',
+    );
+
+    // Direct reducer check too: questionOk refuses such questions, so build
+    // the waiting state by hand to exercise the answer-side guard.
+    const state = run(
+      { ...sessionWaitingOnQuestion(), currentQuestion: ambiguousQuestion },
+      [{ type: "answer", answer: optionAnswer("dup", "First") }],
+    );
+    expect(state.phase).toBe("error");
+    expect(state.error?.code).toBe("invalid_answer");
+  });
+
+  it("an invalid answer commits nothing and leaves history/checkpoints untouched", () => {
+    const state = run(sessionWaitingOnQuestion(), [
+      { type: "answer", answer: optionAnswer("opt-9", "Go Z") },
+    ]);
+    expect(state.history).toHaveLength(0);
+    expect(state.checkpoints).toHaveLength(0);
+    expect(committedDecisions(state.history)).toEqual([]);
   });
 });
 

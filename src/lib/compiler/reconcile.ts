@@ -5,6 +5,7 @@ import type {
   IntentState,
   UnderstandingState,
 } from "../schemas";
+import { committedDecisions, type DecisionCommit } from "../schemas";
 
 /*
  * Traceability + quality guard for compilation (§25, D3/G2).
@@ -17,9 +18,20 @@ import type {
  *    into `expertDefaults` (marked Prompter-recommended with a rationale)
  *    instead of being presented as a user decision. Authoritative items from
  *    the IntentState are always restored verbatim.
- * 2. Density (G3): within-section near-paraphrase dedup — conservative, only
+ * 2. AUQ-2 COMMIT PROVENANCE: engine-verified DecisionCommits (from the
+ *    active history only) are consumed DIRECTLY, not via the LLM:
+ *    - every committed decision is (re-)injected into the user-confirmed
+ *      decisions section, so a commit is authoritative without passing the
+ *      lexical traceability gate;
+ *    - candidate items in user-confirmed sections that sit on a committed
+ *      decision's topic while sharing NOTHING with what the user actually
+ *      chose are demoted out of user-confirmed provenance — and when they
+ *      additionally use vocabulary the user's own answer explicitly negated,
+ *      they are dropped outright (a candidate artifact must not be able to
+ *      reverse a committed decision into a "user-confirmed" claim).
+ * 3. Density (G3): within-section near-paraphrase dedup — conservative, only
  *    items with heavily overlapping token sets (Jaccard >= 0.75) collapse.
- * 3. Self-consistency (D3): uncertainty entries that are contradicted by
+ * 4. Self-consistency (D3): uncertainty entries that are contradicted by
  *    non-empty confirmed sections (their content tokens are all covered by
  *    confirmed content) are dropped. Remaining Uncertainty stays genuinely
  *    open only.
@@ -64,6 +76,166 @@ export function isTraceable(item: string, sources: string[]): boolean {
 
 function normalizeText(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+// ---------------------------------------------------------------------------
+// AUQ-2: commit-backed provenance (deterministic, engine-verified)
+// ---------------------------------------------------------------------------
+
+/** Tokens that put what FOLLOWS them under negation inside one answer. */
+const NEGATION_TOKENS = new Set([
+  "no", "not", "never", "nor", "none", "nothing", "neither", "don't", "dont",
+  "cannot", "can't", "without", "avoid", "prohibited", "forbidden", "excluded",
+]);
+
+/** How many following informative tokens a negation cue scopes over. */
+const NEGATION_SCOPE = 3;
+
+/**
+ * Tokens of `text` that sit inside a negation scope ("do not upload study
+ * data" negates upload/study/data; the topic words around the choice stay
+ * out). Deliberately shallow — a polarity signal, not a parse.
+ */
+export function negatedTokens(text: string): Set<string> {
+  const negated = new Set<string>();
+  let scope = 0;
+  for (const token of tokenize(text)) {
+    if (NEGATION_TOKENS.has(token)) {
+      scope = NEGATION_SCOPE;
+      continue;
+    }
+    if (scope > 0) {
+      negated.add(token);
+      scope -= 1;
+    }
+  }
+  return negated;
+}
+
+/** How many of `source`'s tokens are covered by `target` (inflection-tolerant). */
+function countCovered(source: Set<string>, target: Set<string>): number {
+  let count = 0;
+  for (const token of source) if (tokenCovered(token, target)) count += 1;
+  return count;
+}
+
+/**
+ * Everything reconcile may know about one committed decision. The TOPIC is
+ * the decision/question framing (shared by every competing direction); the
+ * CHOICE splits into what the user positively picked and the vocabulary their
+ * own answer explicitly negated — a reversal shares the negated words and
+ * none of the positive ones.
+ */
+export interface CommitGuard {
+  topic: Set<string>;
+  choicePositive: Set<string>;
+  choiceNegated: Set<string>;
+}
+
+export function buildCommitGuard(commit: DecisionCommit): CommitGuard {
+  const choice = tokenSet(
+    [commit.answer.text, commit.answer.optionLabel ?? "", commit.answer.optionDescription ?? ""].join(
+      " ",
+    ),
+  );
+  const choiceNegated = negatedTokens(commit.answer.text);
+  return {
+    topic: tokenSet([commit.decisionText ?? "", commit.questionText].join(" ")),
+    choiceNegated,
+    choicePositive: new Set([...choice].filter((token) => !choiceNegated.has(token))),
+  };
+}
+
+/**
+ * True when `item` is anchored to user-established content through tokens
+ * that are NEITHER the commit topic NOR the vocabulary the user's answer
+ * negated — i.e. it has independent grounding beyond merely echoing the
+ * answered decision (the negated phrase itself is not independent evidence of
+ * anything). A genuinely user-sourced requirement that merely shares a topic
+ * word with a question stays user-confirmed; only items whose everything
+ * hangs on the commit topic (and nothing on the user's actual choice) lose
+ * confirmed provenance.
+ */
+function independentlyGroundedOutsideTopic(
+  itemTokens: Set<string>,
+  topic: Set<string>,
+  negated: Set<string>,
+  userContent: string[],
+): boolean {
+  const outside = [...itemTokens].filter(
+    (token) => !tokenCovered(token, topic) && !tokenCovered(token, negated),
+  );
+  if (outside.length === 0) return false;
+  return userContent.some((source) => {
+    const set = tokenSet(source);
+    return outside.some((token) => tokenCovered(token, set));
+  });
+}
+
+/**
+ * A candidate item rides AGAINST a committed decision when it echoes the
+ * decision's topic, shares zero vocabulary with what the user positively
+ * chose, and has no independent grounding in the user's other evidence — the
+ * user just answered exactly this topic, so such an item is unsupported as
+ * user-confirmed. When it ALSO uses words the user's answer itself negated,
+ * it is not merely unsupported but an inversion ("do not upload" → "upload …").
+ */
+export function isCommitUnsupported(
+  item: string,
+  guard: CommitGuard,
+  userContent: string[],
+): boolean {
+  const tokens = tokenSet(item);
+  if (tokens.size === 0) return false;
+  if (countCovered(tokens, guard.topic) < 1) return false;
+  if (countCovered(tokens, guard.choicePositive) > 0) return false;
+  return !independentlyGroundedOutsideTopic(tokens, guard.topic, guard.choiceNegated, userContent);
+}
+
+export function isCommitReversal(item: string, guard: CommitGuard, userContent: string[]): boolean {
+  return isCommitUnsupported(item, guard, userContent) && countCovered(tokenSet(item), guard.choiceNegated) >= 1;
+}
+
+/**
+ * The user-confirmed decisions-section text for one commit: the user's own
+ * answer (which embeds the selected option's wording), prefixed with the
+ * decision framing when that adds information. Built only from engine-verified
+ * record fields — never from model output.
+ */
+export function commitConfirmedItem(commit: DecisionCommit): string {
+  const answer = commit.answer.text.trim();
+  const decision = (commit.decisionText ?? commit.questionText).trim();
+  if (!decision || normalizeText(answer).includes(normalizeText(decision))) return answer;
+  return `${decision} — ${answer}`;
+}
+
+/** Rationale for candidates demoted for riding against a committed decision. */
+const COMMIT_UNSUPPORTED_RATIONALE =
+  "Not supported by your committed decision on this topic — verify before treating it as a requirement.";
+
+/**
+ * Applies the commit guards to one candidate user-confirmed section. Reversals
+ * are dropped outright (presenting a reversed user decision as a "Prompter
+ * recommendation" would launder it); merely unsupported items are demoted with
+ * a conflict-aware rationale, so nothing silently disappears.
+ */
+function applyCommitGuards(
+  candidateItems: string[],
+  guards: CommitGuard[],
+  userContent: string[],
+  demoted: ExpertDefault[],
+): string[] {
+  if (guards.length === 0) return candidateItems;
+  const kept: string[] = [];
+  for (const item of candidateItems) {
+    if (guards.some((guard) => isCommitReversal(item, guard, userContent))) continue;
+    if (guards.some((guard) => isCommitUnsupported(item, guard, userContent))) {
+      demoted.push({ statement: item, rationale: COMMIT_UNSUPPORTED_RATIONALE });
+      continue;
+    }
+    kept.push(item);
+  }
+  return kept;
 }
 
 /**
@@ -270,13 +442,41 @@ export function reconcileArtifact(
     ...intent.decisions,
   ].filter((s) => s.trim().length > 0);
 
+  // AUQ-2: commit guards derive ONLY from the active history's committed
+  // decisions — Back-truncated turns and pre-commit legacy records simply
+  // yield no guards, which keeps the legacy reconcile path byte-identical.
+  const commits = committedDecisions(history ?? []);
+  const guards = commits.map(buildCommitGuard);
+
   const demoted: ExpertDefault[] = [];
 
-  const requirements = mergeTraceable(candidate.requirements, intent.requirements, userContent, demoted);
-  const constraints = mergeTraceable(candidate.constraints, intent.constraints, userContent, demoted);
-  const decisions = mergeTraceable(candidate.decisions, intent.decisions, userContent, demoted);
+  const requirements = mergeTraceable(
+    applyCommitGuards(candidate.requirements, guards, userContent, demoted),
+    intent.requirements,
+    userContent,
+    demoted,
+  );
+  const constraints = mergeTraceable(
+    applyCommitGuards(candidate.constraints, guards, userContent, demoted),
+    intent.constraints,
+    userContent,
+    demoted,
+  );
+  // Committed decisions are authoritative regardless of what the candidate
+  // preserved: each commit's user-confirmed item is appended directly (the
+  // near-paraphrase dedup collapses a faithful candidate rephrase onto it),
+  // so a commit never depends on the lexical traceability gate.
+  const decisions = dedupeNear([
+    ...mergeTraceable(
+      applyCommitGuards(candidate.decisions, guards, userContent, demoted),
+      intent.decisions,
+      userContent,
+      demoted,
+    ),
+    ...commits.map(commitConfirmedItem),
+  ]);
   const acceptanceCriteria = mergeTraceable(
-    candidate.acceptanceCriteria,
+    applyCommitGuards(candidate.acceptanceCriteria, guards, userContent, demoted),
     intent.acceptanceCriteria,
     userContent,
     demoted,

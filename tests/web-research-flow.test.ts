@@ -276,6 +276,7 @@ async function runFlow(
               kind: "option",
               text: state.currentQuestion.options[0]!.label,
               optionLabel: state.currentQuestion.options[0]!.label,
+              selectedOptionId: state.currentQuestion.options[0]!.id,
             },
           } as SessionAction)
         : await driverAction(state, options);
@@ -363,7 +364,7 @@ describe("web research flow (spec §12)", () => {
       expect(rounds).toBeLessThan(15);
       let action: SessionAction;
       if (state.phase === "waitingForUser" && state.currentQuestion) {
-        action = { type: "answer", answer: { kind: "option", text: "x", optionLabel: "x" } };
+        action = { type: "answer", answer: { kind: "option", text: "x", optionLabel: "x", selectedOptionId: state.currentQuestion.options[0]!.id } };
       } else if (state.phase === "analyzing" && state.researchStatus === "ok") {
         // The second pass STILL asks for research (fresh queries) — the
         // engine must ignore it.
@@ -505,7 +506,7 @@ describe("web research flow (spec §12)", () => {
       }
       const action =
         state.phase === "waitingForUser" && state.currentQuestion
-          ? ({ type: "answer", answer: { kind: "option", text: "x", optionLabel: "x" } } as SessionAction)
+          ? ({ type: "answer", answer: { kind: "option", text: "x", optionLabel: "x", selectedOptionId: state.currentQuestion.options[0]!.id } } as SessionAction)
           : await driverAction(state, options);
       state = sessionReducer(state, action);
     }

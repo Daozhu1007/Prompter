@@ -57,9 +57,9 @@ function makeQuestion(id: string, text: string): ClarificationQuestion {
 const question1 = makeQuestion("q1", Q1_TEXT);
 const question2 = makeQuestion("q2", Q2_TEXT);
 const question3 = makeQuestion("q3", Q3_TEXT);
-const answer1: UserAnswer = { kind: "option", text: A1_TEXT, optionLabel: "First direction" };
+const answer1: UserAnswer = { kind: "option", text: A1_TEXT, optionLabel: "First direction", selectedOptionId: "q1-a" };
 const answer2: UserAnswer = { kind: "custom", text: A2_TEXT };
-const answer3: UserAnswer = { kind: "option", text: A3_TEXT, optionLabel: "First direction" };
+const answer3: UserAnswer = { kind: "option", text: A3_TEXT, optionLabel: "First direction", selectedOptionId: "q3-a" };
 
 const understanding: UnderstandingState = {
   workingTheory: "A provisional working theory.",

@@ -75,8 +75,14 @@ function run(state: SessionState, actions: SessionAction[]): SessionState {
   return actions.reduce(sessionReducer, state);
 }
 
-function optionAnswer(label: string): UserAnswer {
-  return { kind: "option", text: `${label} — First direction.`, optionLabel: label };
+function optionAnswer(optionId: string, label: string): UserAnswer {
+  return {
+    kind: "option",
+    text: `${label} — First direction.`,
+    optionLabel: label,
+    // AUQ-1.1: an option answer must carry the id of the option it selects.
+    selectedOptionId: optionId,
+  };
 }
 
 /** A session waiting on Q2 with Q1 answered (one checkpoint in the stack). */
@@ -97,7 +103,7 @@ function sessionOnSecondQuestion(): {
   const intentBeforeAnswer = state.intent;
   const understandingBeforeAnswer = state.understanding;
   const gapsBeforeAnswer = state.gapAssessment;
-  const answer1 = optionAnswer("Organize");
+  const answer1 = optionAnswer("q1-a", "Organize");
   state = run(state, [
     { type: "answer", answer: answer1 },
     { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2, cap: 12 },
@@ -149,7 +155,7 @@ describe("back — immediate prior-turn semantics", () => {
 
   it("back is rejected outside waitingForUser and without any checkpoint", () => {
     const onSecondQuestion = sessionOnSecondQuestion().state;
-    const duringUpdate = run(onSecondQuestion, [{ type: "answer", answer: optionAnswer("Search") }]);
+    const duringUpdate = run(onSecondQuestion, [{ type: "answer", answer: optionAnswer("q2-a", "Search") }]);
     expect(run(duringUpdate, [{ type: "back" }])).toBe(duringUpdate);
 
     const onFirstQuestion = run(emptySession(), [
@@ -168,10 +174,10 @@ describe("back — revision invalidates the future", () => {
       { type: "start", idea: "A vague idea" },
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
-      { type: "answer", answer: optionAnswer("Organize") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2 },
       { type: "questionOk", question: makeQuestion("q2", "Search") },
-      { type: "answer", answer: optionAnswer("Search") }, // the wrong answer
+      { type: "answer", answer: optionAnswer("q2-a", "Search") }, // the wrong answer
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Search things" } as never, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q3", "Wrong downstream question") },
     ]);
@@ -190,7 +196,7 @@ describe("back — revision invalidates the future", () => {
     // The replacement answer runs the NORMAL update path from the restored
     // state and regenerates a fresh downstream question (new id, new content).
     state = run(state, [
-      { type: "answer", answer: optionAnswer("Search-revised") },
+      { type: "answer", answer: optionAnswer("q2-a", "Search-revised") },
       {
         type: "updateOk",
         intent: { ...emptyIntent(), goal: "Search things, revised" } as never,
@@ -212,7 +218,7 @@ describe("back — revision invalidates the future", () => {
     let state = sessionOnSecondQuestion().state;
     for (let cycle = 0; cycle < 3; cycle += 1) {
       state = run(state, [
-        { type: "answer", answer: optionAnswer(`Search v${cycle}`) },
+        { type: "answer", answer: optionAnswer("q2-a", `Search v${cycle}`) },
         { type: "updateOk", intent: { ...emptyIntent(), goal: `Search v${cycle}` } as never, gaps: gapsOpen2 },
         { type: "questionOk", question: makeQuestion("q3", "Next?") },
       ]);
@@ -233,10 +239,10 @@ describe("back — revision invalidates the future", () => {
       { type: "start", idea: "A vague idea" },
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
-      { type: "answer", answer: optionAnswer("Organize") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize things" } as never, gaps: gapsOpen2 },
       { type: "questionOk", question: makeQuestion("q2", "Search") },
-      { type: "answer", answer: optionAnswer("Search") },
+      { type: "answer", answer: optionAnswer("q2-a", "Search") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Search things" } as never, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q3", "Third?") },
     ]);
@@ -252,7 +258,7 @@ describe("back — revision invalidates the future", () => {
 
     // Revising the FIRST answer rebuilds exactly one checkpoint for the turn.
     state = run(state, [
-      { type: "answer", answer: optionAnswer("Organize-revised") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize-revised") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Organize, revised" } as never, gaps: gapsOpen2 },
     ]);
     expect(state.phase).toBe("questionGenerating");
@@ -281,7 +287,7 @@ describe("back — revision invalidates the future", () => {
     expect(state.intent?.goal).toBe("Goal"); // pre-custom-answer intent restored
 
     state = run(state, [
-      { type: "answer", answer: optionAnswer("Organize") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize") },
       {
         type: "updateOk",
         intent: { ...emptyIntent(), goal: "Goal, replaced" } as never,
@@ -298,7 +304,7 @@ describe("back — revision invalidates the future", () => {
   it("an LLM failure mid-revision keeps the restored state and the preselection intact", () => {
     let state = sessionOnSecondQuestion().state;
     state = run(state, [{ type: "back" }]); // on q1, revising the first answer
-    state = run(state, [{ type: "answer", answer: optionAnswer("Search-revised") }]);
+    state = run(state, [{ type: "answer", answer: optionAnswer("q1-a", "Search-revised") }]);
     state = run(state, [
       {
         type: "llmFailed",
@@ -340,7 +346,7 @@ describe("back — cap and stall bookkeeping", () => {
     ] as const) {
       state = run(state, [
         { type: "questionOk", question: makeQuestion(id, id) },
-        { type: "answer", answer: optionAnswer(id) },
+        { type: "answer", answer: optionAnswer(`${id}-a`, id) },
         { type: "updateOk", intent: { ...emptyIntent(), goal } as never, gaps: gapsOpen, cap: 5 },
       ]);
     }
@@ -350,7 +356,7 @@ describe("back — cap and stall bookkeeping", () => {
     // Back + revise must not push the count past the cap, nor reset it.
     state = run(state, [
       { type: "back" },
-      { type: "answer", answer: optionAnswer("q4-revised") },
+      { type: "answer", answer: optionAnswer("q4-a", "q4-revised") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "G4 revised" } as never, gaps: gapsOpen, cap: 5 },
     ]);
     expect(state.phase).toBe("questionGenerating"); // answered count 4 < cap 5
@@ -358,7 +364,7 @@ describe("back — cap and stall bookkeeping", () => {
 
     state = run(state, [
       { type: "questionOk", question: makeQuestion("q5-fresh", "q5f") },
-      { type: "answer", answer: optionAnswer("q5") },
+      { type: "answer", answer: optionAnswer("q5-fresh-a", "q5") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "G5" } as never, gaps: gapsOpen, cap: 5 },
     ]);
     expect(state.history).toHaveLength(5); // exactly cap answers, no duplicates
@@ -372,7 +378,7 @@ describe("back — cap and stall bookkeeping", () => {
       { type: "start", idea: "A vague idea" },
       { type: "analysisOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, understanding, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q1", "Organize") },
-      { type: "answer", answer: optionAnswer("Organize") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },
     ]);
     expect(state.noDeltaStreak).toBe(1);
@@ -384,7 +390,7 @@ describe("back — cap and stall bookkeeping", () => {
     // A revised answer that AGAIN produces no delta is one no-delta round —
     // not two — so the breaker must not fire.
     state = run(state, [
-      { type: "answer", answer: optionAnswer("Organize-revised") },
+      { type: "answer", answer: optionAnswer("q1-a", "Organize-revised") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "Same goal" } as never, gaps: gapsOpen },
     ]);
     expect(state.phase).toBe("questionGenerating");
@@ -425,7 +431,7 @@ describe("back — compatibility with sessions persisted before checkpoints", ()
 
     // The next answer still creates exactly one checkpoint for its own turn.
     let state = run(parsed, [
-      { type: "answer", answer: optionAnswer("Search") },
+      { type: "answer", answer: optionAnswer("q2-a", "Search") },
       { type: "updateOk", intent: { ...emptyIntent(), goal: "New goal" } as never, gaps: gapsOpen },
       { type: "questionOk", question: makeQuestion("q3", "Third?") },
     ]);
@@ -544,7 +550,7 @@ describe("back — mock end-to-end", () => {
     // Answer Q1, land on Q2.
     state = sessionReducer(state, {
       type: "answer",
-      answer: optionAnswer(question1.options[0].label),
+      answer: optionAnswer(question1.options[0].id, question1.options[0].label),
     });
     state = await step(state); // updateIntent (A1)
     state = await step(state); // generateQuestion → Q2
@@ -593,7 +599,7 @@ describe("back — mock end-to-end", () => {
     expect(question2.id).not.toBe(question1.id);
     state = sessionReducer(state, {
       type: "answer",
-      answer: optionAnswer(question2.options[0].label),
+      answer: optionAnswer(question2.options[0].id, question2.options[0].label),
     });
     state = await step(state); // updateIntent (A2) → compile
     state = await step(state); // compileArtifact → done
@@ -639,14 +645,14 @@ function renderClarification(props: Partial<Parameters<typeof ClarificationView>
 describe("ClarificationView — Back control and preselection", () => {
   it("hides Back on the first question and shows it once a prior turn is revisable", () => {
     expect(renderClarification({ canBack: false })).not.toContain("← Back");
-    const html = renderClarification({ canBack: true, previousAnswer: optionAnswer("Search") });
+    const html = renderClarification({ canBack: true, previousAnswer: optionAnswer("q2-a", "Search") });
     expect(html).toContain("← Back");
     expect(html).toContain("Revising");
     expect(html).toContain("Previous answer");
   });
 
   it("badges the matching previous option and keeps Reshuffle/Done/Start over intact", () => {
-    const html = renderClarification({ canBack: true, previousAnswer: optionAnswer("Other (q2)") });
+    const html = renderClarification({ canBack: true, previousAnswer: optionAnswer("q2-b", "Other (q2)") });
     expect(html).toContain("Previous answer");
     expect(html).toContain("Reshuffle");
     expect(html).toContain("Done — compile now");
