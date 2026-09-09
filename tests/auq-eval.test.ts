@@ -68,6 +68,74 @@ describe("AUQ gold suite — per-case expectations", () => {
   });
 });
 
+describe("AUQ-3.4 soft-stop gold set — blocking vs non-blocking frontiers", () => {
+  const runs = runAuqEngineSuite(AUQ_GOLD_CASES);
+
+  it("every run left no blocking decision behind and never asked a defaultable one", () => {
+    for (const run of runs) {
+      expect(run.blockingMiss, `${run.caseId} compiled under an open must-ask`).toBe(false);
+      expect(run.askedDefaultable, `${run.caseId} requested a question with nothing must-ask open`).toBe(false);
+      expect(run.asks.filter((a) => a.defaultableTarget), `${run.caseId} defaultable ask`).toHaveLength(0);
+    }
+  });
+
+  it("every run's non-blocking survivors match its expectation", () => {
+    for (const gold of AUQ_GOLD_CASES) {
+      const run = runs.find((r) => r.caseId === gold.id)!;
+      expect(run.nonBlockingAtCompile).toEqual(gold.expect.nonBlockingAtCompile);
+    }
+  });
+
+  it("A1 (safe default): compiles with zero asks, defaultable candidate intact", () => {
+    const run = runs.find((r) => r.caseId === "A1")!;
+    expect(run.asks).toHaveLength(0);
+    expect(run.finalPhase).toBe("compiling");
+    expect(run.nonBlockingAtCompile).toEqual(["delete-vs-archive"]);
+  });
+
+  it("A2 (conflict): the REST-vs-GraphQL conflict is asked exactly once, never soft-stopped", () => {
+    const run = runs.find((r) => r.caseId === "A2")!;
+    expect(run.asks).toHaveLength(1);
+    expect(run.asks[0].decisionId).toBe("rest-vs-board-reality");
+    expect(run.finalPhase).toBe("compiling");
+    expect(run.blockingMiss).toBe(false);
+  });
+
+  it("B1 (core purpose): the must-ask fork is asked while the defaultable beside it compiles unasked", () => {
+    const run = runs.find((r) => r.caseId === "B1")!;
+    expect(run.asks.map((a) => a.decisionId)).toEqual(["core-approach"]);
+    expect(run.nonBlockingAtCompile).toEqual(["subject-breadth"]);
+  });
+
+  it("B2 (target audience) and B4 (build-goal) are asked; B3 (subject scope) is not", () => {
+    expect(runs.find((r) => r.caseId === "B2")!.asks.map((a) => a.decisionId)).toEqual([
+      "target-audience",
+    ]);
+    expect(runs.find((r) => r.caseId === "B4")!.asks.map((a) => a.decisionId)).toEqual([
+      "build-goal",
+    ]);
+    const b3 = runs.find((r) => r.caseId === "B3")!;
+    expect(b3.asks).toHaveLength(0);
+    expect(b3.nonBlockingAtCompile).toEqual(["subject-scope"]);
+  });
+
+  it("the soft-stop set proves asks follow stopClass, not question position or count", () => {
+    // A1/B3 stop at 0 asks; A2/B1/B2/B4 each stop at exactly 1 ask that is a
+    // genuine must-ask — regardless of how many candidates the frontier held.
+    const byId = Object.fromEntries(runs.map((r) => [r.caseId, r]));
+    for (const [id, expectedAsks] of [
+      ["A1", 0],
+      ["A2", 1],
+      ["B1", 1],
+      ["B2", 1],
+      ["B3", 0],
+      ["B4", 1],
+    ] as const) {
+      expect(byId[id]!.asks, `case ${id}`).toHaveLength(expectedAsks);
+    }
+  });
+});
+
 describe("AUQ product metrics (deterministic layer)", () => {
   const runs = runAuqEngineSuite(AUQ_GOLD_CASES);
   const metrics = computeAuqMetrics(runs, AUQ_GOLD_CASES);
@@ -82,6 +150,10 @@ describe("AUQ product metrics (deterministic layer)", () => {
     expect(metrics.reAskRate).toBe(0);
     // Every ask was bound in the cleaned frontier and produced a commit.
     expect(metrics.frontierRelevance).toBe(1);
+    // AUQ-3.4: the engine never compiled under an open must-ask/conflict
+    // candidate and never asked (or nearly asked) a defaultable one.
+    expect(metrics.blockingDecisionMissRate).toBe(0);
+    expect(metrics.defaultableAskRate).toBe(0);
   });
 
   it("keeps the mean ask count small across the gold set", () => {
@@ -94,6 +166,8 @@ describe("AUQ product metrics (deterministic layer)", () => {
     console.log(`\n${report}\n`);
     expect(report).toContain("Unnecessary Ask Rate");
     expect(report).toContain("Frontier Relevance");
+    expect(report).toContain("Blocking Decision Miss Rate");
+    expect(report).toContain("Defaultable Ask Rate");
   });
 });
 

@@ -9,6 +9,11 @@
  * The frontier's contract changes with AUQ-3: it is no longer "what Prompter
  * does not yet know" — it is only the decisions that genuinely warrant the
  * user's personal judgment. `Unknown ≠ Ask` is the core principle.
+ *
+ * AUQ-3.4 adds the Soft Stop contract: every frontier candidate carries a
+ * machine-readable stopClass, and the engine compiles once only
+ * defaultable/deferable candidates remain. Marking a candidate non-blocking is
+ * a commitment that Compile will proceed without asking it.
  */
 export const AUQ_ASK_POLICY = `AUQ Ask Policy — route every unknown through exactly one outcome:
 
@@ -25,5 +30,14 @@ export const AUQ_ASK_POLICY = `AUQ Ask Policy — route every unknown through ex
 Core principle: Unknown ≠ Ask. These are NEVER user decisions and must never enter decisionFrontier: ordinary implementation details; technical choices with a reasonable default; objective fact lookups; details a downstream agent can decide itself; fields filled in merely to make the prompt feel "more complete"; information the user already provided (in the original idea, in IntentState, or in an answered question); low-impact aesthetic or formatting details — unless the task itself is to design that detail.
 
 Every frontier candidate must be able to answer: "Why can Prompter not reasonably infer, retrieve, or defer this?" That answer IS the candidate's userMustDecideBecause field. If you cannot state it, the candidate does not belong in the frontier.
+
+Soft Stop contract — every frontier candidate carries exactly one stopClass:
+- "must-ask" — this decision has to be answered before Prompter can safely compile. MUST-ASK covers: a fork in the objective or fundamental scope; a major fork in target user or outcome; critical behavior; a major trade-off in success criteria; trust, privacy, data residency, or irreversible behavior; a user preference, authorization, or value judgment with no safe default; and conflict resolution (see below).
+- "defaultable" — an obvious, low-risk default exists that a competent practitioner would simply apply. Prompter will record the default as a LABELED EXPERT DEFAULT the user can override — never as a user decision.
+- "deferable" — the downstream coding agent can reasonably decide it from the compiled artifact, or it can remain an explicit open item.
+Assignment rules:
+- The engine asks only while a must-ask candidate remains open, and COMPILES once only defaultable/deferable candidates are left — a candidate you mark non-blocking WILL compile without the user ever being asked. Do not mark a decision non-blocking to be polite; mark it non-blocking only because a genuinely safe default or deferral exists.
+- defaultable is NOT secretly deciding for the user: the default must be concrete, low-risk, reversible later at low cost, and honestly labeled at compile time.
+- CONFLICT RESOLUTION IS ALWAYS MUST-ASK: when a candidate exists because a confirmed user decision/constraint contradicts a known fact or external constraint, set stopClass "must-ask" AND fill conflictWithConfirmed with one line naming the confirmed side and the contradicting fact (example: user chose "GitHub REST API"; known fact: Projects v2 board management is GraphQL-only). Never mark a conflict defaultable or deferable — the engine treats conflictWithConfirmed as blocking unconditionally.
 
 When several genuine user decisions exist, order the frontier by expected impact on the final artifact — roughly: goal / fundamental scope, then target user / outcome, then major behavior / trade-off, then success criteria, then implementation preference, then cosmetic detail. Judge impact from THIS task's context and whyItMatters, never as a fixed global order. Ask the single highest-impact decision now; never pre-plan a questionnaire — a good answer often dissolves the remaining candidates.`;

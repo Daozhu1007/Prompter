@@ -609,13 +609,24 @@ async function runLiveCase(
     const manualReviewAsks = evidence.asks.filter((ask) =>
       ask.labels.includes("MANUAL_REVIEW_REQUIRED"),
     );
-    const countOk =
-      evidence.askCount >= gold.expect.minAsks && evidence.askCount <= gold.expect.maxAsks;
-    if (unnecessaryAsks.length === 0 && countOk) {
-      evidence.deterministicVerdict =
-        manualReviewAsks.length > 0
-          ? `PASS_WITH_MANUAL_REVIEW (asks=${evidence.askCount} in ${gold.expect.minAsks}-${gold.expect.maxAsks}; manual-review: ${manualReviewAsks.map((a) => `${a.turn}:${a.decisionId} [${a.labels.join("+")}]`).join("; ")})`
-          : "PASS";
+    // AUQ-3.4 soft stop: asking FEWER than the gold window is no longer
+    // automatically wrong — a policy-correct model may classify remaining
+    // forks defaultable/deferable, and the loop then compiles without asking
+    // them. Under-asking therefore degrades to manual review (did a MUST-ASK
+    // get missed? — the AUQ-3.4 harness measures that deterministically via
+    // Blocking Decision Miss Rate); only over-asking and unnecessary asks
+    // stay hard FAILs here.
+    const overAsking = evidence.askCount > gold.expect.maxAsks;
+    const underAsking = evidence.askCount < gold.expect.minAsks;
+    if (unnecessaryAsks.length === 0 && !overAsking) {
+      if (underAsking) {
+        evidence.deterministicVerdict = `PASS_WITH_MANUAL_REVIEW (asks=${evidence.askCount} below gold window ${gold.expect.minAsks}-${gold.expect.maxAsks}; AUQ-3.4 soft stop may legitimately stop earlier once only defaultable/deferable candidates remain — verify no must-ask was missed)`;
+      } else {
+        evidence.deterministicVerdict =
+          manualReviewAsks.length > 0
+            ? `PASS_WITH_MANUAL_REVIEW (asks=${evidence.askCount} in ${gold.expect.minAsks}-${gold.expect.maxAsks}; manual-review: ${manualReviewAsks.map((a) => `${a.turn}:${a.decisionId} [${a.labels.join("+")}]`).join("; ")})`
+            : "PASS";
+      }
     } else {
       evidence.deterministicVerdict = `FAIL (asks=${evidence.askCount}, expected ${gold.expect.minAsks}-${gold.expect.maxAsks}; unnecessary=${unnecessaryAsks.map((a) => `${a.turn}:${a.decisionId}`).join(", ") || "none"})`;
     }

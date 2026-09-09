@@ -12,6 +12,7 @@ import type {
   AnswerRecord,
   ClarificationCheckpoint,
   ClarificationQuestion,
+  DecisionCandidate,
   GapAssessment,
   IntentState,
   LlmErrorInfo,
@@ -132,10 +133,38 @@ export function decideNextAfterGaps(
 }
 
 /**
+ * AUQ-3.4 SOFT STOP — the blocking test behind every ask/compile decision.
+ * A frontier candidate blocks Compile only when the user must answer it first:
+ * a must-ask stopClass, or a conflict with confirmed intent (which is always
+ * blocking, even if a model mislabels its stopClass). Absence of the
+ * stopClass is read as must-ask, so a legacy model that never emits the field
+ * keeps the pre-3.4 behavior: every candidate blocks. Nothing numeric — no
+ * score, no completeness, no ask-count logic.
+ */
+export function isBlockingCandidate(candidate: DecisionCandidate): boolean {
+  if (candidate.conflictWithConfirmed?.trim()) return true;
+  return candidate.stopClass !== "defaultable" && candidate.stopClass !== "deferable";
+}
+
+/** The open candidates that still block Compile (in frontier order). */
+export function blockingFrontierCandidates(
+  understanding: UnderstandingState | null | undefined,
+): DecisionCandidate[] {
+  return (understanding?.decisionFrontier ?? []).filter(isBlockingCandidate);
+}
+
+/**
  * Intent Core vNext termination: once a working understanding exists, the
  * decision frontier is the sole semantic reason to keep interrupting the
  * user. A null understanding is a backward-compatible restored-session path
  * and deliberately falls back to the legacy gap assessment.
+ *
+ * AUQ-3.4 soft stop: the loop asks only while a BLOCKING candidate remains.
+ * Defaultable/deferable candidates do not block Compile — they ride to the
+ * compile step and take their labeled fate there (Expert Default / explicit
+ * unresolved / downstream-agent choice). The user-configured cap and the
+ * thermal ceiling stay the final safety bounds, never the normal stopping
+ * mechanism.
  */
 export function decideNextAfterUnderstanding(
   understanding: UnderstandingState | null,
@@ -145,7 +174,7 @@ export function decideNextAfterUnderstanding(
 ): "ask" | "compile" {
   if (cap !== "unlimited" && answeredCount >= cap) return "compile";
   if (understanding !== null) {
-    return understanding.decisionFrontier.length > 0 ? "ask" : "compile";
+    return blockingFrontierCandidates(understanding).length > 0 ? "ask" : "compile";
   }
   return decideNextAfterGaps(gaps, answeredCount, cap);
 }
@@ -250,9 +279,13 @@ export function decideNextAfterUpdate(options: {
     intentHasDelta(options.intentBefore, options.intentAfter) ||
     understandingHasDelta(understandingBefore, understandingAfter);
   const noDeltaStreak = delta ? 0 : options.noDeltaStreak + 1;
+  // AUQ-3.4: "material decision" means a BLOCKING candidate. A frontier of
+  // only defaultable/deferable candidates must not keep the stall breaker
+  // claiming material decisions — soft stop would compile anyway, and it
+  // should do so without the breaker's stall notice.
   const claimsMaterialDecision =
     options.understandingAfter !== undefined && options.understandingAfter !== null
-      ? options.understandingAfter.decisionFrontier.length > 0
+      ? blockingFrontierCandidates(options.understandingAfter).length > 0
       : (options.gaps.remainingCriticalDimensions?.length ?? 0) > 0;
 
   if (noDeltaStreak >= STALL_BREAKER_ROUNDS && claimsMaterialDecision) {
@@ -331,10 +364,16 @@ function newCommitId(): string {
  *
  * 1. Structure — 2–5 options with UNIQUE ids (duplicate ids would make
  *    `selectedOptionId` ambiguous).
- * 2. Binding — while a non-empty decision frontier exists, the question MUST
- *    name exactly one frontier candidate in `addressesDecision`. A missing or
- *    nonexistent target never reaches the UI: the caller turns the problem
- *    into the same retryable invalid-question error as a broken shape.
+ * 2. Binding — while the frontier holds at least one BLOCKING candidate, the
+ *    question MUST name exactly one of those blocking candidates in
+ *    `addressesDecision` (AUQ-3.4 soft stop: a defaultable/deferable candidate
+ *    is never a legitimate ask — it compiles with a labeled fate instead). A
+ *    missing, nonexistent, or non-blocking target never reaches the UI: the
+ *    caller turns the problem into the same retryable invalid-question error
+ *    as a broken shape. When the frontier holds only non-blocking candidates
+ *    the engine never asks at all (decideNextAfterUnderstanding); the legacy
+ *    bind-to-any-candidate rule covers only that unreachable-in-production
+ *    path for robustness.
  * 3. Reshuffle identity — when regenerating alternatives for a question that
  *    had a binding, the replacement MUST target the SAME decision. Wording,
  *    options, recommendations and descriptions may all change; the target
@@ -357,10 +396,15 @@ export function questionBindingProblem(
     return "duplicate option ids";
   }
   const frontier = context.understanding?.decisionFrontier ?? [];
-  if (frontier.length > 0) {
+  const blocking = frontier.filter(isBlockingCandidate);
+  const askable = blocking.length > 0 ? blocking : frontier;
+  if (askable.length > 0) {
     if (!question.addressesDecision) return "no addressesDecision binding";
-    if (!frontier.some((candidate) => candidate.id === question.addressesDecision)) {
-      return `addressesDecision "${question.addressesDecision}" is not in the current decision frontier`;
+    if (!askable.some((candidate) => candidate.id === question.addressesDecision)) {
+      if (!frontier.some((candidate) => candidate.id === question.addressesDecision)) {
+        return `addressesDecision "${question.addressesDecision}" is not in the current decision frontier`;
+      }
+      return `addressesDecision "${question.addressesDecision}" is a non-blocking (defaultable/deferable) decision — only must-ask decisions may be asked`;
     }
   }
   const previousTarget = context.reshufflingFrom?.addressesDecision;

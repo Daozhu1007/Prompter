@@ -84,6 +84,27 @@ export function normalizeIntent(raw: z.infer<typeof wireIntentSchema>): IntentSt
 // Working understanding (provisional, revisable, and non-normative)
 // ---------------------------------------------------------------------------
 
+/**
+ * AUQ-3.4 Soft Stop Policy — the minimal machine-readable stop class of a
+ * frontier candidate. The engine keeps asking only while at least one
+ * "must-ask" candidate is open and compiles once the frontier holds only
+ * decisions that can be safely defaulted or deferred:
+ *
+ * - "must-ask"    — the decision has to be answered before Prompter can safely
+ *                   compile (objective/fundamental-scope fork, major target-user
+ *                   or outcome fork, critical behavior, major success-criteria
+ *                   trade-off, trust/privacy/data-residency/irreversible
+ *                   behavior, a preference with no safe default, or conflict
+ *                   resolution between confirmed intent and known facts).
+ * - "defaultable" — an obvious low-risk default exists; Prompter records it as
+ *                   a LABELED Expert Default (never as a user decision).
+ * - "deferable"   — the downstream coding agent can reasonably decide it, or it
+ *                   can remain an explicit open item.
+ */
+export const frontierStopClassSchema = z.enum(["must-ask", "defaultable", "deferable"]);
+
+export type FrontierStopClass = z.infer<typeof frontierStopClassSchema>;
+
 export const decisionCandidateSchema = z.object({
   id: z.string(),
   decision: z.string(),
@@ -96,6 +117,23 @@ export const decisionCandidateSchema = z.object({
    * before; the prompts require it for every candidate.
    */
   userMustDecideBecause: z.string().optional(),
+  /**
+   * AUQ-3.4 soft-stop class. Optional (additive): a model that never emits it
+   * keeps working exactly as before — absence is read as "must-ask" (the
+   * pre-3.4 behavior where every frontier candidate blocks Compile), so a
+   * legacy or silent model can only ever under-stop, never over-stop.
+   */
+  stopClass: frontierStopClassSchema.optional(),
+  /**
+   * AUQ-3.4 conflict class: present when this candidate exists because a
+   * confirmed user decision/constraint conflicts with a known fact or external
+   * constraint (e.g. the user chose "GitHub REST API"; facts say Projects v2
+   * board management is GraphQL-only). The value states the confirmed side and
+   * the contradicting fact in one line. Engine-enforced: a conflict candidate
+   * is ALWAYS blocking regardless of stopClass — soft stop is never allowed
+   * while one is unresolved.
+   */
+  conflictWithConfirmed: z.string().optional(),
   competingDirections: z.array(z.string()).min(2).max(5),
 });
 
@@ -114,6 +152,15 @@ export const wireDecisionCandidateSchema = z.object({
   decision: z.string().min(1),
   whyItMatters: z.string().min(1),
   userMustDecideBecause: z.string().min(1).nullish(),
+  /**
+   * Lenient on the wire (plain string, not the enum): a provider that does
+   * not enforce the JSON schema may emit "MUST_ASK"/casing variants, and one
+   * bad candidate must not fail the whole analysis. Normalized below —
+   * unrecognized values fall back to undefined = must-ask = blocking, so
+   * garbage can only ever under-stop, never over-stop.
+   */
+  stopClass: z.string().nullish(),
+  conflictWithConfirmed: z.string().nullish(),
   competingDirections: z.array(z.string().min(1)).min(2).max(5),
 });
 
@@ -121,6 +168,21 @@ export const wireUnderstandingStateSchema = z.object({
   workingTheory: z.string().min(1),
   decisionFrontier: z.array(wireDecisionCandidateSchema).max(5),
 });
+
+/**
+ * Wire → stopClass, tolerantly. Accepts the canonical hyphenated forms plus
+ * the natural variants a model might emit ("MUST_ASK", "must ask",
+ * "default", "defer"). Anything unrecognized maps to undefined, which the
+ * engine reads as must-ask (pre-3.4 blocking behavior) — the fail-safe
+ * direction for an additive contract.
+ */
+function normalizeStopClass(raw: string | null | undefined): FrontierStopClass | undefined {
+  const value = raw?.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (value === "must-ask" || value === "mustask") return "must-ask";
+  if (value === "defaultable" || value === "default") return "defaultable";
+  if (value === "deferable" || value === "defer") return "deferable";
+  return undefined;
+}
 
 export function normalizeDecisionCandidate(
   raw: z.infer<typeof wireDecisionCandidateSchema>,
@@ -131,6 +193,10 @@ export function normalizeDecisionCandidate(
     whyItMatters: raw.whyItMatters.trim(),
     userMustDecideBecause: raw.userMustDecideBecause?.trim()
       ? raw.userMustDecideBecause.trim()
+      : undefined,
+    stopClass: normalizeStopClass(raw.stopClass),
+    conflictWithConfirmed: raw.conflictWithConfirmed?.trim()
+      ? raw.conflictWithConfirmed.trim()
       : undefined,
     competingDirections: raw.competingDirections.map((direction) => direction.trim()),
   };

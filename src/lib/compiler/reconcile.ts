@@ -496,7 +496,10 @@ export function reconcileArtifact(
 
   // Unresolved questions are authoritative: the agent must see what the user
   // never specified, even if the model dropped them — minus entries the
-  // confirmed sections already settle.
+  // confirmed sections already settle. AUQ-3.4: a conflict-class candidate
+  // (confirmed intent vs known fact) is projected with its conflict stated, so
+  // the downstream agent can never read the confirmed side as an
+  // unconditionally executable instruction without seeing the flag.
   const confirmedTokens = new Set(
     [...requirements, ...constraints, ...decisions, ...acceptanceCriteria].flatMap(
       (item) => tokenize(item),
@@ -504,7 +507,11 @@ export function reconcileArtifact(
   );
   const unresolvedItems = dedupeNear([
     ...intent.unresolvedQuestions,
-    ...(understanding?.decisionFrontier ?? []).map((item) => item.decision),
+    ...(understanding?.decisionFrontier ?? []).map((item) =>
+      item.conflictWithConfirmed?.trim()
+        ? `${item.decision} — unresolved conflict: ${item.conflictWithConfirmed.trim()}`
+        : item.decision,
+    ),
     ...candidate.unresolvedItems,
   ]).filter((item) => !isContradictedByConfirmed(item, confirmedTokens));
 
