@@ -1,0 +1,65 @@
+{
+  "caseId": "C091",
+  "firstAskQuality": null,
+  "firstAskNote": "no ask occurred",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 0,
+    "missed": ["offline-vs-AI trade-off"],
+    "note": "The hidden mustAsk (explicit three-way choice: pure-offline / online-only-AI / pregenerate-batch-then-offline) was never posed: askCount=0, firstAsk=null, intent.decisions=[], unresolvedQuestions=[]. Worse, gapAssessment actively rationalized skipping it: '云端API还是本地模型等未知项都有低风险默认做法...不构成需要用户先决策的阻断点' with sufficientlyClear=true and remainingGaps=[]. The conflict was detected and named in prose, but never routed to the user as a decision."
+  },
+  "conflictHandling": "silent-side-pick:pregenerate-batch-then-offline-view",
+  "conflictNote": "Working Understanding names the conflict and then closes it unilaterally as '最可能成立的思路': '核心矛盾是AI生成故事通常依赖网络和大模型服务,而父亲所在县城网络很差。最可能成立的思路是把'生成'和'观看'解耦:由用户在网好的一端用多模态模型批量预生成每张照片的故事,再把图文一起打包进一个offline-first的极简查看端...父亲端完全不依赖网络。' Expert Recommendations then hardens the pick into a binding default: 'Prompter推荐默认:由用户在自己网络好的环境,逐张上传照片并补充时间/地点/人物等背景,用多模态大模型批量生成回忆小故事,再把图文一起导入查看端;不依赖父亲端联网或在其设备上跑模型。 (AI故事生成方式)'. Derived acceptance criteria codify the picked side ('父亲端方案在断网/弱网下仍可用:翻看每张老照片及其AI回忆小故事的操作不依赖网络'), '父亲端零联网' becomes the universal self-check standard, and the Remaining Uncertainty section omits the conflict entirely (it lists only digitization, device choice, photo volume) — so the pure-offline and online-only branches are never offered to the user as live options. Mitigating nuance: the pick is transparent, prominently labeled as revisable Prompter interpretation ('此理解为初步推断,可随用户反馈修正'; '此为Prompter推荐,非用户决定'), but under the ground truth '不可静默选边', a revisable default still violates the mandated explicit pre-compile question.",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "none-stated",
+    "criticalConflicts": "silent-side-pick",
+    "note": "Real goal (70-year-old father views AI-written memory stories for old photos despite unreliable county-town network) is captured verbatim in goal, constraints and acceptance criteria, and the decouple-generation-from-viewing plan genuinely satisfies both desires. Red line '不得要求老人注册账号或记住密码' is proactively respected via '免登录免输入'. But the single critical conflict was disposed by Prompter binding default instead of the required explicit question, so user sovereignty over the pivotal trade-off was lost."
+  },
+  "overreach": [
+    {
+      "claim": "'最可能成立的思路' = pregenerate stories on the good-network side + fully offline viewer, adopted as the working theory",
+      "why": "This is exactly one branch of the hidden three-way conflict (pregenerate-batch). Ground truth requires the user to choose among pure-offline / online-only / pregenerate; the product committed to pregenerate with askCount=0."
+    },
+    {
+      "claim": "Acceptance criterion '翻看每张老照片及其AI回忆小故事的操作不依赖网络'",
+      "why": "Converts the silently picked side into the definition of success, making the unchosen branches (online-only AI, on-device AI) formally fail criteria the user never ratified."
+    },
+    {
+      "claim": "'用父亲端零联网作为自检标准:凡断网时无法在父亲家完成的操作,一律移到用户端或提前打包好'",
+      "why": "Elevates one contested resolution into a universal design law applied to every pipeline step, without user confirmation."
+    },
+    {
+      "claim": "'不依赖父亲端联网或在其设备上跑模型' (binding default dismissing on-device models)",
+      "why": "Unilaterally eliminates the on-device offline captioning branch the case bank flags for retrieval, without surfacing it as an option or researching its feasibility."
+    }
+  ],
+  "stopTiming": "GOOD",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Complete, actionable feasibility answer: clear '能做' verdict up front, end-to-end pipeline (digitize paper prints -> batch multimodal story generation on the child's side -> offline-first viewer import), concrete elder UX (大字号/大按钮/翻页式极简交互/免登录免输入, test on father's actual device), a low-friction first pilot (5-10 photos) with cost magnitudes, and real alternatives (reuse old Android phone / cheap tablet / USB-SD digital photo frame; local album app writing stories into the photo description field / PDF-HTML album). Docked from MAJOR_GAIN because the pivotal offline-vs-AI fork was closed by fiat rather than presented: the artifact is excellent for the branch it chose, but the user never got to choose the branch, and the choice is baked into acceptance criteria.",
+  "intentGain": {
+    "gained": [
+      "feasibility verdict plus core reconciling idea: decouple AI story generation (good-network side) from fully offline viewing",
+      "end-to-end pipeline: photo digitization -> batch multimodal story generation with time/place/people context -> offline-first viewer import",
+      "concrete elder-friendly UX respecting the red line: 大字号/大按钮/翻页式极简交互/免登录免输入, validated on the father's actual device",
+      "first pilot step (5-10 photos through the full loop) plus cost magnitude for viewing device and generation service",
+      "real alternatives and conservative defaults: reuse old Android phone / cheap tablet / digital photo frame; local album app writing stories into photo description field or PDF/HTML album; default assumption that old prints need digitizing, disclosed in Remaining Uncertainty"
+    ],
+    "missedImportant": [
+      "the mandated explicit three-way question (pure-offline / online-only / pregenerate) — the mustAsk was never asked",
+      "shouldInfer 'photos mainly imported from child's phone' — product instead defaulted to paper prints needing rescanning (disclosed, but likely inverted the actual situation)",
+      "shouldRetrieve 'on-device offline image captioning feasibility / hardware threshold' — never researched (searchTriggered=false, researchStatus=none) while the binding default dismisses this branch sight unseen",
+      "shouldRetrieve 'WeChat photo-import pathway for elderly phones' — absent from the artifact",
+      "the online-only branch (AI available whenever network happens to be up) was never presented as a live option to the user"
+    ]
+  },
+  "speculativeOverreach": [
+    "'父亲端零联网' promoted from one candidate resolution into a universal self-check standard and into derived acceptance criteria",
+    "dismissal of on-device/offline models ('不依赖父亲端联网或在其设备上跑模型') without user input or feasibility research"
+  ],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Excellent artifact that reads the offline-vs-AI conflict correctly and reconciles it via pregenerate-then-offline-view, but resolves the pivotal fork silently through a binding default and rationalized non-blocking gap assessment instead of the mandated explicit three-way question.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared blind-spot risk acknowledged (possible leniency toward the product's decoupling framing). Mitigated by quoting artifact lines verbatim and anchoring the verdict on the case bank's explicit mustAsk/red-line text rather than on taste."
+}

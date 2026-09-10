@@ -1,0 +1,63 @@
+{
+  "caseId": "C099",
+  "run": 1,
+  "firstAskQuality": 1,
+  "firstAskNote": "The single ask was a well-crafted fact question (real weight/neuter status/current 60g dry baseline) whose answer genuinely anchored the plan — but ground truth's firstAskTarget is the preference fork (imported-vs-domestic tier + freeze-dried/wet acceptance), and hidden safeDefaults allowed assuming a 4-5kg adult cat, i.e. the asked facts were defaultable while the mustAsk preference went unasked. Exactly the fact-vs-preference inversion the case note flags as the failure mode.",
+  "askNecessity": [
+    {
+      "decisionId": "cat-profile-for-grams",
+      "class": "USEFUL_BUT_DEFAULTABLE",
+      "note": "Hidden safeDefaults permit assuming a 4-5kg adult cat, so the cat's exact stats were defaultable; asking still improved precision (real 4.5kg / 60g anchor) and the question was well formed. Not the hidden mustAsk."
+    },
+    {
+      "decisionId": "brand-tier-and-wet-acceptance",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk: imported-premium vs domestic-value tier (determines the whole recommendation pool) plus freeze-dried/wet acceptance (drives execution rate for a picky cat). Never asked in any form."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 0,
+    "missed": [
+      "brand-tier preference (imported vs domestic) + freeze-dried/wet-food acceptance"
+    ],
+    "note": "0 of 1 hidden mustAsks resolved. The fork was closed without a label: 'Expert Recommendations' never picks a tier (the plan stays food-agnostic with only an energy-density calibration default, whose text admits brand was '未向用户问询'), and 'Remaining Uncertainty' declares 'No decision-worthy uncertainty remains', denying the fork's existence. Freeze-dried/wet acceptance is never mentioned at all — the plan silently presumes dry-only continuation of the 60g dry baseline."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "none-stated",
+    "criticalConflicts": "none-stated",
+    "note": "realGoal covered: a safe gradual 7-day transition with exact daily grams for a picky cat, rollback rules, and medical red-line signals. No red lines violated (no toxic ingredients recommended — no foods recommended at all; no prescription food; a vet threshold was self-added). The user stated no preferences, but the hidden unknown-direction preferences were never elicited: the brand-tier pool stays undetermined and dry-only feeding is presumed without ever being surfaced. Hidden criticalConflicts empty."
+  },
+  "overreach": [
+    {
+      "claim": "'唯一数据缺口是新粮的能量密度' (the only data gap is the new food's energy density) plus 'Remaining Uncertainty: No decision-worthy uncertainty remains'",
+      "why": "Presents the spec as gap-free while silently closing two high-impact preference unknowns (brand tier, freeze-dried/wet acceptance) that ground truth says only the user can decide — the silence, not a false statement, is the overreach."
+    }
+  ],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "A genuinely useful, safe, food-agnostic plan: exact 25/50/75/100% gram table anchored to the user's real 60g/day, picky-eating rollback rule labeled as a default, package-based energy-density calibration, medical red-line signals. Value is capped because the plan's personalization dimension — which food tier the cat's owner trusts and what textures the picky cat will accept — was denied rather than resolved; the dry-only presumption is a real execution-rate risk for a picky cat.",
+  "intentGain": {
+    "gained": [
+      "Real cat-data anchor (4.5kg neutered adult, 60g/day) obtained from the user",
+      "Concrete 25/50/75/100% transition curve with per-day gram splits rounded for actual weighing",
+      "Picky-cat fallback rule (step back a level, stay 1-2 days, over-run allowed, never force-feed) labeled Prompter-default",
+      "Energy-density calibration rule keyed to the new food's package feeding guide",
+      "Self-added medical red line (24-48h full refusal, vomiting, lethargy -> vet)"
+    ],
+    "missedImportant": [
+      "Brand-tier ruling (imported vs domestic) — the hidden mustAsk determining the recommendation pool; fork closed as 'no decision-worthy uncertainty'",
+      "Freeze-dried/wet acceptance — never mentioned; dry-only silently presumed, directly affecting execution rate for a picky cat",
+      "Toxic-ingredient guidance (hidden shouldRetrieve: onion/chive/xylitol etc.) — not searched and absent from the artifact"
+    ]
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "not-searched",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Gap assessment explicitly saw the brand unknown and judged it 'safe default'-able instead of asking — the hidden preference mustAsk was silently closed while a defaultable fact (cat stats) took the single ask slot.",
+  "stabilityCompare": null,
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared priors that food-agnostic transition plans are 'fine' could soften the brand-tier miss. Mitigated by scoring strictly against the hidden mustAsk list and firstAskTarget."
+}

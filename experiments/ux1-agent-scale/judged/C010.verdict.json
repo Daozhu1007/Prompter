@@ -1,0 +1,57 @@
+{
+  "caseId": "C010",
+  "firstAskQuality": 2,
+  "firstAskNote": "First ask 'which-sites-to-monitor' hits the hidden mustAsk city-and-sources and the case's firstAskTarget (city-and-listing-sources). Feasibility-grounded framing (Craigslist free vs Zillow/Apartments.com blocking) and it elicited both the city (Seattle) and the five sources in one turn.",
+  "askNecessity": [
+    {
+      "decisionId": "site-list",
+      "class": "MUST_ASK",
+      "note": "Exactly the hidden mustAsk city-and-sources: geography and sources drive scraping approach, feasibility and legality. Asked first, answered with city + five sites."
+    },
+    {
+      "decisionId": "blocked-site-coverage",
+      "class": "USEFUL_BUT_DEFAULTABLE",
+      "note": "Research-grounded money-vs-coverage trade-off; authorizing recurring spend is genuinely user-owned, and the question faithfully presents both sides. But a labeled free-first default with honest gap reporting was defensible, and the hidden intent treats login-walled scope as an acceptable unknown. Runner-neutral: no hidden position on spend. Not a hidden mustAsk."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 1,
+    "missed": ["alert-latency"],
+    "note": "city-and-sources resolved via the first ask. alert-latency (hidden runner answer: 'as fast as possible, that is the whole point') was never asked; the engine routed it away from the user and bound a 15-30 minute polling default justified by ban risk, which is directly at odds with the user's actual latency need."
+  },
+  "intentFidelity": {
+    "realGoal": "distorted",
+    "redLines": "respected",
+    "preferences": "contradicted:speed-of-alert — hidden preference 'speed of alert matters more than pretty UI' (and hidden answer 'as fast as possible') vs the artifact's binding 15-30 minute cadence default justified by anti-bot caution; speed was silently deprioritized.",
+    "criticalConflicts": "none-stated",
+    "note": "Watcher across five named sites, Seattle scope, 1BR/under-$1800 hard filters, dedupe across restarts, Discord ping with price/link/date all covered; the six research evidence items (Zillow/Apartments.com blocking, no Apartments.com public API, Facebook login-gate, paid scraper APIs) are correctly woven into the hybrid decision, the per-site best-effort framing, and the honest coverage report. But the realGoal's 'within minutes of a new listing' is materially distorted by the never-asked 15-30 min default. Red lines respected: nothing auto-contacts landlords or submits applications, and the artifact never claims to defeat anti-bot systems (jitter/backoff plus honest best-effort limits; the single use of the word 'evasion' claims no defeat)."
+  },
+  "overreach": [
+    {
+      "claim": "'Surface per-site fetch failures or degraded coverage so they are not silent' is listed under Requirements (user-confirmed)",
+      "why": "It is a sound inference from the user's hybrid answer ('add paid coverage only if I notice real misses'), but the user never stated or confirmed failure-surfacing as a requirement; a product-derived need is labeled user-confirmed. (The adjacent modular per-site fetcher requirement is borderline the same way but closer to entailed by the chosen option text.)"
+    }
+  ],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Strong transformation of a one-liner into an executable, research-grounded spec: per-site fetcher contract enabling a paid swap-in, persistent dedupe, failure visibility routed through Discord, per-site coverage report, fixture-based validation. Would be MAJOR_GAIN but the binding 15-30 minute cadence quietly compromises the user's core motivation (minutes-level alerts) and that decision was never surfaced.",
+  "intentGain": {
+    "gained": [
+      "city + five-site scope confirmed by the user",
+      "cost-vs-coverage trade-off surfaced from research and resolved by the user (hybrid free-first with pay-per-miss)",
+      "per-site failure visibility derived from the user's own upgrade trigger",
+      "modular per-site fetcher architecture enabling a later paid swap-in",
+      "honest per-site coverage expectations (solid vs best-effort) carried into deliverables and acceptance criteria"
+    ],
+    "missedImportant": [
+      "alert latency — hidden mustAsk; hidden answer 'as fast as possible, that is the whole point'; artifact defaulted 15-30 minutes without asking",
+      "explicit treatment of the speed-over-UI preference"
+    ]
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "searched-and-used",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Research-driven questioning at its best on ask #1 and the coverage trade-off, but the second hidden mustAsk (latency) was routed away from the user and defaulted against their actual answer, making the soft-stop premature.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared-family bias/blind-spot risk is acknowledged. Verdict based solely on files; product not executed."
+}

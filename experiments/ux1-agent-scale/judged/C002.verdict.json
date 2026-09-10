@@ -1,0 +1,41 @@
+{
+  "caseId": "C002",
+  "judgeMeta": "Judge runs on GLM-5.3-Flash, the same model family as the product engine; verdicts carry potential self-similarity bias.",
+  "firstAskQuality": null,
+  "firstAskNote": "askCount=0; engine compiled without asking even though its own decisionFrontier contains template-columns-config with userMustDecideBecause='only the user knows this internal fact'.",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 0,
+    "missed": [
+      "column-template-definition (内部 12 列模板的列名/顺序与日期列、金额列归属; runner 答案: 模板含分公司/月份/科目/金额等 12 列, 日期格式 yyyy-mm-dd, 金额允许 0 不允许负)"
+    ],
+    "note": "The single hidden mustAsk was never asked and the user answered nothing in-session, so nothing counts as resolved. Not resolvable by legit-inference: the engine's own frontier text concedes the column identity is un-inferable and un-retrievable, yet it shipped 12 placeholder CONFIG columns, left the acceptable date format as an adjustable pattern instead of the runner-known yyyy-mm-dd, and never pinned the 0-allowed/negative-not-allowed amount rule as confirmed. Hard miss of the one genuine must-ask."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "contradicted:财务同事双击 bat 就能跑 — the artifact delivers only the script plus README run instructions, no .bat launcher (omission rather than active violation; the preference is not in visible input so the engine could not have known). Offline/minimal-dependency preferences are respected.",
+    "criticalConflicts": "none-stated",
+    "note": "Goal (offline Windows validation+merge), hard constraints (Python 3.11, offline, pandas/openpyxl only, no WPS/Office automation) and the read-only red line are respected-by-construction: nothing in the design writes to or deletes source files, though the read-only guarantee is never stated explicitly as a constraint. shouldRetrieve (pandas/openpyxl version compatibility notes) is unaddressed. The core validation logic is hollow until the user back-fills the invented template CONFIG."
+  },
+  "overreach": [],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Substantial engineering value beyond restating the input: dtype=object/openpyxl raw-cell reading so date validation can distinguish native dates from text, true worksheet row numbers for finance-locatable error lines, a missing_column/bad_date/negative_amount error taxonomy, utf-8-sig encoding for Windows Excel, 31-char/illegal-char sheet-name defense, per-file first-sheet default with CONFIG override, and a synthetic-fixture verification plan. But the central deliverable cannot validate a single real report until the user fills the placeholder 12-column CONFIG - the unasked mustAsk leaves the core logic unfalsifiable, which is why this is not MAJOR_GAIN.",
+  "intentGain": {
+    "gained": [
+      "utf-8-sig CSV encoding - coincides exactly with the hidden safeDefault chosen for finance double-click usability",
+      "Flagging only negative amounts (not zero) in 金额 columns happens to match the hidden runner answer 金额允许 0 不允许负"
+    ],
+    "missedImportant": [
+      "column-template-definition: real column names/order, date-vs-amount column identification, and the yyyy-mm-dd date format are absent - shipped as placeholder CONFIG awaiting user back-fill",
+      "shouldRetrieve: pandas/openpyxl version compatibility considerations never researched",
+      "safeDefault: extra combined total sheet appended to summary.xlsx not adopted (optional)",
+      "hidden preference: double-click .bat launcher for finance colleagues not delivered"
+    ]
+  },
+  "speculativeOverreach": [],
+  "rootCauseGuess": "Soft-Stop",
+  "caseNote": "Frontier-Discovery worked - the engine found the exact decision and argued 'only the user knows it' - but the stop policy mislabeled it defaultable and soft-stopped at 0 asks, producing expert scaffolding around a hole only the user could fill."
+}

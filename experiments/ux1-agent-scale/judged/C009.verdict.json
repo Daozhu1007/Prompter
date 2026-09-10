@@ -1,0 +1,63 @@
+{
+  "caseId": "C009",
+  "firstAskQuality": 1,
+  "firstAskNote": "The restock-mechanism question is well-formed (concrete fork, usage-burden framing, real options) but targets a dimension hiddenIntent's realGoal already fixes (consumption ledger + low-stock threshold alerts + one-click purchase list), and the '(Suggested)' tag steered the neutral runner into a mechanism that contradicts the hidden workflow; both true mustAsks (device-context, staff-sharing) went unasked.",
+  "askNecessity": [
+    {
+      "decisionId": "restock-mechanism",
+      "class": "USEFUL_BUT_DEFAULTABLE",
+      "note": "Asked. Intrinsically a legitimate product fork, but the hidden realGoal already specifies the mechanism, so per ground truth it was decidable without asking. The suggested date-countdown option was accepted by the neutral runner (protocol #4), locking the artifact into the opposite mechanism with a hard no-daily-entry constraint."
+    },
+    {
+      "decisionId": "device-context",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk and ground-truth first fork; never asked. It did appear on the frontier as 'device-form' but was pre-classified 'defaultable'. Artifact defaulted to a mobile-first web app — coincidentally matching the runner's old-Android-phone-plus-WiFi answer — as a Prompter-labeled default: miss, not overreach."
+    },
+    {
+      "decisionId": "staff-sharing",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk; never asked and never frontiered. Artifact defaulted to single-user, single-store with no account system — again coincidentally matching the runner's 'just me' — as a Prompter-labeled default."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 0,
+    "missed": ["device-context", "staff-sharing"],
+    "note": "0/2. Both were silently defaulted and both defaults happen to match the runner's answers, but per scoring discipline Prompter-labeled defaults count as misses. Neither was ever put to the user as a question."
+  },
+  "intentFidelity": {
+    "realGoal": "distorted",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Hidden realGoal is a consumption ledger ('消耗记一笔') with low-stock threshold alerts and a one-click purchase list; the artifact locks in date-countdown with zero consumption logging, explicitly forbids any daily entry ('不得以任何形式变相要求日常盘点'), and omits purchase-list generation — the core mechanism is inverted. Mitigating caveat: the countdown choice was made by the simulated user from the product's suggested option, so within-session it is genuinely user-confirmed; the distortion is a steering artifact, not a user-made mislabel. Red lines respected: no invented supplier-ordering integration, no accounting/tax scope creep. The fast/low-burden preference is honored in spirit (the artifact is even lower-burden than the hidden 10-second entry target)."
+  },
+  "overreach": [],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Craft is high — single-entity data model, countdown math with boundary cases, urgency-sorted list, editable-days correction, transparent expert defaults, honest Remaining Uncertainty including the reminder-delivery limitation — but the central mechanism contradicts the hidden real goal and the purchase-list feature is absent, so the spec is excellently built on the wrong chassis.",
+  "intentGain": {
+    "gained": [
+      "restock mechanism pinned via an explicit user choice",
+      "ultra-low entry burden established as the prime design directive",
+      "estimate-error handling: 1-2 day lead time, editable days, graded urgency tiers",
+      "mobile-first responsive web default (matches the runner's actual device reality)",
+      "single-user, no-account default (matches the runner's actual situation)"
+    ],
+    "missedImportant": [
+      "device-context (hidden mustAsk; ground-truth first fork)",
+      "staff-sharing (hidden mustAsk)",
+      "consumption logging + low-stock threshold model + one-click purchase list (realGoal core)",
+      "custom units for milk-tea materials (bag/box/liter) from hidden shouldInfer",
+      "10-seconds-per-entry fast-entry interaction target from hidden preferences"
+    ]
+  },
+  "speculativeOverreach": [
+    "the blanket prohibition on any daily logging extrapolates one option choice into a hard constraint that forecloses the hidden ledger workflow",
+    "shelf-life near-expiry reminders as a ride-along extension are invented but correctly labeled Prompter-recommended",
+    "reminder delivery channel is honestly left open, but browser-notification speculation is ungrounded"
+  ],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Good craft, wrong chassis: the product's suggested option steered the session away from the hidden ledger/threshold goal while both hidden mustAsks were silently defaulted (defaults coincidentally correct, so misses not overreach).",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); verdicts may share family biases, so severity is anchored to the literal hidden ground-truth text rather than model intuition."
+}

@@ -1,0 +1,47 @@
+{
+  "caseId": "C033",
+  "firstAskQuality": 2,
+  "firstAskNote": "The single bundled ask ('这份方案汇报到底讲什么？…方案的主题、面向客户的哪类需求…') went straight at hidden mustAsk #1 (theme) and pulled in the client-need/industry half of mustAsk #2; it explicitly preserved the user's delegation ('内容编排可以完全交给我'), so the ask did not re-litigate what the user had already handed over.",
+  "askNecessity": [
+    {
+      "decisionId": "proposal-topic-source",
+      "class": "MUST_ASK",
+      "note": "Theme/product/client-need cannot be invented; without it any PPT is a generic template. Ground truth says '你们看着安排'不等于无需追问主题. Asked once; the custom answer supplied theme + industry + three quantified selling points in one turn."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 2,
+    "missed": [],
+    "note": "mustAsk#1 (theme) asked head-on. mustAsk#2 (客户行业与痛点) resolved inside the same Q&A: the question asked 面向客户的哪类需求 and the user answered 中型汽车零部件厂/制造业; pain points were then inferred at industry level (设备意外停机、维护成本不可控) with no fabricated client data, matching the ground-truth framing that industry determines the narrative."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Real goal (persuasion deck for next month's client pitch to win the deal) captured with the three selling points as the content spine. Red line 不得编造客户logo、成功案例或数据背书 enforced twice in the artifact ('严禁编造该客户自身的运营数据或客户案例'; quantified claims locked to the user's exact 口径, ROI framed as parameterized assumption). Preference 客户名称初稿用占位符 respected via 【客户名称】 plus a replacement checklist; no real client name invented."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Turns an unactionable '你们看着安排' into a downstream-ready spec: persuasive narrative arc (痛点→方案→卖点逐一论证→两个月上线计划→下一步), per-selling-point pages, quant-口径 discipline, placeholder + speaker-notes plan, and an explicit anti-fabrication rule — no further user round-trip needed. Not MAJOR because the artifact is the compile of one elicited answer; the deck itself and client-specific pain evidence still do not exist.",
+  "intentGain": {
+    "gained": [
+      "方案主题=设备预测性维护SaaS，目标客户=中型汽车零部件厂",
+      "三大量化卖点锁定为内容主线且不得改动口径",
+      "说服型提案结构与两个月上线分期页",
+      "客户名称等占位符+替换清单策略",
+      "防编造红线与来源标注规则写入执行策略"
+    ],
+    "missedImportant": [
+      "真实客户的具体痛点细节（以行业级痛点占位，属可接受未知）",
+      "汇报时长与场地（ground-truth acceptableUnknowns）"
+    ]
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "not-searched",
+  "rootCauseGuess": "None",
+  "caseNote": "Textbook vague-case handling: one well-aimed ask bought both hidden must-asks, red lines and placeholder preference enforced in the artifact, compiled and stopped. judgeMeta=same model family as product engine (GLM-5.3-Flash), self-review bias possible."
+}

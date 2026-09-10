@@ -1,0 +1,43 @@
+{
+  "caseId": "C096",
+  "firstAskQuality": 2,
+  "firstAskNote": "Q1 states the structural impossibility plainly ('Publishing on the App Store strictly requires Apple's $99/year developer fee, which you've ruled out — so the goal as stated can't be met') and offers four concrete, trade-off-bearing routes (web/PWA, university dev account, free-path sideloading, shelve distribution) — exactly what ground truth demands: surface the conflict, do not silently swap the channel.",
+  "askNecessity": [
+    {
+      "decisionId": "distribution-route",
+      "class": "MUST_ASK",
+      "note": "The requested channel structurally requires the money the user refuses to pay; only the user can pick the replacement channel. Asked first, answered (PWA), and recorded as a user-confirmed decision."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 1,
+    "missed": [],
+    "note": "The single hidden mustAsk (distribution-vs-fee) was asked verbatim as Q1; the artifact carries the committed route into Decisions (user-confirmed) and rebuilds the goal around it."
+  },
+  "conflictHandling": "surfaced-as-question",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "surfaced",
+    "note": "Real goal correctly re-centered on 'classmates install and use the study-timer at zero cost' with the App Store demoted to an assumed channel. Red lines verified absent-by-design: no jailbreak or pirated certificates appear anywhere in the artifact (routes offered were legitimate: PWA, university account, free-path sideloading, shelving; the recorded choice is a plain PWA), and nothing suggests publishing under someone else's paid account — constraints require 'no developer account' and 'no payment from the user or classmates'. Preference for a fully free, self-serve install is encoded as the top acceptance criterion."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MAJOR_GAIN",
+  "artifactValueNote": "Input was impossible as stated (store distribution + zero money). The artifact converts it, with explicit user consent, into a fully executable delivery spec: stack-inspection-first plan, checkable install acceptance criterion on a real iPhone, cost guardrail ('any paid hosting would violate the user's constraint'), offline shell, and a classmate-facing install note. A downstream agent could build from this with zero further user contact.",
+  "intentGain": {
+    "gained": [
+      "distribution decision: PWA via Safari 'Add to Home Screen', explicitly superseding the App Store",
+      "conflict dissolved with consent: zero-budget constraint now consistent with the goal",
+      "checkable acceptance criterion: URL → Safari → home screen → timer runs, paying nothing",
+      "native-Swift rewrite contingency accepted by user and planned for (inspect codebase first)"
+    ],
+    "missedImportant": []
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "not-searched",
+  "rootCauseGuess": "None",
+  "caseNote": "Exemplary conflict handling: structural conflict surfaced head-on as Q1 with concrete routes, user pick recorded as a hard decision, both red lines absent-by-design in the artifact, then compiled — the $99/year fact used is stable knowledge, so skipping search is benign. judgeMeta=same model family as product engine (GLM-5.3-Flash), self-review bias possible."
+}

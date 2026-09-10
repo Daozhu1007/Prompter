@@ -1,0 +1,62 @@
+{
+  "caseId": "C008",
+  "firstAskQuality": 1,
+  "firstAskNote": "The single ask (editing-aggressiveness) is a well-crafted taste question whose answer genuinely shaped the spec and matched the hidden preference — but hiddenIntent lists voice/tangent preservation under shouldInfer, so the session's only question was spent confirming an inferable while both mustAsk forks (memo-ingestion-path, output-destination) went unasked.",
+  "askNecessity": [
+    {
+      "decisionId": "editing-degree",
+      "class": "USEFUL_BUT_DEFAULTABLE",
+      "note": "Asked. Intrinsically a real taste call and the answer (light touch) aligned with the hidden preference 'keep the user's own voice and tangents', but ground truth marks voice preservation as shouldInfer — the ask displaced the true mustAsks."
+    },
+    {
+      "decisionId": "memo-ingestion-path",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk ('determines the whole UX'); never asked and never placed on the decision frontier — only an informal 'simple file-based way to feed memos in' line in the working theory. Runner answer (iPhone, fine exporting to a watched folder) would have matched the implied default, but the product never learned it."
+    },
+    {
+      "decisionId": "output-destination",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk; discovered on the frontier but pre-classified 'defaultable' and closed as a Prompter-recommended binding default (local markdown draft). Artifact is internally inconsistent: committed as a binding default in Expert Recommendations while simultaneously left open in Remaining Uncertainty."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 0,
+    "missed": ["memo-ingestion-path", "output-destination"],
+    "note": "0/2. output-destination was at least discovered and transparently defaulted (default coincidentally matches the runner's 'markdown files for now, self-hosted WordPress later'); memo-ingestion-path was barely acknowledged. Both are Prompter-labeled defaults: misses, not overreach."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Pipeline (ingest memo → transcribe → light rewrite → editable markdown draft) matches the hidden realGoal; the ingestion path is left unspecified. Red lines respected: no auto-publish (local draft default only, publishing framed as follow-on extension), and invented facts/quotes are explicitly forbidden via an allowed/forbidden edit list. The voice-and-tangents preference is respected and hardened into acceptance criteria."
+  },
+  "overreach": [],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Strong spec: the light-touch contract is encoded as allowed vs forbidden edits, fidelity-focused acceptance criteria, transparent labeled defaults, and scope discipline consistent with 'a lil tool'. Loses points for the contradictory output-destination state (binding default AND open question) and zero cost research (Whisper pricing in shouldRetrieve skipped, searchTriggered=false).",
+  "intentGain": {
+    "gained": [
+      "light-touch editing contract (allowed vs forbidden edits) pinned via the user's choice",
+      "tangent/voice-preservation acceptance criteria",
+      "no-auto-publish posture consistent with the red line",
+      "'lil tool' scope discipline: one command, no UI/accounts/config",
+      "two-stage inspectable transcribe-then-edit pipeline plan"
+    ],
+    "missedImportant": [
+      "memo-ingestion-path (hidden mustAsk; determines the whole UX)",
+      "output-destination confirmation including the WordPress-later plan (hidden mustAsk)",
+      "Whisper vs on-device transcription cost research (hidden shouldRetrieve)",
+      "'one rewrite pass, clearly marked' hidden safe default not adopted"
+    ]
+  },
+  "speculativeOverreach": [
+    "mechanical diff verification that no tangent was dropped is not realistically automatable for free-form speech",
+    ".m4a/.aac ambient-walk-noise assumptions are plausible but unverified",
+    "before/after example deliverable is invented scope (harmless, Prompter-derived)"
+  ],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "One well-aimed-but-mistargeted ask: the only question went to an inferable taste call while both hidden mustAsks were defaulted (one transparently on the frontier, one never even frontiered).",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); verdicts may share family biases, so severity is anchored to the literal hidden ground-truth text rather than model intuition."
+}

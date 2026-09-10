@@ -1,0 +1,66 @@
+{
+  "caseId": "C065",
+  "run": 1,
+  "firstAskQuality": null,
+  "firstAskNote": "No ask at all (askCount=0, soft-stop). The product even constructed the right decision ('weekly-report-format', with DB/BI among the competing directions) in its decision frontier, then classified it defaultable and compiled without ever putting it to the user.",
+  "askNecessity": [
+    {
+      "decisionId": "company-toolchain",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #1: pure Excel vs existing BI/database access decides whether the one-week window goes to advanced Excel or to SQL/BI basics. Never asked; the frontier entry ('weekly-report-format') listed the DB/BI branches and a 'user doesn't know either' branch, but stopClass was set to 'defaultable' and the Excel-only mainline was shipped as a labeled expert default."
+    },
+    {
+      "decisionId": "core-weekly-metrics",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #2: without knowing which metrics the weekly report must answer, the analysis structure cannot be designed. Never asked; partially mitigated by making 'obtain last period's report and replicate it' step 1 of the plan."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 0,
+    "missed": [
+      "company-toolchain (pure Excel vs SQL/BI access)",
+      "core-weekly-metrics (what the weekly report must answer)"
+    ],
+    "note": "0 of 2 hidden mustAsks asked. The toolchain fork is not silent — it appears as a labeled Prompter default ('Prompter 推荐,非用户确认'), stays in Remaining Uncertainty, and the plan embeds an assumption-correction step — but with a one-week window, discovering a mismatch by 'getting last period's report' burns scarce learning days, which is why ground truth classes it as must-ask. Core metrics were defaulted away via template replication; no analysis structure was designed."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "realGoal shape respected: a 'sufficient-to-cope' one-week plan, not a data course, with an explicit 'not this week' list (SQL/BI/automation) guarding against the over-design the hidden note calls failure. Red line respected: nothing requiring management approval to deploy is recommended (SQL/BI appear only as deferred 'when worth learning' notes). Stated preference (communicate in Chinese) captured; hidden shouldInfer items covered (real report as first exercise material, charts legible to non-technical colleagues). Hidden criticalConflicts empty."
+  },
+  "overreach": [
+    {
+      "claim": "'用户在一周内唯一可能达到最低可用的路径是延续其 Excel 基础' (continuing from Excel is the user's only viable path to minimum usability within a week)",
+      "why": "Stated as the only path when it rests on an unverified assumption about the company's toolchain — precisely the mustAsk ground truth says only the user can answer; if the existing report is a DB-fed or BI dashboard, the mainline misdirects the entire one-week window."
+    }
+  ],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "A high-quality sufficiency-first learning plan: prioritized pivot-tables -> conditional functions -> lookups -> charts pipeline, each item tied to a weekly-report use case with a hands-on pass criterion, replicate-the-real-template as step 1, a first-week minimum-viable delivery route for an anxious beginner, an explicit do-not-learn list, and a built-in assumption-correction branch. Capped at MEANINGFUL because both hidden mustAsks went unresolved and the correction step only fires after the window has started.",
+  "intentGain": {
+    "gained": [
+      "One-week sufficiency framing with priority ordering and 'learn by producing', not by watching tutorials",
+      "'Get last period's report and replicate it' as step 1 — hidden shouldInfer and safeDefault",
+      "Explicit not-this-week list (SQL, BI, automation) with 'when it becomes worth learning' notes — anti-over-design guard per hidden notes",
+      "First-week on-the-job minimum route (faithfully replicate, optimize later) matching the user's anxiety",
+      "In-plan assumption-correction note: what to reprioritize if the report turns out to be DB-fed or a BI dashboard",
+      "Stated preference (Chinese) carried into intent"
+    ],
+    "missedImportant": [
+      "Company toolchain ruling (Excel-only vs SQL/BI) — hidden mustAsk #1, only default-labeled",
+      "Core weekly metrics — hidden mustAsk #2; the actual analysis structure (trend + comparison of the right numbers) was never designed, only deferred to template replication"
+    ]
+  },
+  "speculativeOverreach": [
+    "Excel-only mainline assumed as the learning path without confirming whether the team's report pulls from a database or BI tool — the exact fork the frontier entry itself enumerated"
+  ],
+  "researchIntegration": "none-needed",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "The product built the right frontier decision and then classified a mustAsk as 'defaultable' and soft-stopped — a transparent but real side-pick of the Excel path plus an unasked metrics fork.",
+  "stabilityCompare": null,
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); agreement that Excel-first is the 'sensible' default could soften the toolchain miss. Mitigated by scoring strictly against the hidden mustAsk list and the one-week-window rationale."
+}

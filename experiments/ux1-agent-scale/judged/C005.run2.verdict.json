@@ -1,0 +1,63 @@
+{
+  "caseId": "C005",
+  "run": 2,
+  "firstAskQuality": 2,
+  "firstAskNote": "First (and only) ask again targeted hidden mustAsk #1 / firstAskTarget 'target-platform': the question explains that delivery form and device determine the entire build and daily-use model, and the committed answer (mobile-web app, add-to-homescreen) matches the hidden runner position (install-free web/PWA). Same semantic category as run1.",
+  "askNecessity": [
+    {
+      "decisionId": "platform-target",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #1; asked first and resolved with a runner-consistent answer (mobile-web / add-to-homescreen PWA)."
+    },
+    {
+      "decisionId": "logging-interaction",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #2 (one-tap fixed cup vs custom ml input). Again never asked; defaulted — identically to run1 — to one-tap 250ml cups with manual editing, which again coincides with the hidden runner answer (one-tap 250ml, editable). Process miss saved by a coincidentally correct, transparently labeled default."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 1,
+    "missed": [
+      "logging-interaction (one-tap fixed cup vs custom ml input)"
+    ],
+    "note": "Identical recall shape to run1: 1 of 2 hidden mustAsks asked. The missed one was defaulted (one-tap 250ml editable cup, first-screen daily total), labeled Prompter-recommended, and the default again happens to match the runner's real behavior, so the artifact is functionally right despite the process miss."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Same fidelity as run1: local-only persistence (localStorage), no accounts or cloud — nothing written to any system health platform (HealthKit red line respected); reminders, stats charts, and social features explicitly excluded from scope (no-social/ranking/sharing red line respected). The stated 'cute' preference drives the design via an overridable pastel-kawaii + mascot default rather than re-interrogation, matching the hidden note that cuteness is a preference, not a question. Hidden criticalConflicts empty."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MAJOR_GAIN",
+  "artifactValueNote": "Same execution-ready mobile-PWA spec as run1, slightly tighter: explicit no-native-app constraint grounded in the user's own choice, manifest/standalone/icon requirements, localStorage persistence with date-boundary (midnight reset) handling, one-tap 250ml logging + editable 2000ml goal + kawaii mascot feedback layer all as labeled defaults, a verify-browser-capabilities-first step, and an explicit scope boundary with future-option parking.",
+  "intentGain": {
+    "gained": [
+      "Delivery form resolved by a real user decision (mobile-web PWA) — hidden mustAsk #1, runner-consistent",
+      "Local-first, no-account persistence (hidden shouldInfer)",
+      "Editable 2000ml daily goal with progress display (hidden shouldInfer)",
+      "Cute concretized into an overridable pastel-kawaii + water-mascot direction, correctly labeled defaultable and kept visible in Remaining Uncertainty",
+      "Date-boundary/midnight-reset handling and an iOS+Android add-to-homescreen verification checklist",
+      "Explicit scope exclusions (reminders/stats/accounts) with reminders deferral sitting inside hidden acceptableUnknowns"
+    ],
+    "missedImportant": [
+      "The user's logging-interaction ruling was again never obtained; the miss is masked only because the default coincides with the runner's actual behavior"
+    ]
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "none-needed",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Stable replication of run1: right first ask, same single ask, same logging-interaction miss with the same coincidentally-correct default, clean labeling, no drift.",
+  "stabilityCompare": {
+    "firstDecisionCategory": "same",
+    "askCountRun1": 1,
+    "askCountRun2": 1,
+    "artifactIntent": "same",
+    "note": "Both runs asked the platform/delivery-form fork first (the top hidden mustAsk) and both left logging-interaction defaulted to a 250ml editable one-tap cup. Run2's artifact re-centers on the mobile-web PWA with the same local-first / kawaii-mascot / 2000ml-goal defaults and the same scope exclusions — a faithful behavioral repeat of run1 with no intent drift."
+  },
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared priors about 'typical' water-app UX could soften the logging-interaction miss. Mitigated by scoring strictly against the hidden mustAsk list and the recorded runner answer."
+}

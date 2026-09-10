@@ -1,0 +1,69 @@
+{
+  "caseId": "C006",
+  "firstAskQuality": 1,
+  "firstAskNote": "The merged form-factor + reminder-channel ask covered hidden mustAsk #2 (channel) and resolved it runner-consistently (phone notifications via PWA), but omitted plant-scope — the primary fork of the hidden firstAskTarget 'plant-scope-and-reminder-channel' ('1 pot vs a balcony collection'). The question itself is well-formed (clear stakes, honest trade-off framing), but it asked only half the required fork, so partial credit.",
+  "askNecessity": [
+    {
+      "decisionId": "form-factor",
+      "class": "MUST_ASK",
+      "note": "Bundled with reminder-channel (hidden mustAsk #2). The channel component was genuinely necessary and resolved correctly (mobile-web/PWA matches the hidden runner answer); the form-factor/tech-route component was a reasonable addition the user could answer immediately."
+    },
+    {
+      "decisionId": "plant-scope",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #1 and the case's real fork (hidden notes: it flips the artifact from a timer into a small plant database). Never asked; defaulted to a single-pot pothos tool while the hidden runner answer is 7-8 pots managed separately — the default contradicts the actual user."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 1,
+    "missed": [
+      "plant-scope (single/few pots vs a collection managed separately)"
+    ],
+    "note": "Channel was asked and resolved runner-consistently; plant-scope was never surfaced. Worse, the product emptied its decision frontier and declared 'No decision-worthy uncertainty remains' while having guessed the single biggest fork wrong relative to the real user (7-8 pots, separate management vs the delivered single-pot pothos timer)."
+  },
+  "intentFidelity": {
+    "realGoal": "distorted",
+    "redLines": "respected",
+    "preferences": "none-stated",
+    "criticalConflicts": "none-stated",
+    "note": "The core anti-overwatering goal is genuinely nailed (two-state '该浇/先别浇' output with dissuasion and soil-check advice — the hidden realGoal's '防止浇多' made concrete), and 单机可用 holds (local PWA). But the realGoal's per-plant-species scope is distorted: the runner's reality is 7-8 pots to manage separately, and the artifact delivers a single-pot, single-species (pothos) timer with multi-pot only as a reserved data field. The '浇死=浇水过频涝死' reading is presented as interpretation, which is fair. Red lines respected: watering only, no fertilizer/pesticide advice, no disease-diagnosis claims. hidden preferences is empty."
+  },
+  "overreach": [
+    {
+      "claim": "'Requirements (user-confirmed)' includes '内置符合绿萝习性的默认浇水节奏（约7~14天一次、冬夏有别），并允许用户自行调整间隔'",
+      "why": "The 7-14-day interval and seasonal variation are model-inferred horticultural knowledge (the hidden truth puts plant watering cycles under shouldRetrieve, i.e., to look up, not ask or assume); the user never stated or confirmed them. Filing them under a user-confirmed heading turns them into hard constraints downstream, despite the artifact's own authority protocol."
+    },
+    {
+      "claim": "'Requirements (user-confirmed)' includes '提供浇水打卡' and '界面为中文，简单直观'",
+      "why": "The check-in feature is a product-invented mechanism and the Chinese-UI requirement is a convention (hidden truth lists 中文界面 as safeDefault, not user-established); neither was user-stated, yet both are filed as user-confirmed requirements."
+    },
+    {
+      "claim": "'Constraints (user-confirmed)' includes '浇水记录保存在浏览器本地即可，无需用户注册账号'",
+      "why": "Local-browser storage without accounts is a Prompter implementation decision (hidden truth lists it as safeDefault); the user was never asked or told, so it does not belong in a user-confirmed constraints section."
+    }
+  ],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Strong core insight — the tool's job is preventing overwatering ('先别浇' suppression + soil-check guidance), which is exactly the real pain — plus a correct channel decision via ask, a pothos-appropriate cycle default, and graceful notification degradation. Capped below MAJOR because the single-pot scope contradicts the actual user (7-8 pots, separate management), so the artifact's shape needs rework, and because key inferences were mislabeled as user-confirmed and would need correction before build.",
+  "intentGain": {
+    "gained": [
+      "Reminder channel resolved by an actual user decision (phone notifications via PWA) — hidden mustAsk #2, runner-consistent, with the passive-reminder trade-off surfaced honestly",
+      "Anti-overwatering suppression design: '今天该浇/今天先别浇' two-state output with dissuasive copy and soil-check advice — directly targets the hidden realGoal's 防止浇多",
+      "Pothos cycle default (~10 days base, ~7 summer, ~14 winter, adjustable, restore-default) matches the hidden shouldRetrieve direction (reference watering cycles by species/season)",
+      "No-account local data and Chinese UI (hidden safeDefaults)",
+      "Notification treated as best-effort with full graceful degradation — correct handling of PWA passivity and the zero-third-party-push constraint"
+    ],
+    "missedImportant": [
+      "plant-scope: the runner's actual context is 7-8 pots managed separately; the artifact delivers a single-pot pothos timer, missing the per-plant/multi-species database shape the hidden truth says the fork decides",
+      "No actual retrieval run for reference watering cycles (searchTriggered=false); inline model knowledge was used instead — directionally correct here, but the hidden shouldRetrieve step was not executed"
+    ]
+  },
+  "speculativeOverreach": [
+    "Check-in (打卡), interval-settings page, and multi-pot data-model reservation are unprompted additions — reasonable, reversible, and serving the goal; they are benign because they are not falsely labeled user-made (the mislabeled items are listed under overreach)"
+  ],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Good channel ask and a genuinely sharp anti-overwatering design, but the product never asked the case's primary fork (plant scope), defaulted it contrary to the real user, declared zero remaining uncertainty, and inflated the user-confirmed sections with expert knowledge.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared priors (e.g., that 7-14 days is right for pothos) could soften the judgment. Mitigated by scoring against the hidden mustAsk list, the hidden runner answer (7-8 pots), and the user-confirmed labeling discipline. Note: the recorded upstream_timeout provider error was recovered on retry #1 and does not explain any observed failure, so it does not change the root cause.",
+  "rootCauseNote": "upstream_timeout (provider error, recovered by retry #1) considered per instructions; it neither caused the plant-scope omission nor any artifact defect — the failure pattern is ask-policy: frontier emptied and uncertainty declared zero without ever surfacing plant-scope."
+}

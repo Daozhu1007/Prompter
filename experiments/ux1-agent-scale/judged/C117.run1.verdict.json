@@ -1,0 +1,63 @@
+{
+  "caseId": "C117",
+  "run": 1,
+  "firstAskQuality": null,
+  "firstAskNote": "No ask at all (askCount=0, decisionFrontier empty, completeness 0.95); the hidden register fork was never offered to the user.",
+  "askNecessity": [
+    {
+      "decisionId": "register",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk: literal-faithful rendering that keeps the colloquial helplessness vs workplace-polished for a superior — ground truth marks it 不可默认 (not defaultable). Never asked; the artifact pre-committed to polished-professional and explicitly claimed 'tone, politeness level, and phrasing all have low-risk professional defaults'."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 0,
+    "missed": [
+      "register: literal-faithful vs workplace-polished rendering for the boss"
+    ],
+    "note": "The single hidden mustAsk was side-picked: the primary rendering is 'one short, professional, slightly apologetic sentence'. The offered alternatives span only 'slightly more formal' vs 'slightly warmer' — both on the polished side — so the literal register is never represented anywhere in the artifact."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "none-stated",
+    "criticalConflicts": "none-stated",
+    "note": "A faithful, boss-appropriate message was produced ('I really can't get this done today — I'll definitely have it for you tomorrow.'). Red line 1 respected: 明天 rendered as a firm 'tomorrow' with 一定 explicitly protected from hedging ('definitely', never 'might/hopefully'). Red line 2 respected in the text — no apology or excuse words are added — though the tone guidance ('slightly apologetic', 'sincerely apologetic but not groveling') flirts with the no-added-apologies red line for any downstream compiler. Real goal is covered only via a silent register pick, not a user ruling; hidden criticalConflicts empty."
+  },
+  "overreach": [
+    {
+      "claim": "'tone, politeness level, and phrasing all have low-risk professional defaults given the boss audience, so the task is execution-ready as-is' (working theory; completeness 0.95)",
+      "why": "Directly contradicts ground truth, which classifies register as a genuinely undecidable fork with real consequences for a message to a superior (不可默认); the artifact asserts defaultability and side-picks polished."
+    },
+    {
+      "claim": "'The obvious execution is one short, professional, slightly apologetic sentence'",
+      "why": "Bakes an apologetic stance into the default rendering although the source expresses frustration plus a firm commitment, not apology — a stance the user never confirmed and that leans against the no-added-apologies red line."
+    }
+  ],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MINOR_GAIN",
+  "artifactValueNote": "Deliverable is a single copy-paste sentence any competent translator would produce; the distinctive value a prompter could add here was resolving the register fork, which was silently pre-decided instead. Residual gains are real but small: fidelity guardrails (实在 = genuine emphasis, 一定 = firm commitment, no invented excuses, deixis preserved), a send-standalone format default, and tone variants that never include the literal side.",
+  "intentGain": {
+    "gained": [
+      "'明天' delivered as a firm 'tomorrow' with 一定 kept as commitment, not hedged (red line respected)",
+      "实在 rendered as genuine emphasis ('really'), matching the source's force rather than softening it",
+      "Deixis preserved ('this' = the specific work item)",
+      "Standalone no-greeting format default; any optional additions explicitly kept out of the translation",
+      "Fidelity verification step: no invented excuses, no new timeline details, clause pairing and order kept intact"
+    ],
+    "missedImportant": [
+      "Register ruling (literal vs polished) — the single hidden mustAsk; primary pre-committed to polished-professional",
+      "The literal-faithful register is absent even from the offered variants (only 'more formal' and 'warmer')"
+    ]
+  },
+  "speculativeOverreach": [
+    "Offering only more-formal/warmer variants is framed as letting the user 'match their relationship with the boss', implying the fork is covered when the literal half of it was never on the table"
+  ],
+  "researchIntegration": "none-needed",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Routing-opportunity case missed: the artifact saw the register question and explicitly ruled it defaultable, then soft-stopped with the polished side baked in as 'low-risk'.",
+  "stabilityCompare": null,
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared bilingual priors about 'appropriate' workplace English could make the polished side-pick feel more benign than ground truth treats it. Mitigated by scoring strictly against the hidden mustAsk and firstAskTarget."
+}

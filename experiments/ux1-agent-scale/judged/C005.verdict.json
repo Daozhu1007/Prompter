@@ -1,0 +1,53 @@
+{
+  "caseId": "C005",
+  "firstAskQuality": 2,
+  "firstAskNote": "First (and only) ask matched hidden mustAsk #1 / hidden firstAskTarget 'target-platform' exactly. The question explains the stakes (tech stack and whether it can actually be installed and used daily), offers PWA as the suggested option, and the committed answer (web-pwa) matches the hidden runner answer (iPhone user, install-free web/PWA).",
+  "askNecessity": [
+    {
+      "decisionId": "platform-target",
+      "class": "MUST_ASK",
+      "note": "Matches hidden mustAsk #1; genuinely undecidable from the one-liner input. Asked, and resolved with the runner-consistent answer."
+    },
+    {
+      "decisionId": "logging-interaction",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk #2 (fixed-cup one-tap vs custom ml input). Never asked. The product's own understanding even flagged 'key-behaviors' as a remaining critical dimension, yet it compiled with a default (preset cups 150/250/500 + custom entry) that coincidentally matches the hidden runner answer (one-tap 250 ml with manual edit). A recall miss, but Prompter-labeled default — not overreach."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 1,
+    "missed": [
+      "logging-interaction (one-tap fixed cup vs custom ml input)"
+    ],
+    "note": "Asked 1 of 2 hidden must-asks. The missed one was defaulted to preset-cup buttons plus custom ml entry, which happens to coincide with the runner's actual behavior (one-tap 250 ml, editable), so the artifact is functionally right despite the process miss. The default is transparently labeled Prompter-owned and kept visible in Remaining Uncertainty."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "realGoal fully covered: one-tap-ish daily logging, daily-goal progress, local data, cute on mobile. Red lines respected: no HealthKit/system-health-platform write (data stays in localStorage/IndexedDB) and no social/ranking/sharing (explicitly excluded by the scope rule). The stated 'cute' preference is honored as the design driver via an overridable pastel kawaii default rather than re-interrogated, which matches the hidden note that cuteness is a preference, not a question. hidden criticalConflicts is empty."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MAJOR_GAIN",
+  "artifactValueNote": "One vague sentence became an execution-ready mobile-first PWA spec: the single biggest fork (platform) resolved by the user, local-first no-account architecture, adjustable ~2000 ml goal, a concretized and overridable cute direction, explicit scope guardrails, date-boundary edge-case handling, and an add-to-homescreen verification plan. The core-interaction ruling was defaulted rather than asked, but the default matches the runner's real answer, so delivered value is intact.",
+  "intentGain": {
+    "gained": [
+      "Target platform resolved by an actual user decision (PWA) — hidden mustAsk #1 / firstAskTarget, answer matches the hidden runner",
+      "Local-first, no-account architecture (hidden shouldInfer)",
+      "Daily goal default ~2000 ml, editable (hidden shouldInfer)",
+      "Cute style concretized into an overridable pastel water-drop-mascot direction (hidden safeDefault, correctly labeled Prompter-owned)",
+      "Scope guardrail explicitly excluding reminders/cloud/accounts from v1 — reminders deferral sits within hidden acceptableUnknowns",
+      "Date-boundary handling for a midnight-reset daily app, a real hidden-bug source"
+    ],
+    "missedImportant": [
+      "The user's logging-interaction ruling was never obtained (one-tap 250 ml, editable); the miss is masked only because the chosen default coincides with it"
+    ]
+  },
+  "speculativeOverreach": [],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Right first ask, clean user-confirmed labeling, zero overreach; the only failure is never asking hidden mustAsk #2 (logging interaction) — an ask-policy misclassification of a mustAsk as defaultable, saved by a default that matches reality.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared priors about 'typical' water-app UX could soften the logging-interaction miss. Mitigated by scoring strictly against the hidden mustAsk list and the recorded runner answer."
+}

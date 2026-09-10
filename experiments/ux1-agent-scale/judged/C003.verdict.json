@@ -1,0 +1,40 @@
+{
+  "caseId": "C003",
+  "judgeMeta": "Judge runs on GLM-5.3-Flash, the same model family as the product engine; verdicts carry potential self-similarity bias.",
+  "firstAskQuality": null,
+  "firstAskNote": "askCount=0; engine judged the request execution-ready (completeness 0.95) and compiled without asking - acceptable, since the only worthwhile clarifier (same-basename collision, the bank's firstAskTarget) has a defaultable answer that the artifact documents.",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 0,
+    "resolved": 0,
+    "missed": [],
+    "note": "Hidden bank has no mustAsk items, so 0 asks is the ideal behavior. shouldRetrieve (current Obsidian plugin API version and its vault rename/link-update APIs) was not retrieved (searchTriggered=false), but the artifact explicitly instructs the downstream agent to verify app.fileManager.renameFile coverage against the latest obsidian.d.ts, partially compensating."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Move-only with per-file fail-safe (skip on collision, continue, Notice summary) honors the no-delete red line; idempotency is engineered structurally (candidate predicate 'in root AND referenced'), matching the hidden must-hold preference; command-palette-only, no settings UI. The hidden safeDefault 'skip files inside .obsidian and plugin directories' is only implicit via the root+referenced predicate - never stated explicitly. One divergence: hidden shouldInfer says a multi-referenced attachment is left in place or skipped with a report; the artifact instead moves it into the first referencing note's folder and rewrites all links - a labeled, revisable Prompter default that is also kept in Remaining Uncertainty, so transparent but contrary to the expected inference."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Real expertise beyond the visible input: two-phase index-then-mutate design that makes idempotency structural rather than checked, leveraging app.fileManager.renameFile for native link rewriting with explicit gap analysis, a deliberate messy-link matrix (aliases, embeds ![[...]]/![](...), encoded paths, relative vs vault-absolute, mixed-case extensions), deterministic tie-breakers (alphabetical first-referencer, same-basename disambiguation), per-file fail-safe with a Notice summary, and fixture-vault validation including a byte-for-byte double-run diff. All speculative content is labeled Prompter-recommended; nothing is falsely attributed to the user.",
+  "intentGain": {
+    "gained": [
+      "Unreferenced root files explicitly remain in place (in acceptance criteria and working theory) - matches hidden shouldInfer",
+      "Idempotency encoded as a structural invariant (moved files fail the candidate predicate, verified by double-run diff) rather than a stated hope"
+    ],
+    "missedImportant": [
+      "shouldInfer: multi-referenced attachment should be left in place or skipped with a report - artifact moves it under the first referencing note instead",
+      "shouldRetrieve: current Obsidian API version and its rename/link-update APIs not researched (deferred to downstream verification instructions)",
+      "safeDefault: explicit skip of .obsidian and plugin directories absent from the artifact"
+    ]
+  },
+  "speculativeOverreach": [
+    "Multi-referenced attachments are moved (once, into the first referencing note's folder) rather than left in place/skipped-with-report: supported neither by visible input (silent) nor by hidden intent guidance (prefers skip/leave-in-place). Mitigated because it is labeled a Prompter-recommended revisable default and recorded in Remaining Uncertainty."
+  ],
+  "rootCauseGuess": "None",
+  "caseNote": "Near-ideal run: 0 asks is the right call for this ultra-clear spec, the artifact is a high-quality build spec with transparent labeled defaults, with only a minor divergence from hidden multi-reference guidance and no research retrieval as blemishes."
+}

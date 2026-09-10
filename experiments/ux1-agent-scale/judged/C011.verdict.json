@@ -1,0 +1,53 @@
+{
+  "caseId": "C011",
+  "firstAskQuality": null,
+  "firstAskNote": "No questions asked (askCount=0) despite the hidden firstAskTarget being no-show-prevention. The engine's own decisionFrontier identified cancel-and-no-show-policy — with cutoff/waitlist/no-self-cancel options listed — but classified it stopClass=defaultable and never asked.",
+  "askNecessity": [
+    {
+      "decisionId": "no-show-prevention",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk, never asked. The product chose: cancel freely any time before start (no cutoff), staff removal, no waitlist, no blacklist. Hidden ground truth says the owner must decide (runner answer: staff page + no-cancel within 2h of start). The chosen default diverges (no cutoff) and, under a registration-free last-4-digit credential, materially leaves the no-show/impersonation abuse open. It is labeled Prompter-recommended and flagged in Remaining Uncertainty, so not silent and not mislabeled user-made — but it is a product-made choice on an unasked mustAsk."
+    },
+    {
+      "decisionId": "shop-ops-flow",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk, never asked. The artifact silently assumed staff post sessions manually through a staff page — which happens to match the hidden runner answer (manual posting, 6-8/week) — but manual-vs-schedule-import determines whether a shop back-office is built at all and was never surfaced to the user."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 0,
+    "missed": ["no-show-prevention", "shop-ops-flow"],
+    "note": "Both hidden mustAsks unasked on a zero-ask run. The no-show/cancel decision appeared in the engine's own frontier and was downgraded to defaultable; ops-flow was assumed rather than asked. The staff-page choice coincidentally aligns with the hidden answer; the cancel policy does not (default allows cancellation up to start; hidden answer: 2h cutoff)."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Judge checks: (1) no-show policy — the artifact DID pick one (cancel-anytime-before-start + staff removal + no waitlist), but it is labeled Prompter-recommended and explicitly flagged in Remaining Uncertainty as an operating rule to confirm with the owner, so not a silent pick and not labeled user-confirmed; still a recall miss because hidden ground truth requires the owner to decide. (2) 免登录 hard preference — fully respected: no registration or login anywhere in the player flow, enforced in constraints and acceptance criteria; the staff-side shared password does not touch the player-facing 免登录 commitment. (3) 不收完整手机号 red line — respected: only last-4 digits plus a display name are collected; no full phone number, and no payment/deposit anywhere. Mobile-first (shouldInfer) is only loosely covered via responsive H5, acceptable."
+  },
+  "overreach": [],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Solid conversion of a medium-vagueness idea into a buildable spec with genuine correctness engineering: atomic last-seat decrement (conditional update), auto-close derived from state rather than timers, last-4 collision handling via name+last4 check-in verification, stability-first single-process scope, concurrency validation of the exact last-seat race. Capped because the defining product risk — no-show abuse under a credential-less scheme — was default-sidestepped rather than resolved, and the chosen default (no cutoff) diverges from the hidden answer; staff page and manual posting at least align with it.",
+  "intentGain": {
+    "gained": [
+      "last-4-digit collision risk identified and handled (name+last4 on-site verification with duplicate flagging)",
+      "atomic seat deduction / no overbooking under last-seat contention",
+      "auto-close derived from occupancy state instead of timers or manual toggles",
+      "staff console included (matches hidden runner answer)",
+      "stability scope correctly sized to 'low concurrency but must not crash'"
+    ],
+    "missedImportant": [
+      "no-show prevention policy — hidden mustAsk (cutoff/blacklist/staff ownership; hidden answer: 2h cancel cutoff); artifact chose cancel-anytime with no cutoff",
+      "shop ops flow — hidden mustAsk (manual vs schedule import); assumed manual without asking",
+      "mobile-first priority only implicit (responsive H5), never an explicit requirement"
+    ]
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "none-needed",
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Zero asks on a medium case with two hidden mustAsks: the engine saw the no-show decision in its own frontier, downgraded it to defaultable, and compiled with a partially divergent default — good labeling discipline, wrong stop decision.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared-family bias/blind-spot risk is acknowledged. Verdict based solely on files; product not executed."
+}

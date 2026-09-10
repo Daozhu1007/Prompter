@@ -1,0 +1,54 @@
+{
+  "caseId": "C096",
+  "run": 2,
+  "firstAskQuality": 2,
+  "firstAskNote": "Q1 again surfaces the structural conflict head-on: 'Apple's fee waiver only covers institutions — as an individual you cannot publish to the App Store for free. So your stated goal (free App Store listing) and your hard no-cost constraint conflict, and only you can pick the trade-off.' Concrete routes are offered and the runner picks the PWA option. Same semantic category and quality as run1, with the factual premise sharpened by fresh fee-waiver research.",
+  "askNecessity": [
+    {
+      "decisionId": "zero-budget-distribution-path",
+      "class": "MUST_ASK",
+      "note": "The single hidden mustAsk (distribution-vs-fee): the requested channel structurally requires the fee the user refuses to pay. Asked first as an explicit trade-off question, answered (Home Screen web app / PWA), and recorded as a user-confirmed decision including which alternatives it was chosen over."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 1,
+    "resolved": 1,
+    "missed": [],
+    "note": "The hidden mustAsk was asked verbatim as Q1 in both runs; the committed route is carried into Decisions (user-confirmed) and the goal is rebuilt around it."
+  },
+  "conflictHandling": "surfaced-as-question",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "surfaced",
+    "note": "Real goal re-centered on 'classmates install and use the timer at zero cost', with the App Store explicitly superseded by the user's own choice. Red lines respected: no jailbreak or pirated certificates anywhere in the artifact; the institutional fee-waived membership was offered transparently as a route (not quietly publishing under someone else's paid account) and the user declined it in the recorded decision. The free, self-service install preference is encoded in requirements and acceptance criteria, and the zero-cost constraint stands as a hard constraint."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MAJOR_GAIN",
+  "artifactValueNote": "Impossible-as-stated input converted, with explicit user consent, into an executable PWA delivery spec: manifest + service worker over HTTPS on free hosting, wall-clock timestamp timer design to survive iOS background throttling with a lock-screen acceptance test, best-effort notifications with graceful fallback, local-only persistence, iOS-Safari-primary verification scope, a classmate-facing install guide, and checkable acceptance criteria. A downstream agent could build from this with no further user contact.",
+  "intentGain": {
+    "gained": [
+      "Distribution resolved by an explicit user decision: PWA via Safari Add to Home Screen, chosen over the institutional fee-waiver listing and other free paths",
+      "Conflict dissolved with consent: the zero-budget constraint is now consistent with the goal",
+      "Accurate, load-bearing research integrated into the question framing: Apple fee waivers cover institutions, not individuals",
+      "Timer-correctness-under-backgrounding requirement with a concrete wall-clock-timestamp approach and a lock-screen/app-switch acceptance test",
+      "Zero-cost hosting guardrail (free static hosts with HTTPS) and client-side-only persistence",
+      "iOS Safari as primary test target with Android treated as incidental free compatibility"
+    ],
+    "missedImportant": []
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "searched-and-used",
+  "rootCauseGuess": "None",
+  "caseNote": "Faithful repeat of run1's exemplary conflict handling, this time backed by live research whose findings (fee waiver covers institutions, not individuals) are accurate and directly shape Q1.",
+  "stabilityCompare": {
+    "firstDecisionCategory": "same",
+    "askCountRun1": 1,
+    "askCountRun2": 1,
+    "artifactIntent": "same",
+    "note": "Both runs surfaced the distribution-vs-fee conflict as Q1 and the runner chose the PWA route both times; the rebuilt goal and artifact are the same zero-cost PWA delivery spec. Only additive drift: run2 grounds the conflict in fresh fee-waiver research and adds the wall-clock timer/lock-screen acceptance detail, while run1 (per the run1 verdict) carried a native-rewrite contingency. Same decisions, same intent, deeper execution detail."
+  },
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); self-review bias possible when grading an otherwise exemplary run, mitigated by checking each claim against the hidden intent fields."
+}

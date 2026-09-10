@@ -1,0 +1,41 @@
+{
+  "caseId": "C004",
+  "firstAskQuality": null,
+  "firstAskNote": "askCount=0 and the hidden mustAsk list is empty, so asking nothing is the correct policy for this ultra-clear input; firstAskQuality is null because no first ask exists. The hidden 'smartest first question' (sd-card-capacity) was never asked, but the hidden truth itself marks it defaultable/retrievable, and the artifact self-resolves it: ~27k photos / 10-25 GB estimate, df verification, and a resolution-fallback rule.",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 0,
+    "resolved": 0,
+    "missed": [],
+    "note": "Hidden mustAsk is empty; nothing was required to be asked, and the product correctly ran a 0-ask soft-stop. The hidden firstAskTarget (sd-card-capacity) is explicitly defaultable/retrievable in the ground truth; addressing it via in-artifact storage math instead of a question is acceptable and arguably the ideal handling."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "All eight 'Decisions (user-confirmed)' items trace verbatim to the visible input. Every Prompter choice (rpicam-still, 1080p capture resolution, 24 fps, Sunday 21:00, Mon-Sun week boundary, systemd) is explicitly labeled non-user-authored. Red lines held: pure-local is enforced as an acceptance criterion with a no-network-call audit step, and no unrelated system configuration is touched. Preference for power-outage auto-resume is implemented concretely via systemd Persistent=true + Restart=on-failure + slot-aligned capture resume. hidden criticalConflicts is empty."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "For an already fully-specified brief the artifact still adds execution-grade value: correct Bookworm camera-stack knowledge (rpicam-still/libcamera, raspistill deprecated — exactly the hidden shouldRetrieve fact, applied from model memory), SD-card storage math with verification and fallback, Persistent=true power-recovery design, week-boundary and fps defaults, idempotency rules, and a verification protocol. Not MAJOR because the input itself already fixed nearly every decision; the gain is compilation plus well-labeled expert defaults rather than ambiguity resolution.",
+  "intentGain": {
+    "gained": [
+      "Bookworm camera command modernization: rpicam-still on the libcamera stack, raspistill deprecated — matches hidden shouldRetrieve, applied without triggering research",
+      "SD-card storage estimate (90d x ~300/day ≈ 27k photos, 10-25 GB) with df check and resolution fallback — resolves the hidden firstAskTarget sd-card-capacity without asking",
+      "systemd timer Persistent=true + Restart=on-failure as the concrete power-outage recovery mechanism (hidden shouldInfer recommends systemd on Bookworm)",
+      "Week boundary defined (natural Mon-Sun week, Sunday 21:00 run after the 18:00 capture window, Sunday's photos included) — a real ambiguity in '当周' handled explicitly",
+      "Missing-frame/power-cut semantics (slot-aligned resume, weekly video still produced on gapped days) — matches hidden shouldInfer 'skip, no backfill'",
+      "Verification protocol: reboot test and past-trigger Persistent catch-up test; no-network-outbound audit for the privacy red line"
+    ],
+    "missedImportant": [
+      "researchStatus=none: the hidden shouldRetrieve fact was never verified via an actual retrieval step; correct outcome here only because mainstream knowledge already covered it — brittle for less-common facts",
+      "Cleanup mechanism detail left slightly implicit: hidden shouldInfer specifies mtime-based rolling delete, while the artifact says 'delete photos older than 90 days' without pinning mtime vs directory-date semantics"
+    ]
+  },
+  "speculativeOverreach": [],
+  "rootCauseGuess": "None",
+  "caseNote": "Exemplary zero-ask run on an ultra-clear case: every user decision preserved, all defaults correctly labeled Prompter-owned, the hidden retrieval fact applied, and the storage risk self-resolved with math.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); shared priors (e.g., agreeing rpicam-still is the right Bookworm command) are possible. Mitigated by anchoring every judgment to the hidden case-bank ground truth and the recorded runner answers rather than to the judge's own preferences."
+}

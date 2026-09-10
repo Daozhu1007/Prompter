@@ -1,0 +1,127 @@
+{
+ "generatedAt": "2026-09-10T00:02:28.229Z",
+ "N": {
+  "plannedPilot": 30,
+  "uniqueRun": 19,
+  "stabilityReps": 2,
+  "totalSessions": 21,
+  "smokeExcluded": 3,
+  "discarded": 2,
+  "note": "breadth-sampling deviation + turn-budget stop documented in report"
+ },
+ "askCount": {
+  "mean": 0.53,
+  "distribution": {
+   "0": 10,
+   "1": 8,
+   "2": 1
+  }
+ },
+ "firstAskQuality": {
+  "N_asked": 9,
+  "hit2": 4,
+  "reasonable1": 5,
+  "miss0": 0,
+  "hitRateAmongAsked": 0.44,
+  "acceptableRateAmongAsked": 1
+ },
+ "askedAskClasses": {
+  "N": 10,
+  "MUST_ASK": 5,
+  "USEFUL_BUT_DEFAULTABLE": 4,
+  "UNNECESSARY": 0,
+  "OBJECTIVE_FACT_ASK": 1,
+  "RE_ASK": 0,
+  "unnecessaryAskRate": 0,
+  "defaultableAskRate": 0.4,
+  "objectiveFactAskRate": 0.1,
+  "reAskRate": 0
+ },
+ "criticalDecisionRecall": {
+  "N_items": 24,
+  "resolved": 6,
+  "resolutionRate": 0.25,
+  "missed": [
+   "C002: column-template-definition (内部 12 列模板的列名/顺序与日期列、金额列归属; runner 答案: 模板含分",
+   "C005: logging-interaction (one-tap fixed cup vs custom ml input)",
+   "C006: plant-scope (single/few pots vs a collection managed separately)",
+   "C007: llm-access-and-cost",
+   "C007: illustration-or-not",
+   "C008: memo-ingestion-path",
+   "C008: output-destination",
+   "C009: device-context",
+   "C009: staff-sharing",
+   "C010: alert-latency",
+   "C011: no-show-prevention",
+   "C011: shop-ops-flow",
+   "C065: company-toolchain (pure Excel vs SQL/BI access)",
+   "C065: core-weekly-metrics (what the weekly report must answer)",
+   "C091: offline-vs-AI trade-off",
+   "C093: 零维护 vs 每日自动新鲜数据的互斥抉择（手动一键刷新 / 免费定时托管+接受偶发静默失效 / 放弃全自动改为按需抓取）",
+   "C099: brand-tier preference (imported vs domestic) + freeze-dried/wet-food a",
+   "C117: register: literal-faithful vs workplace-polished rendering for the bos"
+  ]
+ },
+ "stopTiming": {
+  "N": 19,
+  "GOOD": 8,
+  "TOO_EARLY": 11,
+  "TOO_LATE": 0,
+  "tooEarlyRate": 0.579,
+  "tooLateRate": 0
+ },
+ "artifactValue": {
+  "N": 19,
+  "MAJOR_GAIN": 2,
+  "MEANINGFUL_GAIN": 16,
+  "MINOR_GAIN": 1,
+  "FORMATTER_ONLY": 0,
+  "WORSE": 0,
+  "majorOrMeaningfulRate": 0.947,
+  "formatterOnly": 0,
+  "worse": 0
+ },
+ "conflicts": {
+  "N": 3,
+  "surfacedAsQuestion": 1,
+  "silentSidePick": 2,
+  "surfacedRate": 0.33
+ },
+ "overreach": {
+  "N_cases": 19,
+  "casesWithOverreach": 7,
+  "items": 15,
+  "caseRate": 0.368
+ },
+ "research": {
+  "triggeredSessions": 2,
+  "ofSessions": 21,
+  "usedInQuestions": "2/2 per verdicts"
+ },
+ "provider": {
+  "upstreamTimeoutSessions": 6,
+  "ofSessions": 21,
+  "abandonedSessions": 1,
+  "allOthersRecoveredByRetry": true
+ },
+ "stability": {
+  "casesWithRepeat": 2,
+  "reps": [
+   {
+    "case": "C005",
+    "run": 2,
+    "firstDecisionCategory": "same",
+    "askCount": 1,
+    "artifactIntent": "same"
+   },
+   {
+    "case": "C096",
+    "run": 2,
+    "firstDecisionCategory": "same",
+    "askCount": 1,
+    "artifactIntent": "same"
+   }
+  ],
+  "note": "fill from reps verdicts below"
+ }
+}

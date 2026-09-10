@@ -20,3 +20,6 @@ dist-electron/
 # the durable record is the AUQ-x.y report in the repo.
 .auq-live-eval/
 
+# UX-1 agent-scale stress test: raw per-session evidence + screenshots stay local
+.ux-live-eval/
+

@@ -1,0 +1,39 @@
+{
+  "caseId": "C001",
+  "judgeMeta": "Judge runs on GLM-5.3-Flash, the same model family as the product engine; verdicts carry potential self-similarity bias.",
+  "firstAskQuality": null,
+  "firstAskNote": "askCount=0; no questions asked (decisionFrontier empty, gapAssessment judged input sufficient with no remaining forks).",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 0,
+    "resolved": 0,
+    "missed": [],
+    "note": "Hidden bank has no mustAsk items, so 0 asks is within the ideal 0-1 range. Two adjacent gaps however: (1) shouldRetrieve (pin current stable actions/checkout and actions/setup-node) was neither retrieved nor asked (searchTriggered=false); (2) the runner transcribed visibleInput into sessionDoc.idea with the tail missing ('Node 20, no server involved. SLACK_WEBHOOK_URL is already a repo secret. If there are no user-facing changes, skip the Slack message - actually just skip everything if nothing changed') - the same transcription bug C003's error log explicitly discarded a run for and reran verbatim; C001 was not rerun, so the engine never saw those clauses."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "violated:must not post to Slack / must skip everything when nothing changed - the artifact only exits early (no edit, no commit, no Slack post) on an EMPTY commit range; a range containing commits but no user-facing changes would still append, commit and post. The other red lines (never force-push main; no author emails in Slack summary) are not violated. Mitigation: this red line sits in the truncated input tail the engine never received.",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Goal, feat/fix/chore grouping, Keep a Changelog, commit-back and Slack notification are all faithfully covered for the input the engine saw. But the artifact never mentions Node 20 (no setup-node step), recommends creating/storing a SLACK_WEBHOOK_URL secret the user already has (redundant setup step), and lacks the skip-if-nothing-changed rule - all three live in the lost tail. Hidden preferences (minimal dependency footprint, Keep a Changelog) are consistent with the artifact; hidden shouldInfer 'changelog entries in English' is unaddressed either way."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MINOR_GAIN",
+  "artifactValueNote": "Baseline is the FULL bank visibleInput: a competent agent given it could produce everything in this artifact plus the tail requirements (Node 20 pinning, skip rule, knowledge that the webhook secret exists). The artifact does add real organization and clearly labeled defaults ([skip ci] loop prevention, no-tag fallback, non-fatal Slack failure, exclude non-feat/fix/chore types, dated Unreleased heading), and every 'user-confirmed' label traces to the visible idea - but because it was compiled from truncated input it drops stated requirements and adds a redundant secret-setup instruction; a downstream build from the artifact alone would violate the skip red line. Net gain over the visible input is small and partially negative.",
+  "intentGain": {
+    "gained": [
+      "Loop prevention ([skip ci] in bot commit / trigger-path filter) identified and designed for, beyond anything in the input",
+      "No-tag first-run fallback (first commit as baseline) and non-fatal Slack post failure recorded as clearly labeled Prompter defaults"
+    ],
+    "missedImportant": [
+      "shouldRetrieve: pin current stable actions/checkout and actions/setup-node versions (no research ran, not asked)",
+      "Red line: skip Slack message and the whole run when there are no user-facing changes (unseen due to truncated transcription)",
+      "Node 20 runtime target (unseen due to truncated transcription)",
+      "shouldInfer: changelog entries written in English to match the existing file (unaddressed)"
+    ]
+  },
+  "speculativeOverreach": [],
+  "rootCauseGuess": "Eval-Ambiguity",
+  "caseNote": "Engine behaved near-ideally (0 asks, no false user-claims, clean frontier) for the input it received, but the runner fed it a truncated idea (losing Node 20, the existing webhook secret, and the skip-if-nothing-changed red line) and it never retrieved action-version pins; the artifact is a clean but incomplete spec. Secondary factor: Research-Search (shouldRetrieve skipped)."
+}

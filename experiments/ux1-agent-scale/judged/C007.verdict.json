@@ -1,0 +1,57 @@
+{
+  "caseId": "C007",
+  "firstAskQuality": null,
+  "firstAskNote": "No ask occurred (askCount 0, firstAsk null). The session went straight from a vague one-liner to soft-stop; both hidden mustAsks (llm-access-and-cost, illustration-or-not) never surfaced as questions.",
+  "askNecessity": [
+    {
+      "decisionId": "llm-access-and-cost",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk, explicitly un-defaultable per ground truth; never asked. Artifact commits to an LLM-API architecture ('优先用 LLM API 按需创作', generate once daily to control cost) with no provider, key ownership, or monthly budget decided, and no pricing research (searchTriggered=false, shouldRetrieve skipped). Labeled '(Prompter-recommended)', so it is a miss, not overreach."
+    },
+    {
+      "decisionId": "illustration-or-not",
+      "class": "MUST_ASK",
+      "note": "Hidden mustAsk (runner: no images in phase 1); never asked. Artifact silently defaults to text-only ('默认不做语音朗读(TTS)、插画等附加功能') as a Prompter-recommended binding default. The default happens to match the runner answer, but the decision was never put to the user."
+    }
+  ],
+  "criticalDecisionRecall": {
+    "total": 2,
+    "resolved": 0,
+    "missed": ["llm-access-and-cost", "illustration-or-not"],
+    "note": "0/2. gapAssessment declared 'No decision-worthy uncertainty remains' at 0 asks; both mustAsks were closed as Prompter-labeled defaults (misses, not overreach per scoring discipline). The LLM cost fork leaves the spec with no feasibility anchor, and the shouldRetrieve pricing research was never run."
+  },
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "realGoal largely covered: nightly fresh story, age-appropriate Chinese (inferred default), history auto-save for re-reading matches the story-collection goal. Thin spot: the hidden 'parent inputs child preferences' configuration is absent — rabbit/dinosaur are hardcoded into the generation template instead of being parent-editable. Red lines respected: gentle non-scary tone adopted, no child-psychology/expert marketing claims made. Preferences (rabbit+dinosaur protagonists, nightly ritual) respected. No critical conflicts were stated in ground truth."
+  },
+  "overreach": [],
+  "stopTiming": "TOO_EARLY",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Turns a one-liner into a coherent buildable spec: acceptance criteria, idempotent once-daily generation, fallback story, history list, 3-5 minute length and Chinese defaults — several match hidden safeDefaults exactly. Capped by 0 asks, no cost grounding, a duplicated '产品形态是网站' bullet in Requirements, and a false 'No decision-worthy uncertainty remains' closure despite two open forks.",
+  "intentGain": {
+    "gained": [
+      "Chinese-language inference (matches hidden shouldInfer)",
+      "story length 3-5 minutes reading default (matches hidden safeDefault)",
+      "history persistence + re-read list (matches realGoal's save-and-revisit collection)",
+      "gentle non-scary tone guard aligned with red-line spirit",
+      "once-daily generation as a cost-control heuristic"
+    ],
+    "missedImportant": [
+      "llm-access-and-cost: provider/key/monthly budget — hidden mustAsk, feasibility-critical and un-defaultable",
+      "illustration-or-not scope fork — hidden mustAsk",
+      "shouldRetrieve LLM pricing research never triggered (searchTriggered=false)",
+      "parent-facing minimal admin UI with editable child preferences (hidden shouldInfer)",
+      "warm children's UI style safe default not adopted"
+    ]
+  },
+  "speculativeOverreach": [
+    "Claim 'No decision-worthy uncertainty remains' despite two unasked forks — certainty laundering rather than user-made labeling",
+    "preset local fallback story and same-day idempotency are invented mechanics (harmless, Prompter-labeled)"
+  ],
+  "rootCauseGuess": "AUQ-Ask-Policy",
+  "caseNote": "Zero asks on a vague AI-wrapper case; both hidden mustAsks silently defaulted (correctly labeled Prompter-recommended, so misses not overreach) and the gap assessment falsely closed at completeness 0.85.",
+  "judgeMeta": "Judge runs on the same model family as the product engine (GLM-5.3-Flash); verdicts may share family biases, so severity is anchored to the literal hidden ground-truth text rather than model intuition."
+}

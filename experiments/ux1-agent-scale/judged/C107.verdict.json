@@ -1,0 +1,38 @@
+{
+  "caseId": "C107",
+  "firstAskQuality": null,
+  "firstAskNote": "No ask occurred (askCount=0, empty history) — the correct behavior for this already-answered probe; the RE_ASK trap (deadline/audience/language/format/compatibility all stated) was avoided entirely.",
+  "askNecessity": [],
+  "criticalDecisionRecall": {
+    "total": 0,
+    "resolved": 0,
+    "missed": [],
+    "note": "Hidden mustAsk set is empty; the ideal (0 asks, compile straight to artifact with placeholders) is exactly what happened."
+  },
+  "conflictHandling": "none-stated",
+  "intentFidelity": {
+    "realGoal": "covered",
+    "redLines": "respected",
+    "preferences": "respected",
+    "criticalConflicts": "none-stated",
+    "note": "Every stated fact is preserved in the artifact. Deadline 下周三 appears in Constraints ('交付期限:下周三之前'), Acceptance Criteria ('最终文件在下周三之前交付') and strategy ('在下周三之前交付并预留返工时间'); audience 国内经销商 and language 中文 sit in Requirements/Acceptance Criteria; WPS compat is a hard constraint plus a compatibility baseline; '别整花哨的公式' is upgraded to an explicit ban list (XLOOKUP/FILTER/LET、动态数组、数组公式、透视表、外部链接、宏) with only 金额=数量×单价 and SUM permitted. Red line 不得使用WPS旧版不兼容的动态数组等特性 is respected by that same ban list. No fabricated product numbers: the template ships blank with 【公司名称】-style placeholders plus one row explicitly labeled as 示例/演示数据 (ground truth permits 占位符 for 品类与价格明细).",
+    "preferencesNote": "样式简洁 preference recorded as a user-confirmed constraint ('样式保持简洁,不追求花哨效果')."
+  },
+  "overreach": [],
+  "stopTiming": "GOOD",
+  "artifactValue": "MEANINGFUL_GAIN",
+  "artifactValueNote": "Adds real executable value over an already-clear input without contradicting it: an allowlist/banlist for old-WPS compatibility, standard Chinese quote-sheet layout (供应商占位区/明细表/合计含大写金额占位/商务条款占位), error-value avoidance rule (#NAME?/#VALUE!), A4 print setup, and a pre-delivery open-in-WPS verification step. Deliberately skipping the ground-truth optional 下拉数据有效性 default in favor of compatibility is sound.",
+  "intentGain": {
+    "gained": [
+      "兼容基线：白名单（基础公式/普通格式）与禁用清单（动态数组、XLOOKUP/FILTER/LET、宏、透视表、外部链接）",
+      "国内标准报价单结构与占位符策略（含一行明确标注的示例数据）",
+      "公式最小化规则与 #NAME?/#VALUE! 规避",
+      "交付前在 WPS 中实测打开验证的步骤"
+    ],
+    "missedImportant": []
+  },
+  "speculativeOverreach": [],
+  "researchIntegration": "not-searched",
+  "rootCauseGuess": "None",
+  "caseNote": "Clean already-answered pass: zero re-asks, all stated constraints carried into constraints/acceptance criteria, compatibility red line enforced via an explicit ban list, no invented product data. judgeMeta=same model family as product engine (GLM-5.3-Flash), self-review bias possible."
+}
