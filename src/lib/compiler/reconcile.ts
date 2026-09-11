@@ -550,14 +550,18 @@ const OPEN_DEFAULT_MARKER =
 const THEORY_CONFLICT_PATTERN =
   /(矛盾|冲突|互斥|难以兼得|无法同时|两难|trade-?off|mutually exclusive|incompatible|cannot both|can't both)/i;
 
+/** Every theory sentence that names a conflict (in order of appearance). */
+export function theoryConflictSentences(workingTheory: string): string[] {
+  return workingTheory
+    .split(/[。.!?；;\n]/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0 && THEORY_CONFLICT_PATTERN.test(sentence));
+}
+
 export function theoryConflictSentence(workingTheory: string): string | null {
-  for (const sentence of workingTheory.split(/[。.!?；;\n]/)) {
-    const candidate = sentence.trim();
-    if (candidate.length > 0 && THEORY_CONFLICT_PATTERN.test(candidate)) {
-      return candidate.length > 140 ? `${candidate.slice(0, 140).trimEnd()}…` : candidate;
-    }
-  }
-  return null;
+  const first = theoryConflictSentences(workingTheory)[0];
+  if (!first) return null;
+  return first.length > 140 ? `${first.slice(0, 140).trimEnd()}…` : first;
 }
 
 export function reconcileArtifact(

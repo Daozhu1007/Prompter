@@ -27,6 +27,7 @@ import {
 } from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
+import { conflictRegistrationProblem } from "./conflict-registration";
 import { stampFailureClass } from "./classify";
 import { stampPhysicalRequests, traceLlm } from "./trace";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
@@ -291,6 +292,7 @@ async function runRealOperation(
           ? (payload as OperationPayload["analyzeIdea"]).images
           : undefined;
       const object = await generateWithRepair({
+        operation,
         model,
         schema: wireSchemaFor(operation),
         system: systemPromptFor(operation),
@@ -402,6 +404,8 @@ export function schemaPromptSuffix(schema: z.ZodTypeAny): string {
  * every physical request is traced (see trace.ts).
  */
 async function generateWithRepair(options: {
+  /** The logical operation — the UX-3 conflict guard runs on analyze/update. */
+  operation: OperationKind;
   model: LanguageModel;
   schema: z.ZodTypeAny;
   system: string;
@@ -495,6 +499,26 @@ async function generateWithRepair(options: {
       traceLlm(options.trace, { request: requestIndex, attempt, reason });
       try {
         const object = await doCall(prompt, attemptSignal);
+        // UX-3 conflict-registration guard (same contract as the streaming
+        // ladder): a named-but-unregistered conflict gets one targeted repair
+        // re-ask; the final attempt is accepted and the compile backstop
+        // keeps the fate honest.
+        if (
+          (options.operation === "analyzeIdea" || options.operation === "updateIntent") &&
+          attempt < STRUCTURED_ATTEMPT_COUNT - 1
+        ) {
+          const conflictProblem = conflictRegistrationProblem(object);
+          if (conflictProblem) {
+            lastRaw = JSON.stringify(object);
+            lastFailure = new StructuredOutputFailure("schema", conflictProblem);
+            traceLlm(options.trace, {
+              request: requestIndex,
+              durationMs: Date.now() - startedAt,
+              finish: "delivered:conflict_guard",
+            });
+            continue;
+          }
+        }
         traceLlm(options.trace, {
           request: requestIndex,
           durationMs: Date.now() - startedAt,

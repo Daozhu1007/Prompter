@@ -32,6 +32,7 @@ import {
 } from "./recovery";
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
+import { conflictRegistrationProblem } from "./conflict-registration";
 import { stampPhysicalRequests, traceLlm, type LlmTraceContext } from "./trace";
 
 /**
@@ -428,12 +429,29 @@ async function streamWithRepair(
         );
         continue;
       }
+      let parsed: unknown;
       try {
-        const parsed = schema.parse(value);
-        return finalizeOperationResult(operation, parsed, payload);
+        parsed = schema.parse(value);
       } catch (error) {
         lastFailure = new StructuredOutputFailure("schema", describeZodFailure(error));
+        continue;
       }
+      // UX-3 conflict-registration guard: a result that NAMES an unresolved
+      // conflict (theory/gaps) while registering no conflict candidate is
+      // repaired like any structured failure — one targeted re-ask naming the
+      // exact evasion. On the final attempt the result is accepted as-is; the
+      // compile boundary's theory-conflict backstop keeps the fate honest.
+      if (
+        (operation === "analyzeIdea" || operation === "updateIntent") &&
+        attempt < STRUCTURED_ATTEMPT_COUNT - 1
+      ) {
+        const conflictProblem = conflictRegistrationProblem(parsed);
+        if (conflictProblem) {
+          lastFailure = new StructuredOutputFailure("schema", conflictProblem);
+          continue;
+        }
+      }
+      return finalizeOperationResult(operation, parsed, payload);
     }
 
     // Every transparent attempt failed. A stall/deadline on the final attempt
