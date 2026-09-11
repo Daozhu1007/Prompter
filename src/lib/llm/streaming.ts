@@ -33,6 +33,7 @@ import {
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
 import { conflictRegistrationProblem } from "./conflict-registration";
+import { forkRegistrationProblem } from "./fork-registration";
 import { stampPhysicalRequests, traceLlm, type LlmTraceContext } from "./trace";
 
 /**
@@ -436,18 +437,26 @@ async function streamWithRepair(
         lastFailure = new StructuredOutputFailure("schema", describeZodFailure(error));
         continue;
       }
-      // UX-3 conflict-registration guard: a result that NAMES an unresolved
-      // conflict (theory/gaps) while registering no conflict candidate is
-      // repaired like any structured failure — one targeted re-ask naming the
-      // exact evasion. On the final attempt the result is accepted as-is; the
-      // compile boundary's theory-conflict backstop keeps the fate honest.
+      // UX-3 conflict-registration guard + UX-4 fork-registration guard: a
+      // result that NAMES an unresolved conflict without registering a
+      // conflict candidate, or whose transient fork-routing ledger disagrees
+      // with the decisionFrontier it claims, is repaired like any structured
+      // failure — one targeted re-ask naming the exact evasion. On the final
+      // attempt the result is accepted as-is; the compile boundary's
+      // theory-conflict backstop and the Remaining-Uncertainty projection
+      // keep the fate honest.
       if (
         (operation === "analyzeIdea" || operation === "updateIntent") &&
         attempt < STRUCTURED_ATTEMPT_COUNT - 1
       ) {
-        const conflictProblem = conflictRegistrationProblem(parsed);
-        if (conflictProblem) {
-          lastFailure = new StructuredOutputFailure("schema", conflictProblem);
+        const consistencyProblem = [
+          conflictRegistrationProblem(parsed),
+          forkRegistrationProblem(parsed),
+        ]
+          .filter((problem): problem is string => problem !== null)
+          .join("\n");
+        if (consistencyProblem) {
+          lastFailure = new StructuredOutputFailure("schema", consistencyProblem);
           continue;
         }
       }

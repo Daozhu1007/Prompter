@@ -24,7 +24,7 @@ import type { LlmConfig } from "@/lib/schemas";
 const IDEA = "Build a tool that helps students manage study materials.";
 
 const VALID_JSON =
-  '{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"A student wants one place to manage study materials.","decisionFrontier":[{"id":"d1","decision":"Which management failure comes first?","whyItMatters":"It changes what the tool optimizes for.","competingDirections":["Organize materials","Plan study time"]}]},"gaps":{"sufficientlyClear":true}}';
+  '{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"A student wants one place to manage study materials.","decisionFrontier":[{"id":"d1","decision":"Which management failure comes first?","whyItMatters":"It changes what the tool optimizes for.","competingDirections":["Organize materials","Plan study time"]}]},"gaps":{"sufficientlyClear":true},"forkAssessment":[{"fork":"which management failure comes first","route":"candidate","decisionId":"d1","because":"User-owned fork."}]}';
 
 const VALID_FENCED_JSON = `Here you go:\n\`\`\`json\n${VALID_JSON}\n\`\`\``;
 

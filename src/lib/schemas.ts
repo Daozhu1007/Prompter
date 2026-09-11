@@ -486,6 +486,25 @@ export function normalizeResearchNeed(raw: z.infer<typeof wireResearchNeedSchema
 // Operation result envelopes (what /api/llm returns per operation)
 // ---------------------------------------------------------------------------
 
+/**
+ * UX-4 transient fork-routing ledger entry (wire-level only). One entry per
+ * unresolved fork the analysis/update model identified, recording which
+ * Ask-Policy route it took and why. The engine validates registration
+ * completeness against decisionFrontier (see fork-registration.ts) inside
+ * the existing targeted-repair ladders, then DISCARDS the ledger:
+ * normalizeAnalysisResult never copies it into app state, it is never
+ * persisted, and the compiler/UI never consume it. decisionFrontier remains
+ * the ONE canonical source of truth for unresolved decisions — the ledger
+ * is a validation aid, never a second frontier.
+ */
+export const wireForkAssessmentEntrySchema = z.object({
+  fork: z.string().min(1),
+  /** Lenient on the wire like stopClass: casing/underscore variants tolerated. */
+  route: z.string().nullish(),
+  decisionId: z.string().nullish(),
+  because: z.string().nullish(),
+});
+
 export const wireAnalysisResultSchema = z.object({
   intent: wireIntentSchema,
   // Fresh analysis/update output must always include a current interpretation.
@@ -498,6 +517,11 @@ export const wireAnalysisResultSchema = z.object({
   // v0.8: the model's semantic research decision. Optional and absent in old
   // outputs — normalization maps it to null, which disables research.
   researchNeed: wireResearchNeedSchema.nullish(),
+  // UX-4: the transient fork-routing ledger. Optional on the wire (legacy
+  // outputs and execution-ready inputs stay valid); declared here ONLY so
+  // the field survives schema.parse into the fork-registration guard —
+  // normalization drops it.
+  forkAssessment: z.array(wireForkAssessmentEntrySchema).nullish(),
 });
 
 export const wireQuestionResultSchema = z.object({

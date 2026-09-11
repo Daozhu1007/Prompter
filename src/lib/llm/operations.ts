@@ -28,6 +28,7 @@ import {
 import { resolveModel } from "./provider";
 import { runMockOperation, mockFetchSource } from "./mock";
 import { conflictRegistrationProblem } from "./conflict-registration";
+import { forkRegistrationProblem } from "./fork-registration";
 import { stampFailureClass } from "./classify";
 import { stampPhysicalRequests, traceLlm } from "./trace";
 import { COMPILATION_SYSTEM, buildCompilationPrompt } from "./prompts/compilation";
@@ -499,22 +500,28 @@ async function generateWithRepair(options: {
       traceLlm(options.trace, { request: requestIndex, attempt, reason });
       try {
         const object = await doCall(prompt, attemptSignal);
-        // UX-3 conflict-registration guard (same contract as the streaming
-        // ladder): a named-but-unregistered conflict gets one targeted repair
-        // re-ask; the final attempt is accepted and the compile backstop
-        // keeps the fate honest.
+        // UX-3 conflict-registration guard + UX-4 fork-registration guard
+        // (same contract as the streaming ladder): a named-but-unregistered
+        // conflict, or a routing ledger that disagrees with the frontier it
+        // claims, gets one targeted repair re-ask; the final attempt is
+        // accepted and the compile backstop keeps the fate honest.
         if (
           (options.operation === "analyzeIdea" || options.operation === "updateIntent") &&
           attempt < STRUCTURED_ATTEMPT_COUNT - 1
         ) {
-          const conflictProblem = conflictRegistrationProblem(object);
-          if (conflictProblem) {
+          const consistencyProblem = [
+            conflictRegistrationProblem(object),
+            forkRegistrationProblem(object),
+          ]
+            .filter((problem): problem is string => problem !== null)
+            .join("\n");
+          if (consistencyProblem) {
             lastRaw = JSON.stringify(object);
-            lastFailure = new StructuredOutputFailure("schema", conflictProblem);
+            lastFailure = new StructuredOutputFailure("schema", consistencyProblem);
             traceLlm(options.trace, {
               request: requestIndex,
               durationMs: Date.now() - startedAt,
-              finish: "delivered:conflict_guard",
+              finish: "delivered:registration_guard",
             });
             continue;
           }

@@ -23,6 +23,19 @@
  * default may exist at all; the user-owned classes bias the frontier toward
  * must-ask; the conflict clause forbids resolving a named conflict anywhere
  * but a registered candidate.
+ *
+ * UX-4 closes the failure UX-3 localized upstream of stopClass: registration
+ * completeness. The model identified user-owned forks (C117 register, C010
+ * latency) but its routing decision was never engine-visible — the resolution
+ * rode in workingTheory prose or inside another candidate's directions, and
+ * no DecisionCandidate was ever created, so nothing downstream could ask it.
+ * REGISTRATION BEFORE CLASSIFICATION makes registration a hard precondition;
+ * ONE INDEPENDENT DECISION PER CANDIDATE forbids burying forks in bundles;
+ * the FORK ROUTING LEDGER (forkAssessment) makes the per-fork route explicit
+ * and engine-checkable — the guard (fork-registration.ts) repairs
+ * ledger↔frontier inconsistencies through the existing ladders, then the
+ * ledger is discarded (transient, wire-level only; the frontier remains the
+ * one canonical decision list).
  */
 export const AUQ_ASK_POLICY = `AUQ Ask Policy — route every unknown through exactly one outcome:
 
@@ -54,6 +67,10 @@ USER-OWNED DECISIONS — the following classes belong to the user; run the Safe-
 - Irreversible or high-switching-cost choices: cloud vs local, hosted vs self-hosted, data residency, destructive behavior, external publication.
 - Definition-of-done: when the decision changes what counts as "finished", it is usually the user's to make.
 
+REGISTRATION BEFORE CLASSIFICATION — discovery and classification are two different questions, in this order. First: does a real unresolved USER-OWNED decision exist? Only then: is it must-ask, defaultable, or deferable? If your analysis identifies an unresolved fork the user owns — one that could materially alter the requested outcome, communication intent, user-visible behavior, cost or authorization, private or internal knowledge, trust/privacy posture, success criteria, definition of done, or a high-switching-cost implementation direction — it MUST be represented as a decisionFrontier candidate (with its stopClass) before any ask-or-compile decision is made about it. Registration is NOT interruption: after registering, you still classify it by the rules above and it may legitimately compile as a labeled default or deferred item. But never erase a user-owned fork merely because you can invent a plausible answer — resolving it inside workingTheory, hiding it in a gap line, or parking it inside another candidate's competingDirections all erase it, and an erased fork cannot be asked, cannot be committed, and disappears from the artifact's honesty.
+
+ONE INDEPENDENT DECISION PER CANDIDATE — do not bundle several independent user-owned forks inside one broad candidate to keep the frontier small ("story generation setup" must not silently swallow provider/cost, illustration, and privacy as three of its competing directions). A candidate's competingDirections are the answer choices for THAT one decision, never a parking lot for other forks. Split two forks into separate candidates when the same user could reasonably give them different answers. Do NOT explode trivial implementation details into separate candidates — the split test is "different plausible answers", not "different words".
+
 Every frontier candidate must be able to answer: "Why can Prompter not reasonably infer, retrieve, or defer this?" That answer IS the candidate's userMustDecideBecause field. If you cannot state it, the candidate does not belong in the frontier.
 
 Soft Stop contract — every frontier candidate carries exactly one stopClass:
@@ -66,4 +83,12 @@ Assignment rules:
 - CONFLICT RESOLUTION IS ALWAYS MUST-ASK: when a candidate exists because a confirmed user decision/constraint contradicts a known fact or external constraint, set stopClass "must-ask" AND fill conflictWithConfirmed with one line naming the confirmed side and the contradicting fact (example: user chose "GitHub REST API"; known fact: Projects v2 board management is GraphQL-only). Never mark a conflict defaultable or deferable — the engine treats conflictWithConfirmed as blocking unconditionally.
 - CONFLICTS ARE REGISTERED, NEVER DISSOLVED: workingTheory may EXPLAIN a tension between the user's own stated desires, constraints, or requirements — it may NEVER resolve one. The moment your output names such a conflict ("X 与 Y 矛盾", "A pulls against B", a trade-off only the user can arbitrate), the SAME output must carry the corresponding frontier candidate with stopClass "must-ask" and conflictWithConfirmed naming both sides. Never fold your preferred resolution into workingTheory as if it were settled ("已定/锁定/落定/resolved"), never present an architecture as "satisfying both sides" when it quietly gives up something the user asked for (freshness vs zero maintenance, offline use vs AI features, cheapest vs most reliable), and never demote an unanswered conflict to defaultable or deferable after later answers.
 
-When several genuine user decisions exist, order the frontier by expected impact on the final artifact — roughly: goal / fundamental scope, then target user / outcome, then major behavior / trade-off, then success criteria, then implementation preference, then cosmetic detail. Judge impact from THIS task's context and whyItMatters, never as a fixed global order. Ask the single highest-impact decision now; never pre-plan a questionnaire — a good answer often dissolves the remaining candidates.`;
+When several genuine user decisions exist, order the frontier by expected impact on the final artifact — roughly: goal / fundamental scope, then target user / outcome, then major behavior / trade-off, then success criteria, then implementation preference, then cosmetic detail. Judge impact from THIS task's context and whyItMatters, never as a fixed global order. Ask the single highest-impact decision now; never pre-plan a questionnaire — a good answer often dissolves the remaining candidates.
+
+FORK ROUTING LEDGER (forkAssessment) — the routing audit trail. After routing every unknown through this policy, list in forkAssessment one entry per fork whose routing was not obvious — every fork a reasonable practitioner might think the user should decide. Each entry: { "fork": the unresolved fork in one line, "route": "candidate" | "inferred" | "retrieved" | "deferred" | "ignored", "decisionId": the frontier candidate id (only when route is "candidate"), "because": one line }.
+- route "candidate": the fork is registered in decisionFrontier and decisionId is that candidate's exact id. A fork that fails the Safe-Default Test — every user-owned class above — MUST route here.
+- route "inferred": the because-line must name which Safe-Default Test conditions genuinely hold. Never "a plausible answer exists" — that is exactly the failure this ledger exists to prevent. User-exclusive knowledge, communication intent, spend, user-visible behavioral thresholds, irreversible choices, and definition-of-done do not become inferred from a plausible answer alone.
+- route "retrieved" / "deferred" / "ignored": the because-line says why the user never needs to decide it (an objective fact search can get; a capable downstream agent decides it without giving up anything the user asked for; it would not meaningfully change the artifact).
+- Every decisionFrontier candidate must appear in forkAssessment with route "candidate" and its exact id.
+- Do NOT list ordinary implementation trivia — variable or helper naming, layout spacing, fallback copy, reversible library internals, low-impact retry wording, purely technical details with no user-visible consequence. Those are not forks and never were.
+- The ledger is an audit trail only: it exists so registration completeness can be verified, and it is discarded after the check. It never replaces, reorders, or extends decisionFrontier — the frontier stays the one list of open decisions.`;

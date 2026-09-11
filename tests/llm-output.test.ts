@@ -77,9 +77,9 @@ beforeEach(() => {
 const FENCED_JSON =
   'Here you go:\n```json\n{"intent":{"goal":"a study tool"},"understanding":{"workingTheory":"The user wants a study tool and has already established its direction.","decisionFrontier":[]},"gaps":{"sufficientlyClear":true}}\n```';
 
-/** A valid wire-envelope response for the repair attempts. */
+/** A valid wire-envelope response for the repair attempts (ledger mirrors the frontier — UX-4). */
 const REPAIR_VALID_JSON =
-  '{"intent":{},"understanding":{"workingTheory":"The task direction still needs one user decision.","decisionFrontier":[{"id":"direction","decision":"Choose the primary direction","whyItMatters":"It changes the result.","competingDirections":["Direction A","Direction B"]}]},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]}}';
+  '{"intent":{},"understanding":{"workingTheory":"The task direction still needs one user decision.","decisionFrontier":[{"id":"direction","decision":"Choose the primary direction","whyItMatters":"It changes the result.","competingDirections":["Direction A","Direction B"]}]},"gaps":{"sufficientlyClear":false,"remainingGaps":["x"]},"forkAssessment":[{"fork":"primary direction","route":"candidate","decisionId":"direction","because":"User-owned fork."}]}';
 
 /** Valid JSON that violates the wire schema: intent.goal is a number, not a string. */
 const SCHEMA_INVALID_JSON =
