@@ -70,6 +70,6 @@ describe("buildCompilationPrompt consumes remainingCriticalDimensions (C5)", () 
   it("omits the gap section entirely when no assessment is available", () => {
     const prompt = buildCompilationPrompt({ intent });
     expect(prompt).not.toContain("Latest gap assessment");
-    expect(prompt).toContain("Final IntentState (user-established normative content, JSON):");
+    expect(prompt).toContain("Final IntentState (model-maintained summary of user-established intent");
   });
 });

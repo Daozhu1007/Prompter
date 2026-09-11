@@ -17,7 +17,12 @@ import { committedDecisions, type DecisionCommit } from "../schemas";
  *    produced that does not trace back to user-established content is DEMOTED
  *    into `expertDefaults` (marked Prompter-recommended with a rationale)
  *    instead of being presented as a user decision. Authoritative items from
- *    the IntentState are always restored verbatim.
+ *    the IntentState are always restored verbatim — but only after passing the
+ *    SAME strict gate (v0.15 authority guard): an IntentState entry is a
+ *    model-maintained summary, not user evidence. User authority is exactly
+ *    the original idea, the engine-verified answer records, and the committed
+ *    decisions; nothing else can be restored into — or anchor traceability
+ *    for — a user-confirmed section.
  * 2. AUQ-2 COMMIT PROVENANCE: engine-verified DecisionCommits (from the
  *    active history only) are consumed DIRECTLY, not via the LLM:
  *    - every committed decision is (re-)injected into the user-confirmed
@@ -35,6 +40,14 @@ import { committedDecisions, type DecisionCommit } from "../schemas";
  *    non-empty confirmed sections (their content tokens are all covered by
  *    confirmed content) are dropped. Remaining Uncertainty stays genuinely
  *    open only.
+ * 5. UX-2 authority guard: every frontier candidate that reaches compile is
+ *    open by construction (the engine strips committed ids when a frontier
+ *    lands). Such a candidate must survive compile honestly: it is projected
+ *    into Remaining Uncertainty, expert defaults covering its topic are
+ *    explicitly marked overridable, and a working theory that names a
+ *    conflict in prose while NO conflict candidate was registered gains a
+ *    deterministic open-decision entry — the C091-class "closed the fork in
+ *    the theory" evasion cannot make the fork disappear silently.
  */
 
 const STOPWORDS = new Set([
@@ -55,23 +68,70 @@ export function tokenize(text: string): string[] {
   return tokens;
 }
 
+function isSingleCjk(token: string): boolean {
+  return token.length === 1 && /[\u4e00-\u9fff]/.test(token);
+}
+
+/**
+ * Sliding-window bigrams over contiguous CJK runs ("中文界面" → 中文/文界/界面).
+ * Authority matching requires one of these rather than a lone shared hanzi —
+ * nearly every Chinese sentence shares some single character with any other
+ * ("的/是/用"), which let model-inferred requirements pass as user-confirmed.
+ */
+export function cjkBigrams(text: string): string[] {
+  const bigrams: string[] = [];
+  for (const run of text.match(/[\u4e00-\u9fff]+/g) ?? []) {
+    for (let i = 1; i < run.length; i++) bigrams.push(run.slice(i - 1, i + 1));
+  }
+  return bigrams;
+}
+
 function tokenSet(text: string): Set<string> {
   return new Set(tokenize(text));
 }
 
+function cjkBigramSet(text: string): Set<string> {
+  return new Set(cjkBigrams(text));
+}
+
+/**
+ * Informative overlap between two texts: a shared latin informative token, a
+ * shared CJK bigram, or a shared digit run ("1br" vs "1-bedroom" lexically
+ * diverge but carry the same user fact). A single shared hanzi does NOT count
+ * (authority gate; dedup still uses the looser tokenize-based sets on purpose).
+ */
+export function sharesInformativeToken(a: string, b: string): boolean {
+  const sa = tokenSet(a);
+  const sb = tokenSet(b);
+  for (const token of sa) {
+    if (!isSingleCjk(token) && sb.has(token)) return true;
+  }
+  for (const digits of digitRuns(a)) {
+    if (digitRuns(b).has(digits)) return true;
+  }
+  const ga = cjkBigramSet(a);
+  if (ga.size === 0) return false;
+  const gb = cjkBigramSet(b);
+  for (const gram of ga) if (gb.has(gram)) return true;
+  return false;
+}
+
+/** Digit runs ("1br under $1800" → {"1","1800"}): strong user-fact anchors. */
+function digitRuns(text: string): Set<string> {
+  return new Set(text.match(/\d+/g) ?? []);
+}
+
 /**
  * Lenient traceability: an item counts as traceable when it shares at least
- * one informative token with any user-established content. Undecidable items
- * (no tokens at all) are kept rather than demoted. False negatives only cost
- * a demotion into the marked `expertDefaults` list — never silent data loss.
+ * one informative token (latin word or CJK bigram — a lone shared hanzi is
+ * not enough) with any user-established content. Undecidable items (no tokens
+ * at all) are kept rather than demoted. False negatives only cost a demotion
+ * into the marked `expertDefaults` list — never silent data loss.
  */
 export function isTraceable(item: string, sources: string[]): boolean {
   const tokens = tokenize(item);
   if (tokens.length === 0) return true;
-  return sources.some((source) => {
-    const set = tokenSet(source);
-    return tokens.some((t) => set.has(t));
-  });
+  return sources.some((source) => sharesInformativeToken(item, source));
 }
 
 function normalizeText(text: string): string {
@@ -165,9 +225,17 @@ function independentlyGroundedOutsideTopic(
   const outside = [...itemTokens].filter(
     (token) => !tokenCovered(token, topic) && !tokenCovered(token, negated),
   );
-  if (outside.length === 0) return false;
+  const outsideDigits = new Set(
+    [...itemTokens].flatMap((token) => [...token.match(/\d+/g) ?? []]).filter(
+      // A digit that only echoes the commit's own framing is not grounding.
+      (digits) => !tokenCovered(digits, topic) && !tokenCovered(digits, negated),
+    ),
+  );
+  if (outside.length === 0 && outsideDigits.size === 0) return false;
   return userContent.some((source) => {
     const set = tokenSet(source);
+    const sourceDigits = digitRuns(source);
+    if ([...outsideDigits].some((digits) => sourceDigits.has(digits))) return true;
     return outside.some((token) => tokenCovered(token, set));
   });
 }
@@ -214,26 +282,56 @@ const COMMIT_UNSUPPORTED_RATIONALE =
   "Not supported by your committed decision on this topic — verify before treating it as a requirement.";
 
 /**
- * Applies the commit guards to one candidate user-confirmed section. Reversals
- * are dropped outright (presenting a reversed user decision as a "Prompter
- * recommendation" would launder it); merely unsupported items are demoted with
+ * UX-2 attribution contract (minimal, wire-level): the compile model may mark
+ * each normative item with its authority at the source. "[derived]" flags
+ * content that depends on Prompter's inference or on its resolution of a
+ * fork the user never decided — the engine DEMOTES those deterministically,
+ * because self-reported provenance must never upgrade itself into user
+ * authority. "[user]" claims full user grounding and is verified by the
+ * normal strict traceability gate like any unmarked item.
+ */
+const DERIVED_MARKER = /^\s*\[(derived|prompter|inferred|inference|interpretation)\]\s*/i;
+const USER_MARKER = /^\s*\[(user|user-confirmed|confirmed)\]\s*/i;
+
+const DERIVED_DEMOTION_RATIONALE =
+  "Marked by the compiler as depending on Prompter's own inference or on a decision you have not made — verify before treating it as a requirement.";
+
+export function stripAuthorityMarker(item: string): {
+  statement: string;
+  derived: boolean;
+  userClaimed: boolean;
+} {
+  const derived = DERIVED_MARKER.test(item);
+  const userClaimed = !derived && USER_MARKER.test(item);
+  return { statement: item.replace(derived ? DERIVED_MARKER : USER_MARKER, "").trim(), derived, userClaimed };
+}
+
+/**
+ * Applies the authority markers + commit guards to one candidate
+ * user-confirmed section. Reversals are dropped outright (presenting a
+ * reversed user decision as a "Prompter recommendation" would launder it);
+ * self-marked [derived] items and merely unsupported items are demoted with
  * a conflict-aware rationale, so nothing silently disappears.
  */
-function applyCommitGuards(
+function applyAuthorityGuards(
   candidateItems: string[],
   guards: CommitGuard[],
   userContent: string[],
   demoted: ExpertDefault[],
 ): string[] {
-  if (guards.length === 0) return candidateItems;
   const kept: string[] = [];
-  for (const item of candidateItems) {
-    if (guards.some((guard) => isCommitReversal(item, guard, userContent))) continue;
-    if (guards.some((guard) => isCommitUnsupported(item, guard, userContent))) {
-      demoted.push({ statement: item, rationale: COMMIT_UNSUPPORTED_RATIONALE });
+  for (const raw of candidateItems) {
+    const { statement, derived } = stripAuthorityMarker(raw);
+    if (derived) {
+      demoted.push({ statement, rationale: DERIVED_DEMOTION_RATIONALE });
       continue;
     }
-    kept.push(item);
+    if (guards.some((guard) => isCommitReversal(statement, guard, userContent))) continue;
+    if (guards.some((guard) => isCommitUnsupported(statement, guard, userContent))) {
+      demoted.push({ statement, rationale: COMMIT_UNSUPPORTED_RATIONALE });
+      continue;
+    }
+    kept.push(statement);
   }
   return kept;
 }
@@ -417,6 +515,51 @@ function mergeTraceable(
   return dedupeNear(kept);
 }
 
+/**
+ * Strict user evidence: the only sources that can make an item
+ * "user-confirmed". The original idea verbatim plus what the user actually
+ * answered (typed text and the option wording they saw and picked). Prompter-
+ * authored question framing, the working theory, frontier candidates, and the
+ * model-maintained IntentState are deliberately NOT evidence.
+ */
+function strictUserEvidence(
+  originalIdea: string | null | undefined,
+  history: AnswerRecord[] | undefined,
+): string[] {
+  return [
+    originalIdea ?? "",
+    ...(history ?? []).flatMap((entry) => [
+      entry.answer.text,
+      entry.answer.optionLabel ?? "",
+      entry.answer.optionDescription ?? "",
+    ]),
+  ].filter((s) => s.trim().length > 0);
+}
+
+/** Rationale suffix marking a default that applies to a still-open decision. */
+const OPEN_DEFAULT_MARKER =
+  "Open decision — you have not chosen this; it is Prompter's default and overridable.";
+
+/**
+ * UX-2 backstop for the C091-class evasion: a working theory that NAMES a
+ * conflict in prose ("核心矛盾是…", "trade-off between…") while no conflict
+ * candidate was registered. The model dissolved the fork before it could
+ * reach the frontier, so the normal projection has nothing to protect — this
+ * re-opens it deterministically as an honest Remaining-Uncertainty entry.
+ */
+const THEORY_CONFLICT_PATTERN =
+  /(矛盾|冲突|互斥|难以兼得|无法同时|两难|trade-?off|mutually exclusive|incompatible|cannot both|can't both)/i;
+
+export function theoryConflictSentence(workingTheory: string): string | null {
+  for (const sentence of workingTheory.split(/[。.!?；;\n]/)) {
+    const candidate = sentence.trim();
+    if (candidate.length > 0 && THEORY_CONFLICT_PATTERN.test(candidate)) {
+      return candidate.length > 140 ? `${candidate.slice(0, 140).trimEnd()}…` : candidate;
+    }
+  }
+  return null;
+}
+
 export function reconcileArtifact(
   candidate: AgentReadyArtifact,
   intent: IntentState,
@@ -424,23 +567,13 @@ export function reconcileArtifact(
   understanding?: UnderstandingState | null,
   history?: AnswerRecord[],
 ): AgentReadyArtifact {
-  // Provenance evidence is intentionally limited to what the user actually
-  // supplied or confirmed. Prompter-authored question text and the provisional
-  // working theory are context for reasoning, never evidence that a normative
-  // requirement came from the user.
-  const userContent = [
-    originalIdea ?? "",
-    ...(history ?? []).map((entry) => entry.answer.text),
-    intent.goal ?? "",
-    intent.context ?? "",
-    intent.environment ?? "",
-    ...intent.requirements,
-    ...intent.constraints,
-    ...intent.preferences,
-    ...intent.integrations,
-    ...intent.acceptanceCriteria,
-    ...intent.decisions,
-  ].filter((s) => s.trim().length > 0);
+  // v0.15 authority guard: provenance evidence is ONLY what the user actually
+  // supplied (original idea) or answered (engine-verified history). Intent
+  // fields are model-maintained summaries — they may re-enter the artifact
+  // verbatim below, but only item-by-item through the same strict gate any
+  // candidate must pass, and they never anchor another item's traceability.
+  const userContent = strictUserEvidence(originalIdea, history);
+  const isUserEstablished = (item: string) => isTraceable(item, userContent);
 
   // AUQ-2: commit guards derive ONLY from the active history's committed
   // decisions — Back-truncated turns and pre-commit legacy records simply
@@ -450,15 +583,21 @@ export function reconcileArtifact(
 
   const demoted: ExpertDefault[] = [];
 
+  // Restore intent entries ONLY when they independently trace to strict user
+  // evidence. An intent requirement the analyze/update model inferred from
+  // nothing the user said (C093 "无需人工干预", inferred Chinese UI, watering
+  // rhythm) can no longer be re-injected as user-confirmed.
+  const restoreGated = (items: string[]) => items.filter(isUserEstablished);
+
   const requirements = mergeTraceable(
-    applyCommitGuards(candidate.requirements, guards, userContent, demoted),
-    intent.requirements,
+    applyAuthorityGuards(candidate.requirements, guards, userContent, demoted),
+    restoreGated(intent.requirements),
     userContent,
     demoted,
   );
   const constraints = mergeTraceable(
-    applyCommitGuards(candidate.constraints, guards, userContent, demoted),
-    intent.constraints,
+    applyAuthorityGuards(candidate.constraints, guards, userContent, demoted),
+    restoreGated(intent.constraints),
     userContent,
     demoted,
   );
@@ -468,21 +607,38 @@ export function reconcileArtifact(
   // so a commit never depends on the lexical traceability gate.
   const decisions = dedupeNear([
     ...mergeTraceable(
-      applyCommitGuards(candidate.decisions, guards, userContent, demoted),
-      intent.decisions,
+      applyAuthorityGuards(candidate.decisions, guards, userContent, demoted),
+      restoreGated(intent.decisions),
       userContent,
       demoted,
     ),
     ...commits.map(commitConfirmedItem),
   ]);
   const acceptanceCriteria = mergeTraceable(
-    applyCommitGuards(candidate.acceptanceCriteria, guards, userContent, demoted),
-    intent.acceptanceCriteria,
+    applyAuthorityGuards(candidate.acceptanceCriteria, guards, userContent, demoted),
+    restoreGated(intent.acceptanceCriteria),
     userContent,
     demoted,
   );
 
-  const expertDefaults = dedupeExpertDefaults([...demoted, ...candidate.expertDefaults]);
+  const candidateDefaults = dedupeExpertDefaults([...demoted, ...candidate.expertDefaults]);
+
+  // UX-2: every frontier candidate reaching compile is open by construction —
+  // the engine strips committed decisionIds when a frontier lands, and the
+  // filter below is belt-and-suspenders. An open candidate must survive
+  // compile honestly: keep it in Remaining Uncertainty (projection below) and
+  // mark every expert default that applies to its topic as Prompter's
+  // overridable choice, never as a settled resolution.
+  const openCandidates = (understanding?.decisionFrontier ?? []).filter(
+    (item) => !commits.some((commit) => commit.decisionId === item.id),
+  );
+  const expertDefaults = candidateDefaults.map((entry) => {
+    const applies = openCandidates.some((item) => sharesInformativeToken(entry.statement, item.decision));
+    if (applies && !entry.rationale.includes(OPEN_DEFAULT_MARKER)) {
+      return { ...entry, rationale: `${entry.rationale} ${OPEN_DEFAULT_MARKER}` };
+    }
+    return entry;
+  });
   // Execution guidance is explicitly Prompter-authored. Keep it useful and
   // dense, but never run it through a path that could promote it into a
   // user-confirmed section.
@@ -505,15 +661,33 @@ export function reconcileArtifact(
       (item) => tokenize(item),
     ),
   );
+  const projectedOpen = openCandidates.map((item) =>
+    item.conflictWithConfirmed?.trim()
+      ? `${item.decision} — unresolved conflict: ${item.conflictWithConfirmed.trim()}`
+      : item.decision,
+  );
   const unresolvedItems = dedupeNear([
     ...intent.unresolvedQuestions,
-    ...(understanding?.decisionFrontier ?? []).map((item) =>
-      item.conflictWithConfirmed?.trim()
-        ? `${item.decision} — unresolved conflict: ${item.conflictWithConfirmed.trim()}`
-        : item.decision,
-    ),
+    ...projectedOpen,
     ...candidate.unresolvedItems,
   ]).filter((item) => !isContradictedByConfirmed(item, confirmedTokens));
+
+  // UX-2 backstop: the theory named a conflict but the frontier holds no
+  // conflict candidate — the fork was dissolved in prose. Append the honest
+  // open-decision entry AFTER the confirmed-contradiction filter: its purpose
+  // is to stay visible even though the compiled sections echo the theory.
+  const conflictSentence = workingTheory
+    ? theoryConflictSentence(workingTheory)
+    : null;
+  const theoryNamesConflict = conflictSentence !== null;
+  const conflictCandidateRegistered = (understanding?.decisionFrontier ?? []).some(
+    (item) => item.conflictWithConfirmed?.trim(),
+  );
+  if (theoryNamesConflict && !conflictCandidateRegistered) {
+    unresolvedItems.push(
+      `Working understanding names an unresolved conflict — "${conflictSentence}" — the compiled resolution is Prompter's recommendation; the user has not chosen a side.`,
+    );
+  }
 
   // Context is rendered as user-established, so only authoritative intent
   // fields may populate it. Provisional interpretation belongs in the

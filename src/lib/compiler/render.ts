@@ -18,7 +18,7 @@ import type { AgentReadyArtifact, SourceRef } from "../schemas";
 
 /** The exact one-line authority protocol rendered at the top of every artifact. */
 export const AUTHORITY_PROTOCOL_LINE =
-  "User-established sections are hard constraints; Prompter interpretation is provisional and revisable; Prompter recommendations are non-user-authored guidance that may be adapted while preserving confirmed intent; Remaining Uncertainty records open decisions and must not be treated as permission to invent requirements.";
+  "User-established sections are hard constraints; Prompter interpretation is provisional and revisable; Prompter recommendations are non-user-authored guidance that may be adapted while preserving confirmed intent; expert defaults are Prompter's overridable choices, never user decisions; a decision the user never resolved stays visible in Remaining Uncertainty; Remaining Uncertainty must not be treated as permission to invent requirements.";
 
 /** The F6 clause, appended to the authority protocol only when sources exist. */
 export const AUTHORITY_SOURCES_CLAUSE =
@@ -69,7 +69,10 @@ export function renderArtifact(artifact: AgentReadyArtifact, sources?: SourceRef
   );
 
   if (artifact.expertDefaults.length > 0) {
-    out.push("## Expert Recommendations (binding defaults)", "");
+    // UX-2: never advertise defaults as "binding" — a default over an
+    // unresolved decision is Prompter's overridable recommendation by
+    // contract, and the header must not harden it into a user-facing law.
+    out.push("## Expert Recommendations (Prompter defaults — overridable)", "");
     for (const entry of artifact.expertDefaults) {
       const dimension = entry.dimension ? ` (${entry.dimension})` : "";
       out.push(`- ${entry.statement}${dimension} — ${entry.rationale}`);

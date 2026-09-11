@@ -58,7 +58,7 @@ describe("renderArtifact — provenance marking (G2, section-level per C4)", () 
       "## Requirements (user-confirmed)",
       "## Constraints (user-confirmed)",
       "## Decisions (user-confirmed)",
-      "## Expert Recommendations (binding defaults)",
+      "## Expert Recommendations (Prompter defaults — overridable)",
       "## Remaining Uncertainty",
     ]) {
       expect(markdown).toContain(section);
@@ -94,7 +94,7 @@ describe("renderArtifact — provenance marking (G2, section-level per C4)", () 
     expect(withDefaults).toContain("No decision-worthy uncertainty remains.");
   });
 
-  it("renders recommendations as binding defaults WITHOUT per-item tags, rationale kept", () => {
+  it("renders recommendations as overridable defaults WITHOUT per-item tags, rationale kept", () => {
     const markdown = renderArtifact(
       artifact({
         expertDefaults: [
@@ -106,7 +106,7 @@ describe("renderArtifact — provenance marking (G2, section-level per C4)", () 
         ],
       }),
     );
-    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    expect(markdown).toContain("## Expert Recommendations (Prompter defaults — overridable)");
     // The per-item tag is gone; the rationale survives as a subordinate clause.
     expect(markdown).toContain(
       "- Assume offline-first usage. (constraints) — Students often work without reliable internet.",
@@ -142,6 +142,7 @@ describe("reconcileArtifact — no hallucinated requirements (§25, G2)", () => 
         requirements: ["Organize materials by course", "Implement Google OAuth authentication"],
       }),
       intent,
+      "I need help organizing my study materials by course.",
     );
     expect(reconciled.requirements).toEqual(["Organize materials by course"]);
     expect(reconciled.expertDefaults).toHaveLength(1);
@@ -153,6 +154,7 @@ describe("reconcileArtifact — no hallucinated requirements (§25, G2)", () => 
     const reconciled = reconcileArtifact(
       artifact({ requirements: ["Materials grouped by course"] }),
       intent,
+      "Organize my study materials by course.",
     );
     expect(reconciled.requirements).toContain("Materials grouped by course");
     expect(reconciled.expertDefaults).toHaveLength(0);
@@ -162,6 +164,7 @@ describe("reconcileArtifact — no hallucinated requirements (§25, G2)", () => 
     const reconciled = reconcileArtifact(
       artifact({ decisions: [], unresolvedItems: [] }),
       intent,
+      "Keep persistence in local files.",
     );
     expect(reconciled.decisions).toContain("Persistence: local files");
     expect(reconciled.unresolvedItems).toContain("Authentication: not specified");
@@ -204,6 +207,7 @@ describe("reconcileArtifact — deterministic post-processing (D3)", () => {
         ],
       }),
       intent,
+      "Organize my study materials by course.",
     );
     expect(reconciled.requirements).toEqual([
       "Organize materials by course",
@@ -242,7 +246,7 @@ describe("reconcileArtifact — deterministic post-processing (D3)", () => {
   });
 
   it("drops uncertainty entries contradicted by non-empty confirmed sections", () => {
-    const reconciled = reconcileArtifact(artifact({}), intent);
+    const reconciled = reconcileArtifact(artifact({}), intent, "Persistence must be local files; data survives restarts.");
     expect(reconciled.unresolvedItems).not.toContain(
       "Data persistence: unclear whether data survives restarts",
     );
@@ -319,9 +323,15 @@ describe("provenance end-to-end (G2/D3) — incomplete intent → complete artif
   });
 
   it("renders recommendations section-marked with rationale and zero blanks (C4)", () => {
-    const markdown = renderArtifact(reconcileArtifact(candidate, sparseIntent));
+    const markdown = renderArtifact(
+      reconcileArtifact(
+        candidate,
+        sparseIntent,
+        "A habit tracker for my phone. Let me check off daily habits in the evening.",
+      ),
+    );
 
-    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    expect(markdown).toContain("## Expert Recommendations (Prompter defaults — overridable)");
     // Section-level provenance: ZERO per-item tags remain.
     expect((markdown.match(/\[Prompter-recommended\]/g) ?? []).length).toBe(0);
     for (const statement of [
@@ -531,7 +541,7 @@ describe("renderArtifact — Sources (cited background) section (v0.5, F3)", () 
     );
     // Exactly the two normative classes, unchanged.
     expect(markdown).toContain("## Requirements (user-confirmed)");
-    expect(markdown).toContain("## Expert Recommendations (binding defaults)");
+    expect(markdown).toContain("## Expert Recommendations (Prompter defaults — overridable)");
     expect(markdown).not.toContain("## Assumptions");
     expect(markdown).not.toContain("(cited requirement)");
     // The Sources section is informational and comes last.
@@ -548,6 +558,7 @@ describe("renderArtifact — Sources (cited background) section (v0.5, F3)", () 
         requirements: ["Organize materials by course", "Adopt a CLI-first workflow per the README"],
       }),
       { ...emptyIntent(), requirements: ["Organize materials by course"] },
+      "Organize my study materials by course.",
     );
     expect(reconciled.requirements).toEqual(["Organize materials by course"]);
     expect(reconciled.expertDefaults.map((d) => d.statement)).toContain(
