@@ -1,0 +1,17 @@
+{
+  "baseline": "d67f5a5",
+  "input": "DeepSeek 官网",
+  "model": "GLM-5.3-Flash",
+  "search": false,
+  "serverObservedOperationsMs": {
+    "analyzeIdea": 106687,
+    "generateQuestion": 25896,
+    "updateIntent": 105858,
+    "compileArtifact": 104387
+  },
+  "operationTotalMs": 342828,
+  "artifactChars": 3504,
+  "inputChars": 11,
+  "source": "Next dev console, isolated reviewer session on port 3107; excludes reviewer deliberation. No physical-request tracing enabled for this run.",
+  "limits": "Development server; one sample; no reasoning-token or retry attribution. API connection probe 2643 ms, raw text control 17634 ms."
+}

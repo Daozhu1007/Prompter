@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "1",
+  "activeSessionId": "785e9574-7e4d-441c-9d8e-e1783d7c6398",
+  "sessions": [
+    {
+      "id": "785e9574-7e4d-441c-9d8e-e1783d7c6398",
+      "createdAt": "2026-09-11T22:05:01.297Z",
+      "updatedAt": "2026-09-11T22:05:18.407Z",
+      "state": {
+        "phase": "done",
+        "attempt": 4,
+        "originalIdea": "帮我把这些照片按日期批量重命名。",
+        "sources": [],
+        "intent": {
+          "schemaVersion": "1",
+          "goal": "帮我把这些照片按日期批量重命名。",
+          "context": null,
+          "requirements": [],
+          "constraints": [],
+          "preferences": [],
+          "environment": null,
+          "integrations": [],
+          "acceptanceCriteria": [],
+          "decisions": [
+            "Outcome direction: Produce the smallest useful result now — chosen by user."
+          ],
+          "unresolvedQuestions": []
+        },
+        "understanding": {
+          "workingTheory": "Mock provisional understanding: the user wants an execution-capable result for “帮我把这些照片按日期批量重命名。”. The user chose “Produce the smallest useful result now” as the outcome direction.",
+          "decisionFrontier": []
+        },
+        "researchNeed": {
+          "needed": false,
+          "reason": "Mock provider — web search is not simulated offline.",
+          "queries": [],
+          "freshness": null
+        },
+        "researchStatus": "none",
+        "researchEvidence": [],
+        "currentQuestion": null,
+        "pendingAnswer": null,
+        "history": [
+          {
+            "questionId": "mock-q-mock-primary-direction-std",
+            "questionText": "Which direction should anchor the outcome?",
+            "answer": {
+              "kind": "option",
+              "text": "Produce the smallest useful result now — Use this as the governing direction: Produce the smallest useful result now.",
+              "optionLabel": "Produce the smallest useful result now",
+              "optionDescription": "Use this as the governing direction: Produce the smallest useful result now.",
+              "selectedOptionId": "mock-opt-mock-primary-direction-std-1"
+            },
+            "answeredAt": "2026-09-11T22:05:17.801Z",
+            "commitId": "fea5f28d-f525-4798-9ef5-8548b689e866",
+            "decisionId": "mock-primary-direction",
+            "decisionText": "Choose the outcome direction that should anchor the task"
+          }
+        ],
+        "checkpoints": [
+          {
+            "intent": {
+              "schemaVersion": "1",
+              "goal": "帮我把这些照片按日期批量重命名。",
+              "context": null,
+              "requirements": [],
+              "constraints": [],
+              "preferences": [],
+              "environment": null,
+              "integrations": [],
+              "acceptanceCriteria": [],
+              "decisions": [],
+              "unresolvedQuestions": []
+            },
+            "understanding": {
+              "workingTheory": "Mock provisional understanding: the user wants an execution-capable result for “帮我把这些照片按日期批量重命名。”.",
+              "decisionFrontier": [
+                {
+                  "id": "mock-primary-direction",
+                  "decision": "Choose the outcome direction that should anchor the task",
+                  "whyItMatters": "A different direction changes whether the agent should execute immediately, investigate first, or stage the work.",
+                  "competingDirections": [
+                    "Produce the smallest useful result now",
+                    "Investigate and compare directions before execution",
+                    "Create a phased plan with an initial deliverable"
+                  ]
+                }
+              ]
+            },
+            "gapAssessment": {
+              "sufficientlyClear": false,
+              "remainingGaps": [
+                "Choose the outcome direction that should anchor the task"
+              ],
+              "remainingCriticalDimensions": [
+                "goal"
+              ],
+              "completeness": 0.5,
+              "rationale": "Mock: one generic direction decision remains; no domain understanding is simulated offline."
+            },
+            "question": {
+              "id": "mock-q-mock-primary-direction-std",
+              "question": "Which direction should anchor the outcome?",
+              "options": [
+                {
+                  "id": "mock-opt-mock-primary-direction-std-1",
+                  "label": "Produce the smallest useful result now",
+                  "description": "Use this as the governing direction: Produce the smallest useful result now."
+                },
+                {
+                  "id": "mock-opt-mock-primary-direction-std-2",
+                  "label": "Investigate and compare directions before execution",
+                  "description": "Use this as the governing direction: Investigate and compare directions before execution."
+                },
+                {
+                  "id": "mock-opt-mock-primary-direction-std-3",
+                  "label": "Create a phased plan with an initial deliverable",
+                  "description": "Use this as the governing direction: Create a phased plan with an initial deliverable."
+                }
+              ],
+              "recommendedOptionId": "mock-opt-mock-primary-direction-std-1",
+              "addressesGap": "Choose the outcome direction that should anchor the task",
+              "addressesDecision": "mock-primary-direction"
+            },
+            "history": [],
+            "noDeltaStreak": 0,
+            "notice": null,
+            "reshuffleCount": 0
+          }
+        ],
+        "revisingAnswer": null,
+        "gapAssessment": {
+          "sufficientlyClear": true,
+          "remainingGaps": [],
+          "remainingCriticalDimensions": [],
+          "completeness": 1,
+          "rationale": "Mock: recomputed from the deterministic decision frontier."
+        },
+        "artifact": {
+          "schemaVersion": "3",
+          "objective": "帮我把这些照片按日期批量重命名。",
+          "context": "",
+          "requirements": [],
+          "constraints": [],
+          "acceptanceCriteria": [],
+          "deliverables": [
+            "An execution-ready result that advances: 帮我把这些照片按日期批量重命名。"
+          ],
+          "decisions": [
+            "Outcome direction: Produce the smallest useful result now — chosen by user."
+          ],
+          "prompterInterpretation": "Mock provisional understanding: the user wants an execution-capable result for “帮我把这些照片按日期批量重命名。”. The user chose “Produce the smallest useful result now” as the outcome direction.",
+          "executionStrategy": [
+            "Re-read the original evidence for “帮我把这些照片按日期批量重命名。” and map every explicit commitment to the work before acting.",
+            "Execute the smallest coherent slice that advances the chosen outcome direction, leaving unconfirmed implementation choices to the downstream agent.",
+            "Verify the result against every user-established requirement and decision, and report unresolved high-impact choices without inventing requirements."
+          ],
+          "expertDefaults": [],
+          "unresolvedItems": []
+        },
+        "artifactMarkdown": "# 帮我把这些照片按日期批量重命名。\n\n**Authority protocol:** User-established sections are hard constraints; Prompter interpretation is provisional and revisable; Prompter recommendations are non-user-authored guidance that may be adapted while preserving confirmed intent; expert defaults are Prompter's overridable choices, never user decisions; a decision the user never resolved stays visible in Remaining Uncertainty; Remaining Uncertainty must not be treated as permission to invent requirements.\n\n## Working Understanding (Prompter interpretation)\n\nMock provisional understanding: the user wants an execution-capable result for “帮我把这些照片按日期批量重命名。”. The user chose “Produce the smallest useful result now” as the outcome direction.\n\n## Deliverables (derived by Prompter)\n\n- An execution-ready result that advances: 帮我把这些照片按日期批量重命名。\n\n## Decisions (user-confirmed)\n\n- Outcome direction: Produce the smallest useful result now — chosen by user.\n\n## Recommended Execution Strategy (Prompter recommendation)\n\n- Re-read the original evidence for “帮我把这些照片按日期批量重命名。” and map every explicit commitment to the work before acting.\n- Execute the smallest coherent slice that advances the chosen outcome direction, leaving unconfirmed implementation choices to the downstream agent.\n- Verify the result against every user-established requirement and decision, and report unresolved high-impact choices without inventing requirements.\n\n## Remaining Uncertainty\n\nNo decision-worthy uncertainty remains.\n",
+        "reshuffleCount": 0,
+        "error": null,
+        "noDeltaStreak": 0,
+        "notice": null
+      }
+    }
+  ]
+}

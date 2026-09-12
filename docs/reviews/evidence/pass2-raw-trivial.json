@@ -1,0 +1,15 @@
+{
+  "input": "DeepSeek 官网",
+  "provider": "anthropic",
+  "model": "GLM-5.3-Flash",
+  "search": false,
+  "elapsedMs": 17634,
+  "text": "DeepSeek 的官方网站是：\n\n**https://www.deepseek.com**\n\n## 官网主要内容\n\n1.  **首页**：展示公司的最新动态、核心产品（如 DeepSeek LLM 系列模型）、研究成果和愿景。\n2.  **产品 (Products)**：\n    *   介绍 DeepSeek 的核心产品和服务，例如：\n        *   **DeepSeek LLM**：一系列先进的大语言模型（如 DeepSeek 67B, DeepSeek Coder 等）。\n        *   **DeepSeek API**：提供对 DeepSeek 模型的 API 访问服务，方便开发者集成。\n        *   **DeepSeek Chat**：基于 DeepSeek 模型的在线聊天体验（如果提供）。\n3.  **研究 (Research)**：展示 DeepSeek 在人工智能领域的研究成果、技术博客、发表的论文（如果有的话）。\n4.  **关于我们 (About Us)**：介绍公司的背景、团队、使命和价值观。\n5.  **博客 (Blog)**：发布技术文章、产品更新、行业见解等内容。\n6.  **加入我们 (Careers)**：招聘信息。\n7.  **联系 (Contact)**：提供联系方式或表单。\n\n## 访问提示\n\n*   确保网址正确：`https://www.deepseek.com` (注意 `deepseek` 中间没有空格或其他字符)。\n*   如果遇到访问问题：\n    *   尝试清除浏览器缓存或使用无痕/隐私模式。\n    *   检查网络连接。\n    *   可以尝试在搜索引擎中搜索“DeepSeek 官网”，通常第一个结果就是官方网站。\n\n## 其他官方渠道\n\n*   **GitHub**：DeepSeek 在 GitHub 上开源了部分模型和代码，可以关注其官方组织页面：`https://github.com/deepseek-ai`\n*   **微信公众号**：搜索 “DeepSeek” 或 “深度求索” 可以找到其官方微信公众号，用于发布最新动态和技术文章。\n\n直接访问 **https://www.deepseek.com** 是获取 DeepSeek 最权威、最新信息的最佳途径。",
+  "usage": {
+    "inputTokens": 17,
+    "outputTokens": 760,
+    "totalTokens": 777,
+    "cachedInputTokens": 0
+  },
+  "finishReason": "stop"
+}

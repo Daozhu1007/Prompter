@@ -1,0 +1,43 @@
+{
+  "id": "P04-research",
+  "input": "我想研究单手机录音里怎么把舞萌按键声和机厅噪音分离。",
+  "model": "GLM-5.3-Flash",
+  "search": false,
+  "firstVisibleMs": 300105,
+  "operations": [
+    {
+      "op": "analyzeIdea",
+      "startMs": 50,
+      "endMs": 300093
+    }
+  ],
+  "state": {
+    "phase": "error",
+    "attempt": 1,
+    "originalIdea": "我想研究单手机录音里怎么把舞萌按键声和机厅噪音分离。",
+    "sources": [],
+    "intent": null,
+    "understanding": null,
+    "researchNeed": null,
+    "researchStatus": "none",
+    "researchEvidence": [],
+    "currentQuestion": null,
+    "pendingAnswer": null,
+    "history": [],
+    "checkpoints": [],
+    "revisingAnswer": null,
+    "gapAssessment": null,
+    "artifact": null,
+    "artifactMarkdown": null,
+    "reshuffleCount": 0,
+    "error": {
+      "operation": "analyzeIdea",
+      "phaseToRetry": "analyzing",
+      "code": "upstream_timeout",
+      "message": "The model provider did not respond in time. You can retry.",
+      "retryable": true
+    },
+    "noDeltaStreak": 0,
+    "notice": null
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "id": "P01-photo",
+  "input": "帮我把这些照片按日期批量重命名。",
+  "model": "GLM-5.3-Flash",
+  "search": false,
+  "firstVisibleMs": 300101,
+  "operations": [
+    {
+      "op": "analyzeIdea",
+      "startMs": 52,
+      "endMs": 300091
+    }
+  ],
+  "state": {
+    "phase": "error",
+    "attempt": 1,
+    "originalIdea": "帮我把这些照片按日期批量重命名。",
+    "sources": [],
+    "intent": null,
+    "understanding": null,
+    "researchNeed": null,
+    "researchStatus": "none",
+    "researchEvidence": [],
+    "currentQuestion": null,
+    "pendingAnswer": null,
+    "history": [],
+    "checkpoints": [],
+    "revisingAnswer": null,
+    "gapAssessment": null,
+    "artifact": null,
+    "artifactMarkdown": null,
+    "reshuffleCount": 0,
+    "error": {
+      "operation": "analyzeIdea",
+      "phaseToRetry": "analyzing",
+      "code": "upstream_timeout",
+      "message": "The model provider did not respond in time. You can retry.",
+      "retryable": true
+    },
+    "noDeltaStreak": 0,
+    "notice": null
+  }
+}

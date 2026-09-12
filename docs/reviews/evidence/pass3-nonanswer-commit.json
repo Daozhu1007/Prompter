@@ -1,0 +1,23 @@
+{
+  "reply": "我不确定，能先解释各个选项的区别吗？",
+  "beforeCandidateIds": [
+    "mock-primary-direction"
+  ],
+  "afterPhase": "compiling",
+  "afterCandidateIds": [],
+  "commits": [
+    {
+      "commitId": "1ffd78cf-8381-4156-a9d6-4f9f0b2577ee",
+      "decisionId": "mock-primary-direction",
+      "decisionText": "Choose the outcome direction that should anchor the task",
+      "questionId": "mock-q-mock-primary-direction-std",
+      "questionText": "Which direction should anchor the outcome?",
+      "answer": {
+        "kind": "custom",
+        "text": "我不确定，能先解释各个选项的区别吗？"
+      },
+      "committedAt": "2026-09-11T22:16:34.984Z"
+    }
+  ],
+  "note": "Synthetic successful update returns the same unresolved candidate. The engine nevertheless records and strips its decision ID. This checks commit semantics, not real-model frequency."
+}

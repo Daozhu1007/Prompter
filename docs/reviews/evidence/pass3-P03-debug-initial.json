@@ -1,0 +1,143 @@
+{
+  "id": "P03-debug",
+  "input": "我的 Next.js 网站登录偶尔 401，帮我修。",
+  "model": "GLM-5.3-Flash",
+  "search": false,
+  "firstVisibleMs": 223222,
+  "operations": [
+    {
+      "op": "analyzeIdea",
+      "startMs": 50,
+      "endMs": 178059
+    },
+    {
+      "op": "generateQuestion",
+      "startMs": 178086,
+      "endMs": 223199
+    }
+  ],
+  "state": {
+    "phase": "waitingForUser",
+    "attempt": 2,
+    "originalIdea": "我的 Next.js 网站登录偶尔 401，帮我修。",
+    "sources": [],
+    "intent": {
+      "schemaVersion": "1",
+      "goal": "修复 Next.js 网站登录流程中偶发的 401 错误，让登录稳定可用。",
+      "context": "用户自己的 Next.js 网站；问题特征是间歇性（偶尔出现，非每次必现）。托管平台与认证方案（NextAuth/JWT/第三方等）未说明。",
+      "requirements": [
+        "消除登录相关的偶发 401 错误"
+      ],
+      "constraints": [],
+      "preferences": [],
+      "environment": "Next.js 网站；运行/部署环境未说明",
+      "integrations": [],
+      "acceptanceCriteria": [],
+      "decisions": [],
+      "unresolvedQuestions": []
+    },
+    "understanding": {
+      "workingTheory": "用户在维护一个带认证的 Next.js 应用，终端用户在登录流程中偶尔收到 401，希望定位根因并修复，而不是重写认证。间歇性 401 在 Next.js 中常见根因包括：token/会话过期后无刷新、多实例/多区域间密钥不一致、Cookie SameSite/Secure/domain 配置问题、与认证提供方之间的时钟偏差或刷新失败、以及中间件与 API 路由对会话校验不一致。但究竟是哪一条，取决于只有用户能提供/代码库中才有的信息（失败发生在哪一层、认证栈是什么、部署形态如何），当前理论需随代码与观察信息修正。优先级判断：稳定登录是核心诉求，倾向最小而根治的改动。",
+      "decisionFrontier": [
+        {
+          "id": "df-failure-signature",
+          "decision": "401 具体发生在哪个环节、什么条件下发生：登录提交本身 401，还是登录成功后的后续请求/页面访问 401；触发条件是什么（空闲后、部署后、特定环境/设备）",
+          "whyItMatters": "间歇性 401 的根因方向完全不同：提交即 401 指向凭据校验、提供方限流或环境变量/密钥不一致；登录后过期 401 指向 token/会话生命周期与刷新；部署后出现指向多实例密钥不一致。选错方向会浪费整个排查。",
+          "userMustDecideBecause": "这是只有用户掌握的线上观察事实：失败发生在哪一层、什么条件下复现，无法从代码仓库可靠推断，生产日志也未必可访问；且它直接决定排查与修复方向。",
+          "stopClass": "must-ask",
+          "competingDirections": [
+            "登录提交（POST）本身偶发 401——账号密码正确时也出现",
+            "登录成功后一段时间/空闲后再操作才 401——更像会话/token 过期未刷新",
+            "只在特定环境或部署后出现——如生产、多实例、预览环境间不一致",
+            "无规律且尚未观察——只有终端用户偶发反馈"
+          ]
+        },
+        {
+          "id": "df-fix-scope",
+          "decision": "修复范围：只做根因修复，还是顺带加固会话生命周期（自动刷新、过期前续期、401 后的失败处理与提示）",
+          "whyItMatters": "决定改动面大小与用户可见行为（登录态保持时长、过期时的提示/跳转）；认证是敏感路径，加固属于行为变更而非纯 bug 修复。",
+          "userMustDecideBecause": "加固会改变用户可见的登录行为与改动风险面，属于用户对改动范围/风险的偏好；但存在低风险可逆默认（最小根因修复），可先按默认编译并标注供覆盖。",
+          "stopClass": "defaultable",
+          "competingDirections": [
+            "只修根因，改动面最小",
+            "根因修复 + 最小会话加固（如过期前自动刷新、401 后重定向重登）",
+            "借机整体整改认证流程（改动最大）"
+          ]
+        },
+        {
+          "id": "df-verification",
+          "decision": "偶发问题如何算“修复完成”：以代码级根因定位 + 修复 + 回归验证为准，还是需要附带监控/埋点并设线上观察期",
+          "whyItMatters": "间歇性缺陷无法通过一次性复现证明已修复，验收标准决定交付形态：仅交付修复，还是附带可观测性与观察期方案。",
+          "userMustDecideBecause": "间歇性缺陷的验收标准涉及用户对核心路径的信任与风险承受度；可按常规默认（根因+回归验证）编译并明确标注，用户可提高标准。",
+          "stopClass": "defaultable",
+          "competingDirections": [
+            "根因定位清晰 + 修复 + 本地/测试回归即算完成",
+            "需附带日志/监控埋点，线上观察一段时间确认不再复发",
+            "先由用户提供稳定复现步骤，确保修复可验证后再交付"
+          ]
+        }
+      ]
+    },
+    "researchNeed": {
+      "needed": false,
+      "reason": null,
+      "queries": [],
+      "freshness": null
+    },
+    "researchStatus": "none",
+    "researchEvidence": [],
+    "currentQuestion": {
+      "id": "q-failure-signature",
+      "question": "偶发 401 具体发生在登录流程的哪个环节、什么条件下出现？这是只有你能从实际使用或用户反馈中观察到的线上现象，代码库里推断不出来，而它直接决定排查方向。",
+      "options": [
+        {
+          "id": "on-submit",
+          "label": "提交登录时就 401",
+          "description": "点击登录提交本身偶发返回 401，账号密码正确时也出现——方向指向凭据校验、提供方限流或密钥/环境变量不一致。"
+        },
+        {
+          "id": "after-login-idle",
+          "label": "登录后空闲才 401",
+          "description": "登录成功，但过一段时间或空闲后再操作才 401——方向指向 token/会话生命周期与刷新机制。"
+        },
+        {
+          "id": "env-or-deploy",
+          "label": "特定环境或部署后出现",
+          "description": "仅在某个环境（生产/预览/多实例）或每次部署后集中出现——方向指向环境间密钥与配置不一致。"
+        },
+        {
+          "id": "no-pattern",
+          "label": "尚未摸清规律",
+          "description": "只有终端用户偶发反馈，自己还没稳定复现过——需要先加观测确认失败发生在哪一层。"
+        }
+      ],
+      "addressesGap": "失败签名与触发条件（df-failure-signature，最高优先，阻塞编译）",
+      "addressesDecision": "df-failure-signature"
+    },
+    "pendingAnswer": null,
+    "history": [],
+    "checkpoints": [],
+    "revisingAnswer": null,
+    "gapAssessment": {
+      "sufficientlyClear": false,
+      "remainingGaps": [
+        "失败签名与触发条件（df-failure-signature，最高优先，阻塞编译）",
+        "修复范围是否附带会话加固（df-fix-scope，可按默认值编译）",
+        "偶发缺陷的验收标准（df-verification，可按默认值编译）"
+      ],
+      "remainingCriticalDimensions": [
+        "key-behaviors",
+        "edge-cases",
+        "acceptance-criteria"
+      ],
+      "completeness": 0.35,
+      "rationale": "目标明确（修偶发 401），但间歇性缺陷的根因方向和“修好”的标准高度依赖只有用户掌握的线上观察与风险偏好；其余未知可标注默认或由下游代理从仓库客观获取。"
+    },
+    "artifact": null,
+    "artifactMarkdown": null,
+    "reshuffleCount": 0,
+    "error": null,
+    "noDeltaStreak": 0,
+    "notice": null
+  }
+}

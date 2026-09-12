@@ -1,0 +1,288 @@
+{
+  "reviewedAt": "2026-09-12T02:22:06.888Z",
+  "ux4": [
+    {
+      "source": ".ux-live-eval/ux4/C117.json",
+      "id": "C117",
+      "phase": "done",
+      "recordedAskCount": 1,
+      "commits": [
+        {
+          "decisionId": "register-tone",
+          "question": "这条消息要发给老板，译文语气你希望偏向哪种？你和老板的日常沟通风格、想传达的口吻只有你最清楚，而'直译口语'和'专业润色'给老板的印象差别很大，消息发出后也无法收回：",
+          "answer": {
+            "kind": "option",
+            "text": "职场专业润色 — 礼貌委婉但承诺坚定：'Unfortunately, I won't be able to complete this today; you'll have it by tomorrow without fail.'",
+            "optionLabel": "职场专业润色",
+            "optionDescription": "礼貌委婉但承诺坚定：'Unfortunately, I won't be able to complete this today; you'll have it by tomorrow without fail.'",
+            "selectedOptionId": "professional-polish"
+          }
+        }
+      ],
+      "frontier": [],
+      "currentQuestion": null,
+      "workingTheory": "语气分叉已由用户的提交决定解决：译文采用职场专业润色——礼貌委婉地告知今天无法完成，同时坚定承诺明天交付（即 'Unfortunately, I won't be able to complete this today; you'll have it by tomorrow without fail.' 一类的方向），不再保留直译口语或偏歉意安抚的取向。据此成品是一段可直接复制发送给老板的英文消息；最终选词由下游在既定语域内打磨。是否附称呼或署名属低风险消息框架细节：默认交付消息正文（可附可选称呼占位符），用户发送时自行取舍。原文'这个事'的指代照原样保持模糊，因为老板掌握上下文且用户原意即如此。当前没有遗留的、需要用户亲自决断的分叉。",
+      "artifactChars": 3103,
+      "artifactObjective": "将用户的中文消息“这个事我今天实在搞不定了，明天一定给。”译成一版职场专业润色语域的英文消息，礼貌委婉地说明今天无法完成、同时坚定承诺明天交付，成品可直接复制发送给其老板。"
+    },
+    {
+      "source": ".ux-live-eval/ux4/C007.json",
+      "id": "C007",
+      "phase": "done",
+      "recordedAskCount": 0,
+      "commits": [],
+      "frontier": [],
+      "currentQuestion": null,
+      "workingTheory": "用户想为自家女儿做一个自用的睡前故事网站:每晚睡前由家长打开,一键生成一篇全新的中文小故事,融入小兔子和恐龙元素,篇幅适合朗读几分钟,语气温和、结局安心,帮助入睡;过往故事可存档回看。以下为可逆的默认推断,用户随时可推翻:故事语言默认中文(用户以中文交流并称'闺女');触发方式默认家长每晚手动生成,与'每晚都有新故事'的效果等同,后续可加定时;生成需接入 LLM API,每晚一篇成本可忽略;用户只提到'故事',故默认纯文本不含插图;面向自家孩子,默认非公开产品。",
+      "artifactChars": 2556,
+      "artifactObjective": "构建一个网站,每天晚上为用户五岁的女儿生成一篇全新的睡前小故事,内容融入她喜欢的小兔子和恐龙元素,且适合五岁孩子。"
+    },
+    {
+      "source": ".ux-live-eval/ux4/C010.json",
+      "id": "C010",
+      "phase": "done",
+      "recordedAskCount": 3,
+      "commits": [
+        {
+          "decisionId": "search-area",
+          "question": "Where should the watcher search for 1BR listings — the market is the core query that every site, filter, and dedupe scope is built on, and only you know where you actually want to live.",
+          "answer": {
+            "kind": "option",
+            "text": "Search one whole city — Query everything within a single city's limits; broadest coverage with the least setup.",
+            "optionLabel": "Search one whole city",
+            "optionDescription": "Query everything within a single city's limits; broadest coverage with the least setup.",
+            "selectedOptionId": "single-city"
+          }
+        },
+        {
+          "decisionId": "city-name",
+          "question": "The watcher is now committed to one whole city — but which city? Only you know where you're actually hunting, and every search URL, filter, dedupe scope, and test case will be built from this name. Pick the situation that fits and tell me the specific city (e.g., \"Austin, TX\").",
+          "answer": {
+            "kind": "custom",
+            "text": "Toronto, Ontario, Canada"
+          }
+        },
+        {
+          "decisionId": "source-sites",
+          "question": "Which listing sites should the Toronto watcher scrape? The '~5 sites' you refresh nightly are knowledge only you have — if I substitute 'equivalent' Toronto sources, listings you care about could silently vanish from coverage. Name your exact sites, or pick a coverage strategy below (if naming them, just type the site names).",
+          "answer": {
+            "kind": "custom",
+            "text": "The 5 sites I check every night are: Craigslist, Kijiji, Rentals.ca, Viewit, and Facebook Marketplace."
+          }
+        }
+      ],
+      "frontier": [
+        {
+          "id": "notification-latency",
+          "decision": "How quickly after a listing appears should the Discord ping arrive (polling frequency)?",
+          "whyItMatters": "Under-$1800 1BRs in Toronto are scarce and draw fast competition, so sub-hour alerts can decide whether the user gets the unit; more aggressive polling raises ban risk on sources like Craigslist and Facebook Marketplace.",
+          "userMustDecideBecause": "Alert speed is a user-visible behavioral threshold, but a concrete, reversible, honestly labelable default exists — poll every 15–30 minutes — so it is registered for an overridable labeled default rather than blocking.",
+          "stopClass": "defaultable",
+          "competingDirections": [
+            "Fast polling (~every 15–30 min) to snipe hot listings",
+            "Hourly checks as a balance of speed and ban risk",
+            "A few times daily / nightly digest",
+            "Instant push where a source natively offers it"
+          ]
+        }
+      ],
+      "currentQuestion": null,
+      "workingTheory": "PROVISIONAL: The user wants a personal Toronto apartment watcher that polls exactly the five sources they already refresh nightly — Craigslist, Kijiji, Rentals.ca, Viewit (viewit.ca), and Facebook Marketplace (committed via a free-form answer to q-source-sites) — filters to 1BRs under $1800/month within Toronto's amalgamated city limits, deduplicates against previously seen listings, and pushes each new match to Discord. The named list deliberately mixes aggregators with informal channels (Facebook Marketplace, Craigslist, Kijiji), consistent with where Toronto's scarce sub-$1800 1BRs (basement units, older walk-ups, the cheaper condo tail) tend to surface first; nothing may be substituted or silently dropped. Engineering reality check: this list includes the hardest-to-scrape sources — Facebook Marketplace sits behind a login wall with aggressive anti-bot measures, Craigslist has deprecated RSS and restricts scraping, and Kijiji is similar — so per-source ingestion strategies will be needed; that is objective, researchable engineering knowledge routed to researchNeed, and if one source proves technically difficult it is a constraint to solve around, never grounds for reducing the committed coverage. Two flagged interpretations from earlier rounds remain overridable, not open questions: (1) the $1800 cap is read as CAD — the natural reading for a hunter writing '$1800' about Toronto, where a USD reading would roughly double the effective budget; (2) 'Toronto' means the amalgamated city (Etobicoke through Scarborough), consistent with the committed single-city scope; the 905/GTA ring is excluded. Alert latency remains the only open frontier candidate, registered as defaultable with a labeled, overridable default of polling every 15–30 minutes — in this competitive sub-$1800 segment that default is genuinely valuable rather than arbitrary. With the private site list committed, no must-ask user decision remains.",
+      "artifactChars": 10240,
+      "artifactObjective": "Build an automated watcher that scrapes new apartment listings from Craigslist, Kijiji, Rentals.ca, Viewit (viewit.ca), and Facebook Marketplace within Toronto, Ontario, Canada, filters to 1-bedroom units under $1800/month, and pings the user on Discord for each new match. It replaces the user's nightly manual refresh of those five sites."
+    },
+    {
+      "source": ".ux-live-eval/ux4/C036.json",
+      "id": "C036",
+      "phase": "error",
+      "recordedAskCount": 1,
+      "commits": [
+        {
+          "decisionId": "approval-thresholds",
+          "question": "Approval thresholds are the operative rules of this SOP — who may approve a refund and up to what amount. These limits are your company's internal policy, so we can't invent them silently. How should the SOP handle them?",
+          "answer": {
+            "kind": "option",
+            "text": "Use fill-in placeholders — The SOP uses bracketed placeholders like [AMOUNT] and [ROLE] wherever a threshold value belongs, for you to complete.",
+            "optionLabel": "Use fill-in placeholders",
+            "optionDescription": "The SOP uses bracketed placeholders like [AMOUNT] and [ROLE] wherever a threshold value belongs, for you to complete.",
+            "selectedOptionId": "placeholders"
+          }
+        }
+      ],
+      "frontier": [
+        {
+          "id": "response-timelines",
+          "decision": "Which response and resolution time commitments the SOP states: the company's real SLA values, clearly-labeled recommended defaults, bracketed placeholders, or a mix of real values and placeholders.",
+          "whyItMatters": "Timelines become commitments the team and customers rely on; wrong values create service-level failures or overpromises. The placeholder stance committed for thresholds is evidence but does not automatically extend to customer-facing SLAs — the user may reasonably answer differently here.",
+          "userMustDecideBecause": "Response/resolution SLAs are internal service commitments only the company can set; the threshold answer hints placeholders may be preferred, but that is an inference — choosing for the user here would silently set a customer-facing commitment they have not ratified.",
+          "stopClass": "must-ask",
+          "competingDirections": [
+            "User supplies the company's actual timeframes (e.g., acknowledge within X hours, decide within Y business days, resolve within Z).",
+            "Clearly-labeled recommended default timelines (e.g., 24h acknowledgment, 3 business days to decide, 5 to resolve) pending company ratification.",
+            "Bracketed placeholders for each timeline value, mirroring the placeholder approach chosen for approval thresholds.",
+            "Mixed: real values where the company already has them, clearly marked placeholders for the rest."
+          ]
+        },
+        {
+          "id": "edge-case-scope",
+          "decision": "Which edge cases beyond partial refunds and chargebacks the SOP must cover, based on what the company actually sells and encounters.",
+          "whyItMatters": "'Like' signals an open-ended list; the relevant scenarios depend on the company's business model, and coverage choices set the scope of a section the user explicitly required.",
+          "userMustDecideBecause": "Which refund scenarios the company actually faces is private business knowledge; a generic list risks omitting the cases their team hits most often (Safe-Default Test condition 1 fails).",
+          "stopClass": "must-ask",
+          "competingDirections": [
+            "Physical-goods focus: damaged/defective items, non-delivery, wrong item shipped, out-of-window requests.",
+            "Digital/subscription focus: cancellation disputes, duplicate charges, refund-eligibility windows, service-outage credits.",
+            "Broad generic set covering common cases across both models, which the user trims later."
+          ]
+        }
+      ],
+      "currentQuestion": {
+        "id": "q-edge-case-scope",
+        "question": "Your request names partial refunds and chargebacks as examples ('edge cases like...'), but which edge cases matter most depends on what your business actually sells — a generic list risks missing the scenarios your team hits most often, and only you know those. Beyond partial refunds and chargebacks, which edge cases should the SOP cover?",
+        "options": [
+          {
+            "id": "physical-goods",
+            "label": "Physical-goods edge cases",
+            "description": "Add procedures for damaged/defective items, non-delivery, wrong item shipped, and out-of-window requests."
+          },
+          {
+            "id": "digital-subscriptions",
+            "label": "Digital/subscription edge cases",
+            "description": "Add procedures for cancellation disputes, duplicate charges, refund-eligibility windows, and service-outage credits."
+          },
+          {
+            "id": "broad-generic",
+            "label": "Broad generic set",
+            "description": "Cover the common cases across physical and digital models; you trim the list afterward."
+          },
+          {
+            "id": "named-only",
+            "label": "Only the two named",
+            "description": "'Like' was illustrative: the SOP covers just partial refunds and chargebacks, with no additional edge cases."
+          }
+        ],
+        "addressesGap": "Which edge cases beyond partial refunds and chargebacks the SOP must cover, based on the company's actual business and refund scenarios (edge-case-scope).",
+        "addressesDecision": "edge-case-scope"
+      },
+      "workingTheory": "PROVISIONAL, revisable: The user wants a fully written operational SOP whose structure, process steps, and escalation logic are complete, but whose company-specific policy figures are deliberately left blank. For approval thresholds they were offered real values, labeled industry-standard defaults, or placeholders — and chose pure placeholders, explicitly rejecting even labeled recommendations. This reveals a stance: invented policy content is unwelcome in the document; it must be fill-in-ready so the company ratifies its own numbers. By the same logic, bracketed placeholders for any remaining company-specific fields (company name, escalation contacts, refund methods) are the coherent default. Whether this stance extends to response timelines is NOT yet settled — the placeholder choice was made for thresholds specifically, and the user could reasonably choose real values, labeled defaults, or placeholders for SLAs. Edge-case breadth also remains open: 'like' signals an open-ended list whose right contents depend on what the business actually sells. The SOP should read as a ratified procedure skeleton: complete process, marked placeholders wherever a company-owned number or name belongs."
+    }
+  ],
+  "auq34": [
+    {
+      "source": ".auq-live-eval/2026-09-09T11-35-47-759Z-87ff9c84/evidence.json",
+      "model": "GLM-5.3-Flash",
+      "cases": [
+        {
+          "id": "A",
+          "run": 1,
+          "askCount": 1,
+          "termination": {
+            "phase": "compiling",
+            "reason": "empty-frontier",
+            "notice": null
+          },
+          "recordedQuestions": 1,
+          "llmCalls": 4,
+          "error": null
+        },
+        {
+          "id": "A",
+          "run": 2,
+          "askCount": 1,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 1,
+          "llmCalls": 4,
+          "error": null
+        },
+        {
+          "id": "A",
+          "run": 3,
+          "askCount": 1,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 1,
+          "llmCalls": 4,
+          "error": null
+        },
+        {
+          "id": "B",
+          "run": 1,
+          "askCount": 3,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 3,
+          "llmCalls": 8,
+          "error": null
+        },
+        {
+          "id": "B",
+          "run": 2,
+          "askCount": 1,
+          "termination": {
+            "phase": "error",
+            "reason": "error",
+            "notice": "The model returned an invalid clarification question (no addressesDecision binding)."
+          },
+          "recordedQuestions": 1,
+          "llmCalls": 4,
+          "error": null
+        },
+        {
+          "id": "B",
+          "run": 3,
+          "askCount": 3,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 3,
+          "llmCalls": 8,
+          "error": null
+        }
+      ]
+    },
+    {
+      "source": ".auq-live-eval/2026-09-09T14-04-45-116Z-28534563/evidence.json",
+      "model": "GLM-5.3-Flash",
+      "cases": [
+        {
+          "id": "B",
+          "run": 2,
+          "askCount": 3,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 3,
+          "llmCalls": 8,
+          "error": null
+        },
+        {
+          "id": "B",
+          "run": 3,
+          "askCount": 3,
+          "termination": {
+            "phase": "compiling",
+            "reason": "soft-stop",
+            "notice": null
+          },
+          "recordedQuestions": 3,
+          "llmCalls": 8,
+          "error": null
+        }
+      ]
+    }
+  ]
+}

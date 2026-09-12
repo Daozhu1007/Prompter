@@ -1,0 +1,52 @@
+{
+  "elapsedMs": 1803,
+  "outcome": {
+    "status": "ok",
+    "provider": "parallel",
+    "evidence": [
+      {
+        "title": "Unsupervised single-channel audio separation with diffusion ...",
+        "url": "https://dl.acm.org/doi/10.1609/aaai.v40i30.39728",
+        "snippet": "Unsupervised single-channel audio separation with diffusion ... Abstract Single-channel audio separation aims to separate individual sources from a single-channel mixture. Most existing methods rely on supervised learning with synthetically generated paired data. However, obtaining high-quality paired data in real-world scenarios is often difficult. > Unsupervised single-channel audio separation with diffusion ... To further enhance audio prior modeling, we design a novel time-frequency attention-based network architecture that demonstrates strong audio modeling capability. > Collectively, these improvements lead to significant performance gains, as validated across speech-sound event, sound event, and speech separation tasks. > Unsupervised single-channel audio separation with diffusion .…",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      },
+      {
+        "title": "Unsupervised single-channel audio separation with diffusion ...",
+        "url": "https://dl.acm.org/doi/abs/10.1609/aaai.v40i30.39728",
+        "snippet": "Unsupervised single-channel audio separation with diffusion ... Single-channel audio separation aims to separate individual sources from a single-channel mixture. Most existing methods rely on supervised learning with synthetically generated paired data. However, obtaining high-quality paired data in real-world scenarios is often difficult.",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      },
+      {
+        "title": "A Maximum Likelihood Approach to Single-channel Source Separation",
+        "url": "https://jmlr.org/papers/volume4/jang03a/jang03a.pdf",
+        "snippet": "Journal of Machine Learning Research 4 (2003) 1365-1392 Submitted 10/02; Published 12/03 A Maximum Likelihood Approach to Single-channel Source Separation Editors: Te-Won Lee, Jean-Franc¸ois Cardoso, Erkki Oja and Shun-ichi Amari Abstract This paper presents a new technique for achieving blind signal separation when given only a single channel recording. The main concept is based on exploiting a priori sets of time-domain basis func- tions learned by independent component analysis (ICA) to the separation of mixed source signals observed in a single channel. The inherent time structure of sound sources is reflected in the ICA basis functions, which encode the sources in a statistically efficient manner. We derive a learning algorithm using a maximum likelihood approach given the observed si…",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      },
+      {
+        "title": "[PDF] Evaluation of Methods for Sound Source Separation in Audio ...",
+        "url": "https://www.diva-portal.org/smash/get/diva2:1748615/FULLTEXT01.pdf",
+        "snippet": "> Evaluation of Methods for Sound Source Separation in ... by A Gidlöf · 2023 · Cited by 3 — In this thesis, the focus is on single-channel separation of two speakers into individual streams, and specifically considering the case where two speakers are > [PDF] Evaluation of Methods for Sound Source Separation in Audio ... The hyperparameters for the Conv-TasNet were optimized and the values yielding the best performance can be seen in Table 3.3. This is the result for the non- > [PDF] Evaluation of Methods for Sound Source Separation in Audio ... In this thesis, the focus is on single-channel separation of two speakers into individual streams, and specifically considering the case where two speakers are",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      },
+      {
+        "title": "Separation of Singing Voice from Music Accompaniment for ...",
+        "url": "https://apps.dtic.mil/sti/pdfs/AD1001211.pdf",
+        "snippet": "Quantitative results show that the system performs the separation task successfully. 2 I. INTRODUCTION It is well known that the human auditory system has a remarkable capability in separating sounds originated from different sources. One important aspect of this capability is hearing out singing voice (also called vocal Such a solution can also assist in analysis of stereo recordings. It is well known that human listeners have little difficulty in hearing out singing voice even when it is recorded with music accompaniment in a single channel. Therefore a separation system for monaural From the sound separation point of view, the most important difference between singing and speech is the nature of other concurrent sounds. In a real acoustic environment, speech is usually contaminated by i…",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      },
+      {
+        "title": "[PDF] A step-by-step tutorial on underwater acoustic modal separation with a ...",
+        "url": "https://repository.library.noaa.gov/view/noaa/29679/noaa_29679_DS1.pdf",
+        "snippet": "Nonlinear time-warping made simple: A step-by-step tutorial on underwater acoustic modal separation with a single hydrophone Nonlinear time-warping made simple: A step-by-step tutorial on underwater acoustic modal separation with a single hydrophone In this tutorial, we describe a relatively recent nonlinear signal processing method—termed warping—that is dedi- cated to the study of low-frequency (f < 500 Hz) transient sounds recorded in coastal environments (water depth 1898 J. Acoust. Soc. Am. 147 (3), March 2020 Bonnel et al. https://doi.org/10.1121/10.0000937 D < 200 m) after propagation over at least several kilo- meters (range r > 1 km). Numerous underwater sounds of interest fit into this category, including baleen whale vocal- izations, airgun signals, or sounds from scientific tom…",
+        "provider": "parallel",
+        "query": "single channel acoustic transient sound separation evaluation"
+      }
+    ]
+  },
+  "note": "Unchanged search layer called in Node with a public methodological query; transport probe only, not a scientific quality evaluation or browser CORS test."
+}

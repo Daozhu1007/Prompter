@@ -1,0 +1,57 @@
+{
+  "promptSizes": {
+    "analysis": {
+      "chars": 17578,
+      "words": 2588
+    },
+    "update": {
+      "chars": 16799,
+      "words": 2478
+    },
+    "question": {
+      "chars": 3658,
+      "words": 555
+    },
+    "compile": {
+      "chars": 6482,
+      "words": 925
+    },
+    "askPolicy": {
+      "chars": 11751,
+      "words": 1757
+    }
+  },
+  "probes": [
+    {
+      "raw": "Do not upload invoices to cloud services.",
+      "candidate": "Upload invoices to cloud services.",
+      "isTraceable": true,
+      "kept": [
+        "Upload invoices to cloud services."
+      ],
+      "defaults": []
+    },
+    {
+      "raw": "请不要覆盖原始照片。",
+      "candidate": "覆盖原始照片。",
+      "isTraceable": true,
+      "kept": [
+        "覆盖原始照片。"
+      ],
+      "defaults": []
+    },
+    {
+      "raw": "Keep all files local.",
+      "candidate": "Do not share any documents externally.",
+      "isTraceable": false,
+      "kept": [],
+      "defaults": [
+        {
+          "statement": "Do not share any documents externally.",
+          "rationale": "Not established by you — Prompter suggestion, verify before treating it as a requirement."
+        }
+      ]
+    }
+  ],
+  "note": "Direct unchanged production functions, synthetic adversarial candidate artifacts, no model generation. Demonstrates limits, not prevalence."
+}
