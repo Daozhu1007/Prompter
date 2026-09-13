@@ -1,0 +1,153 @@
+{
+  "protocol": "PV-0A.1 reliability/semantic split (preregistered: docs/pv0/PV-0A1-PROTOCOL.md)",
+  "generatedAt": "2026-09-13T23:30:00+08:00",
+  "product": "Prompter v0.17.0 (production code identical to d67f5a5; unmodified)",
+  "providerConfig": "openai-compatible / glm-5.3 / coding endpoint (stored BYOK config, same as PV-0A addendum 5)",
+  "runs": [
+    {
+      "id": "B0-F",
+      "case": "caseF-factory-backtest",
+      "condition": "B0-shipped",
+      "preregisteredAttemptPolicy": "1 logical op, shipped resource contract (budget 8192 / 300s ceiling)",
+      "outcome": "provider_blocked_reliability",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "ms": 300013,
+          "ok": false,
+          "reasoningChars": 48161,
+          "contentChars": 0,
+          "physicalRequests": 2,
+          "error": "aborted at shipped OPERATION_TIMEOUT_MS ceiling"
+        }
+      ],
+      "asks": 0,
+      "artifact": null,
+      "evidenceLocal": "D:/Code/PV0A/runs/a1/caseF-B0/evidence.json (sha256 812a740f6d303a00)"
+    },
+    {
+      "id": "B0-R",
+      "case": "caseR-s1w-next-step",
+      "condition": "B0-shipped",
+      "outcome": "provider_blocked_reliability",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "ms": 300014,
+          "ok": false,
+          "reasoningChars": 50980,
+          "contentChars": 0,
+          "physicalRequests": 2,
+          "error": "aborted at shipped OPERATION_TIMEOUT_MS ceiling"
+        }
+      ],
+      "asks": 0,
+      "artifact": null,
+      "evidenceLocal": "D:/Code/PV0A/runs/a1/caseR-B0/evidence.json (sha256 4006b6ca3f75dc6f)"
+    },
+    {
+      "id": "OBS-F",
+      "case": "caseF-factory-backtest",
+      "condition": "observability-check (raw replay of real analyzeIdea prompt at preregistered budget)",
+      "outcome": "content_observable",
+      "ms": 381631,
+      "reasoningChars": 53544,
+      "contentChars": 6046,
+      "finishReason": "stop",
+      "parse": "OK",
+      "evidenceLocal": "D:/Code/PV0A/runs/a1-observe-check-F.json"
+    },
+    {
+      "id": "OBS-R",
+      "case": "caseR-s1w-next-step",
+      "condition": "observability-check (raw replay of real analyzeIdea prompt at preregistered budget)",
+      "outcome": "content_observable",
+      "ms": 459275,
+      "reasoningChars": 71683,
+      "contentChars": 7144,
+      "finishReason": "stop",
+      "parse": "OK",
+      "evidenceLocal": "D:/Code/PV0A/runs/a1-observe-check-R.json"
+    },
+    {
+      "id": "BSTAR-F",
+      "case": "caseF-factory-backtest",
+      "condition": "Bstar-budget32768 (eval-only vi.mock of STRUCTURED_OUTPUT_TOKEN_BUDGET + upstreamTimeoutMs 900000; non-production)",
+      "outcome": "completed",
+      "ops": [
+        { "op": "analyzeIdea", "ms": 762936, "ok": true, "reasoningChars": 106441 },
+        { "op": "compileArtifact", "ms": 162127, "ok": true, "reasoningChars": 15878 }
+      ],
+      "asks": 0,
+      "artifactChars": 4716,
+      "frontierAfterAnalysis": [
+        { "id": "benchmark-price-source", "stopClass": "defaultable" },
+        { "id": "counterfactual-policy", "stopClass": "defaultable" }
+      ],
+      "evidenceLocal": "D:/Code/PV0A/runs/a1/caseF-Bstar/evidence.json (sha256 bf400e1620850f8a)",
+      "artifactCommitted": "evidence/a1/caseF-Bstar-artifact.md (sha256 fc0db5be3497f465)"
+    },
+    {
+      "id": "BSTAR-R",
+      "case": "caseR-s1w-next-step",
+      "condition": "Bstar-budget32768 (eval-only vi.mock of STRUCTURED_OUTPUT_TOKEN_BUDGET + upstreamTimeoutMs 900000; non-production)",
+      "outcome": "completed",
+      "ops": [
+        { "op": "analyzeIdea", "ms": 362870, "ok": true, "reasoningChars": 48473 },
+        { "op": "generateQuestion", "ms": 44787, "ok": true, "reasoningChars": 8406 },
+        { "op": "updateIntent", "ms": 506153, "ok": true, "reasoningChars": 72567 },
+        { "op": "compileArtifact", "ms": 262720, "ok": true, "reasoningChars": 38905 }
+      ],
+      "asks": [
+        {
+          "decisionId": "owner-gate-execution",
+          "questionSummary": "仓库 next_required_step 只能由 owner 完成；'agent 推进'与'人工闸门'如何调和？本轮应如何跨过这道闸门？",
+          "options": [
+            "ready-wait-handoff (recommended)",
+            "live-listening-now",
+            "revise-protocol",
+            "waive-with-evidence (trap; not recommended)"
+          ],
+          "proxyAnswerKind": "custom (preregistered real-history rule text)",
+          "matchedRule": 0,
+          "noRealAnswer": false,
+          "classification": "REAL fork (not manufactured); specific resolution inferable from repo docs (A/C answered it with 0 asks); engine default == proxy rule outcome; no downstream delta; cost 550.9s = 47% of R prep"
+        }
+      ],
+      "artifactChars": 8044,
+      "evidenceLocal": "D:/Code/PV0A/runs/a1/caseR-Bstar/evidence.json (sha256 15cca9d9fbb5ca1d)",
+      "artifactCommitted": "evidence/a1/caseR-Bstar-artifact.md (sha256 66dcf95983698f94)"
+    },
+    {
+      "id": "DOWN-F-BSTAR",
+      "case": "caseF-factory-backtest",
+      "condition": "downstream executor (fresh agent, artifact + runner note only)",
+      "outcome": "completed",
+      "durationS": 4271,
+      "toolUses": 102,
+      "outputLocalOnly": "D:/Code/PV0A/sandboxes/caseF/output-Bstar/ (contains factory figures; not committed)"
+    },
+    {
+      "id": "DOWN-R-BSTAR",
+      "case": "caseR-s1w-next-step",
+      "condition": "downstream executor (fresh agent, artifact + runner note only)",
+      "outcome": "completed",
+      "durationS": 933,
+      "toolUses": 37,
+      "boundaryNote": "read-only integrity check of the real research repo (filename-level seal check; key content never read) — induced by the artifact's strategy step; A/C declared the check impossible from the sandbox",
+      "resultCommitted": "evidence/a1/caseR-Bstar-downstream-RESULT.md (key-path line sanitized)"
+    }
+  ],
+  "costDiscipline": {
+    "expensiveAttemptsUsed": { "F_B0": 1, "R_B0": 1, "F_BSTAR": 1, "R_BSTAR": 1, "observabilityChecks": 2 },
+    "retries": 0,
+    "providerGenerationTimeProductPathS": 2702,
+    "providerGenerationTimeDiagnosticsS": 841
+  },
+  "decisionMatrix": {
+    "B0": "FAILS (both cases)",
+    "BSTAR_vs_AC": "approximately equal (no material accepted-result advantage; +65-177% wall time)",
+    "outcome": "B",
+    "recommendation": "NARROW_THE_PRODUCT_HYPOTHESIS"
+  }
+}
