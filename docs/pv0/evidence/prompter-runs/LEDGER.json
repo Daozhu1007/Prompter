@@ -1,0 +1,389 @@
+{
+  "generatedAt": "2026-09-13T01:51:55.459Z",
+  "prompterAttempts": [
+    {
+      "case": "F",
+      "file": "evidence.attempt1-noRetry.json",
+      "model": "GLM-5.3-Flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "ms": 300004,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "F",
+      "file": "evidence.attempt2-anthropicRoute-retry3x.json",
+      "model": "GLM-5.3-Flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 300006,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 300003,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 300016,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "F",
+      "file": "evidence.attempt3-streamingRoute.json",
+      "model": "glm-5.3-flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 300013,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 300013,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 300008,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "F",
+      "file": "evidence.attempt4-extendedBudget.json",
+      "model": "glm-5.3-flash",
+      "condition": "B-extended-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The model's response could not be parsed into the required structure.",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 580596,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 567418,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 599500,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        }
+      ]
+    },
+    {
+      "case": "F",
+      "file": "evidence.json",
+      "model": "glm-5.3",
+      "condition": "B-extended-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The model's response could not be parsed into the required structure.",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 365517,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 353037,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 366115,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        }
+      ]
+    },
+    {
+      "case": "R",
+      "file": "evidence.attempt1-noRetry.json",
+      "model": "GLM-5.3-Flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "ms": 300009,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "R",
+      "file": "evidence.attempt2-anthropicRoute-retry3x.json",
+      "model": "GLM-5.3-Flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 300010,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 300006,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 300010,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "R",
+      "file": "evidence.json",
+      "model": "glm-5.3",
+      "condition": "B-extended-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "您的账户已达到速率限制，请您控制请求频率",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 347195,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 2,
+          "ms": 349607,
+          "ok": false,
+          "err": "The model's response could not be parsed into the required s"
+        },
+        {
+          "op": "analyzeIdea",
+          "attempt": 3,
+          "ms": 1301,
+          "ok": false,
+          "err": "您的账户已达到速率限制，请您控制请求频率"
+        }
+      ]
+    },
+    {
+      "case": "P",
+      "file": "evidence.attempt1-noRetry.json",
+      "model": "GLM-5.3-Flash",
+      "condition": "B-default-budget",
+      "llmCalls": 0,
+      "asks": 0,
+      "artifactChars": 0,
+      "finalPhase": "analyzing",
+      "error": "The operation was aborted due to timeout",
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "ms": 300003,
+          "ok": false,
+          "err": "The operation was aborted due to timeout"
+        }
+      ]
+    },
+    {
+      "case": "P",
+      "file": "evidence.json",
+      "model": "glm-5.3",
+      "condition": "B-extended-budget",
+      "llmCalls": 2,
+      "asks": 0,
+      "artifactChars": 4689,
+      "finalPhase": "done",
+      "error": null,
+      "ops": [
+        {
+          "op": "analyzeIdea",
+          "attempt": 1,
+          "ms": 99821,
+          "ok": true,
+          "err": null
+        },
+        {
+          "op": "compileArtifact",
+          "attempt": 1,
+          "ms": 69106,
+          "ok": true,
+          "err": null
+        }
+      ]
+    }
+  ],
+  "agentRuns": [
+    {
+      "case": "R",
+      "cond": "A",
+      "agent": "agent_2c489e0c",
+      "durationMs": 761687,
+      "tokens": 923742,
+      "toolUses": 34,
+      "out": "sandboxes/caseR/output",
+      "completed": true
+    },
+    {
+      "case": "F",
+      "cond": "A",
+      "agent": "agent_877ba79c",
+      "durationMs": 3158167,
+      "tokens": 8200309,
+      "toolUses": 95,
+      "out": "sandboxes/caseF/output-A",
+      "completed": true,
+      "note": "redirected mid-run to output-A after output-dir clash"
+    },
+    {
+      "case": "P",
+      "cond": "A",
+      "agent": "agent_39998835",
+      "durationMs": 1948899,
+      "tokens": 2575913,
+      "toolUses": 56,
+      "out": "sandboxes/caseP/output",
+      "completed": true
+    },
+    {
+      "case": "R",
+      "cond": "C",
+      "agent": "agent_d14723c4",
+      "durationMs": 984127,
+      "tokens": 952532,
+      "toolUses": 31,
+      "out": "sandboxes/caseR/output-C",
+      "completed": true
+    },
+    {
+      "case": "F",
+      "cond": "C",
+      "agent": "agent_8ac9f2a3",
+      "durationMs": 2800132,
+      "tokens": 8292469,
+      "toolUses": 91,
+      "out": "sandboxes/caseF/output-C",
+      "completed": true,
+      "note": "initially wrote to output, moved its own files out after redirect"
+    },
+    {
+      "case": "P",
+      "cond": "C",
+      "agent": "agent_0d3257d2",
+      "durationMs": 2094515,
+      "tokens": 3693784,
+      "toolUses": 71,
+      "out": "sandboxes/caseP/output-C",
+      "completed": true
+    }
+  ],
+  "singleShot": [
+    {
+      "id": "Aprime-F",
+      "model": "glm-5.3",
+      "ms": 132000,
+      "contentChars": 0,
+      "reasoningChars": 26625,
+      "finish": "length",
+      "result": "BLOCKED (same reasoning-budget mechanism)"
+    },
+    {
+      "id": "Aprime-P",
+      "model": "glm-5.3",
+      "ms": 136000,
+      "contentChars": 0,
+      "reasoningChars": 30667,
+      "finish": "length",
+      "result": "BLOCKED (same reasoning-budget mechanism)"
+    }
+  ],
+  "diagnostics": [
+    {
+      "id": "diag-analyze-flash",
+      "file": "runs/prompter/diag-analyze-flash.json",
+      "finding": "glm-5.3-flash on product's real analyzeIdea prompt: reasoning 35435 chars, content 0 chars, ~195s — reasoning alone exceeds the shipped 8192-token STRUCTURED_OUTPUT_TOKEN_BUDGET"
+    },
+    {
+      "id": "diag-analyze-glm53-F",
+      "file": "runs/prompter/diag-analyze-glm53-F.json",
+      "finding": "glm-5.3 same prompt: reasoning 35432 chars, content 0, finish=length, 125s — mechanism confirmed model-independent on this deployment"
+    }
+  ]
+}
