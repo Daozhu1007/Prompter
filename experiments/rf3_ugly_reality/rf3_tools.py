@@ -316,11 +316,20 @@ def peek_ooxml(p, ext, cap_chars):
 def cmd_peek(a):
     man = load_json(a.manifest)
     src = Path(man["source_root"])
+    excluded = set()
+    if a.exclude_ids_file:
+        excluded = set(load_json(a.exclude_ids_file).get("ids", []))
     budget = a.max_total_chars
     records = []
     for e in man["files"]:
         rec = {"id": e["id"], "rel": e["rel"], "size": e["size"]}
         p = src / e["rel"]
+        if e["id"] in excluded:
+            # preregistration §7: sensitive-class files are never content-peeked
+            rec["kind"] = "sensitive-skipped"
+            rec["peek"] = {"note": "not peeked (sensitive-class filename match)"}
+            records.append(rec)
+            continue
         if e.get("symlink"):
             rec["kind"] = "symlink"
             rec["peek"] = {"note": "not followed"}
@@ -631,6 +640,7 @@ def main():
     s.add_argument("--out", required=True)
     s.add_argument("--per-file-chars", type=int, default=3000)
     s.add_argument("--max-total-chars", type=int, default=400000)
+    s.add_argument("--exclude-ids-file")
     s.set_defaults(fn=cmd_peek)
 
     s = sub.add_parser("shadow-init")
