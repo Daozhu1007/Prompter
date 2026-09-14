@@ -213,7 +213,8 @@ def main():
     # 8. audit ids (optional)
     if a.audit:
         audit = load(a.audit)
-        for e in audit:
+        entries = audit["entries"] if isinstance(audit, dict) else audit
+        for e in entries:
             if e.get("id") not in man_ids:
                 err(f"audit references unknown id {e.get('id')}")
             if "original" not in e or "post_audit" not in e:
