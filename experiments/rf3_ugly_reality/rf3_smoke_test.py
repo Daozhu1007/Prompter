@@ -151,7 +151,8 @@ def main():
         "--out", str(out / "int_nonzero.json"), expect_rc=1)
     nonzero = json.loads((out / "int_nonzero.json").read_text(encoding="utf-8"))
     check("SOURCE_MUTATION = NONZERO detected",
-          nonzero["SOURCE_MUTATION"] == "NONZERO" and any(p["issue"] == "size_changed" for p in nonzero["problems"]))
+          nonzero["SOURCE_MUTATION"] == "NONZERO"
+          and any(p["issue"] == "changed" and "size" in p.get("fields", []) for p in nonzero["problems"]))
     with open(src / "copy.txt", "w", encoding="utf-8") as f:
         f.write("same-ish note\n")
     # restore mutates mtime too — rebuild baseline manifests for the shadow phase

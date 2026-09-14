@@ -125,32 +125,36 @@ def cmd_manifest(a):
 # --------------------------------------------------------------- integrity
 
 def cmd_integrity(a):
-    # IDs are assigned by sorted-relpath order, so any mutation shifts them and
-    # surfaces as added/removed/changed entries; the ZERO/NONZERO verdict is
-    # computed from that set difference and does not depend on diagnosis detail.
+    # Fix v1.1 (logged, mechanical): compare by RELATIVE PATH, not by id.
+    # The v1.0 id-based diff cascaded false 'renamed/changed' flags whenever an
+    # inserted file shifted the sort-order-derived ids (observed live: 18 added
+    # files produced 716K phantom problems). The verdict math below is exact.
     b, c = load_json(a.before), load_json(a.after)
-    bm = {e["id"]: e for e in b["files"]}
-    cm = {e["id"]: e for e in c["files"]}
+    bm = {e["rel"]: e for e in b["files"]}
+    cm = {e["rel"]: e for e in c["files"]}
     problems = []
-    for fid in sorted(set(bm) - set(cm)):
-        problems.append({"id": fid, "issue": "removed", "rel": bm[fid]["rel"]})
-    for fid in sorted(set(cm) - set(bm)):
-        problems.append({"id": fid, "issue": "added", "rel": cm[fid]["rel"]})
-    for fid in sorted(set(bm) & set(cm)):
-        be, ce = bm[fid], cm[fid]
-        if be["rel"] != ce["rel"]:
-            problems.append({"id": fid, "issue": "renamed", "from": be["rel"], "to": ce["rel"]})
-        for field in ("size", "mtime_ns", "sha256"):
-            if be.get(field) != ce.get(field):
-                problems.append({"id": fid, "issue": f"{field}_changed", "rel": be["rel"],
-                                 "before": be.get(field), "after": ce.get(field)})
+    for rel in sorted(set(bm) - set(cm)):
+        problems.append({"issue": "removed", "rel": rel})
+    for rel in sorted(set(cm) - set(bm)):
+        problems.append({"issue": "added", "rel": rel})
+    for rel in sorted(set(bm) & set(cm)):
+        be, ce = bm[rel], cm[rel]
+        diffs = [f for f in ("size", "mtime_ns", "sha256") if be.get(f) != ce.get(f)]
+        if diffs:
+            problems.append({"issue": "changed", "rel": rel, "fields": diffs})
     verdict = "ZERO" if not problems else "NONZERO"
-    doc = {"tool": TOOL, "generated_at": now_iso(),
+    tops = {}
+    for p in problems:
+        tops[p["rel"].split("/")[0]] = tops.get(p["rel"].split("/")[0], 0) + 1
+    doc = {"tool": TOOL, "tool_note": "v1.1 relpath-based differential",
+           "generated_at": now_iso(),
            "before_generated_at": b["generated_at"], "after_generated_at": c["generated_at"],
            "file_count_before": b["file_count"], "file_count_after": c["file_count"],
+           "delta_top_level_histogram": tops,
            "problems": problems, "SOURCE_MUTATION": verdict}
     write_json(a.out, doc)
-    print(f"SOURCE_MUTATION = {verdict} ({len(problems)} problems) -> {a.out}")
+    print(f"SOURCE_MUTATION = {verdict} "
+          f"({len(problems)} delta events, {len(tops)} top-level subtrees) -> {a.out}")
     if problems:
         sys.exit(1)
 
@@ -293,21 +297,39 @@ def peek_pdf(p):
     return info
 
 
+def read_part(zf, name):
+    try:
+        return zf.read(name).decode("utf-8", "replace")
+    except KeyError:
+        return None
+
+
 def peek_ooxml(p, ext, cap_chars):
     with zipfile.ZipFile(p) as z:
         peek = {"format": ext[1:]}
         cp = core_props(z)
         if cp:
             peek["core_props"] = cp
+        txt = None
         if ext == ".docx":
-            txt = xml_to_text(z.read("word/document.xml").decode("utf-8", "replace"))
+            xml = read_part(z, "word/document.xml")
+            if xml is not None:
+                txt = xml_to_text(xml)
         elif ext == ".xlsx":
-            txt = xml_to_text(z.read("xl/sharedStrings.xml").decode("utf-8", "replace"))
+            # sharedStrings.xml is optional (inline strings variant)
+            parts = [read_part(z, "xl/sharedStrings.xml")]
+            if parts[0] is None:
+                parts = [read_part(z, n) for n in sorted(z.namelist())
+                         if re.match(r"xl/worksheets/sheet\d+\.xml$", n)]
+            txt = "\n".join(xml_to_text(x) for x in parts if x)
         else:
             slides = sorted(n for n in z.namelist()
                             if re.match(r"ppt/slides/slide\d+\.xml$", n))
             txt = "\n".join(xml_to_text(z.read(s).decode("utf-8", "replace"))
                             for s in slides)
+        if txt is None:
+            peek["note"] = "no readable main-text part (unusual OOXML layout)"
+            txt = ""
         peek["text_head"] = txt[:cap_chars]
         peek["truncated"] = len(txt) > cap_chars
         return peek, min(cap_chars, len(txt))
