@@ -23,3 +23,8 @@ dist-electron/
 # UX-1 agent-scale stress test: raw per-session evidence + screenshots stay local
 .ux-live-eval/
 
+# RF-3 ugly-reality spike: raw evidence (integrity manifests, content peeks,
+# raw filenames, the Evidence Card, shadow copies, receipts) stays local-only —
+# the durable record is the RF-3 report in docs/refounding/, anonymized.
+.rf3-local/
+
