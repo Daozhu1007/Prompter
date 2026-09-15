@@ -1,6 +1,13 @@
 import type { Evidence, Inspection, Material, Proposal, Scope } from "./types";
 
-export type ReadMaterial = Material & { text?: string; digest?: string };
+export type ReadMaterial = Material & {
+  text?: string;
+  digest?: string;
+  /** Provenance label per line of `text` ("第 3 页" / "Slide 17" / "第 12 段"). */
+  lineLocations?: (string | undefined)[];
+  /** Where the title came from, for documents without markdown headings. */
+  titleAt?: string;
+};
 export function sensitiveName(name: string): boolean {
   return /(^|[\\/])(?:\.env[^\\/]*|\.git|node_modules|\.next|\.ssh|\.aws|\.azure|\.config|AppData|Library|\.prompter-next|id_rsa[^\\/]*|id_ed25519[^\\/]*)([\\/]|$)|credentials?|service[-_ ]?account|recovery|恢复码|密码|私钥|密钥|病历|医疗|体检|税务|报税|身份证|护照|银行|银行卡|财务|私密|medical|patient|passport|tax[-_ ]|bank|wallet|intimate|\.(pem|key|pfx|p12|kdbx|keystore|htpasswd|csc|asc)$/i.test(
     name,
@@ -21,11 +28,15 @@ export function summarize(
   const proposals: Proposal[] = [];
   const keep: string[] = [];
   const readable = materials.filter((m) => m.state === "read");
-  const source = (m: ReadMaterial, quote: string, line?: number) => ({
-    name: m.name,
-    quote,
-    line,
-  });
+  const source = (m: ReadMaterial, quote: string, line?: number) => {
+    const at = line != null ? m.lineLocations?.[line - 1] : undefined;
+    return {
+      name: m.name,
+      quote,
+      line,
+      ...(at ? { at } : {}),
+    };
+  };
   const project = /坏了|报错|修复|修了|bug|error|项目/i.test(goal);
   // Study goals share the requirement extractor with assignments: quiz/考试
   // phrasing must surface deadlines and rules without the word 作业 (P0.5 §10).
@@ -45,6 +56,15 @@ export function summarize(
         kind: "title",
         text: `${m.name} 的标题是「${m.title}」。`,
         sources: [source(m, lines[titleIndex].slice(0, 240), titleIndex + 1)],
+      });
+    } else if (m.title) {
+      // Documents (PDF metadata / slide titles) carry a title without a
+      // markdown heading line; keep the provenance label instead of a line.
+      findings.push({
+        state: "observed",
+        kind: "title",
+        text: `${m.name} 的标题是「${m.title}」。`,
+        sources: [{ name: m.name, at: m.titleAt }],
       });
     }
     const pattern = assignment
@@ -67,7 +87,11 @@ export function summarize(
       findings.push({
         state: "inferred",
         text: `从标题看，${m.name} 可能是一份${/计划|plan/i.test(m.title) ? "计划" : "说明或报告"}；标题不能证明内容已完成或结论正确。`,
-        sources: [source(m, lines[titleIndex], titleIndex + 1)],
+        sources: [
+          titleIndex >= 0
+            ? source(m, lines[titleIndex], titleIndex + 1)
+            : { name: m.name, at: m.titleAt },
+        ],
       });
     const base = m.name.split(/[\\/]/).pop()!;
     const ext = base.includes(".") ? base.slice(base.lastIndexOf(".")) : "";
@@ -99,7 +123,11 @@ export function summarize(
           reason: {
             state: "observed",
             text: "用文件里直接写出的标题给整理副本命名。原文件留在原处。",
-            sources: [source(m, lines[titleIndex], titleIndex + 1)],
+            sources: [
+              titleIndex >= 0
+                ? source(m, lines[titleIndex], titleIndex + 1)
+                : { name: m.name, at: m.titleAt },
+            ],
           },
         });
     } else keep.push(m.name);
@@ -192,8 +220,9 @@ export function summarize(
     limitations: [
       ...limits,
       "正文支持 UTF-8 / UTF-16 / GB18030 的文本、Markdown、代码与日志；单文件最多 256 KiB，总读取最多 2 MiB。",
+      "文字版 PDF / PPTX / DOCX 为本地确定性提取：单份最多 400 页或 400 页幻灯片、20 万字符，并保留页码 / 幻灯片序号；扫描版、加密和损坏的文档会如实标注读不了，不做图片识字（OCR）。",
       "每份材料最多摘出 8 条要求或 3 条相关原句，不代表完整需求清单。更长的原文仍需结合上下文核对。",
-      "PDF、Office、图片、音频和压缩包未读取正文；敏感材料只在本地筛查并封存。敏感筛查可能漏检，外发前仍应检查摘录。",
+      "扫描版 PDF、图片、音频和压缩包未读取正文；敏感材料只在本地筛查并封存。敏感筛查可能漏检，外发前仍应检查摘录。",
     ],
     next: project
       ? "先把已看到的报错和待验证问题交给执行端，要求它复现后再改。我可以准备这份交接。"
@@ -210,7 +239,12 @@ export function handoff(inspection: Inspection, goal: string): string {
     .filter((f) => f.state === "observed")
     .map(
       (f) =>
-        `- ${f.text}\n  来源：${f.sources.map((s) => `${s.name}${s.line ? `:${s.line}` : ""}`).join("、")}`,
+        `- ${f.text}\n  来源：${f.sources
+          .map(
+            (s) =>
+              `${s.name}${s.at ? `（${s.at}）` : s.line ? `:${s.line}` : ""}`,
+          )
+          .join("、")}`,
     )
     .join("\n");
   return `# ${/作业|老师|要交|assignment|quiz|考|复习|速通/i.test(goal) ? "开工清单" : "下一步交接"}\n\n目标：${goal}\n\n## 从材料直接看到的\n${facts || "尚无可读正文。请先取得可读的非敏感材料。"}\n\n## 下一步\n${inspection.next}\n\n## 尚未完成\n${

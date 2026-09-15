@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { documentFormat, extractDocument } from "./documents";
 import {
   sensitiveName,
   sensitiveText,
@@ -33,6 +34,11 @@ const TEXT = new Set([
 ]);
 const MAX_FILE = 256 * 1024;
 const MAX_TOTAL = 2 * 1024 * 1024;
+// Document bounds (P0.6 §10): richer formats get their own, larger budgets —
+// real course PDFs dwarf text files. Per-document page/slide/character caps
+// live in documents.ts; these bound raw bytes per inspection.
+const MAX_DOC_FILE = 32 * 1024 * 1024;
+const MAX_DOC_TOTAL = 64 * 1024 * 1024;
 const hash = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 const fail = (message: string): never => {
@@ -70,6 +76,7 @@ async function assertPlainPath(target: string): Promise<void> {
 }
 async function readBounded(
   target: string,
+  maxBytes: number = MAX_FILE,
 ): Promise<{ bytes: Buffer; digest: string }> {
   await assertPlainPath(target);
   const handle = await fs.open(
@@ -78,9 +85,9 @@ async function readBounded(
   );
   try {
     const before = await handle.stat();
-    if (!before.isFile() || before.size > MAX_FILE)
+    if (!before.isFile() || before.size > maxBytes)
       fail("文件超出读取范围，请重新查看。");
-    const buffer = Buffer.alloc(MAX_FILE + 1);
+    const buffer = Buffer.alloc(maxBytes + 1);
     let size = 0;
     while (size < buffer.length) {
       const read = await handle.read(buffer, size, buffer.length - size, size);
@@ -91,7 +98,7 @@ async function readBounded(
     const named = await fs.lstat(target);
     await assertPlainPath(target);
     if (
-      size > MAX_FILE ||
+      size > maxBytes ||
       before.size !== after.size ||
       before.mtimeMs !== after.mtimeMs ||
       before.ino !== named.ino ||
@@ -192,6 +199,7 @@ export class LocalMaterials {
       const materials: ReadMaterial[] = [];
       const limits: string[] = [];
       let budget = 0;
+      let docBudget = 0;
       let stopped = false;
       const visit = async (
         target: string,
@@ -252,7 +260,8 @@ export class LocalMaterials {
             materials.push({ ...entry, reason: "不是普通文件，未读取。" });
             return;
           }
-          if (!TEXT.has(path.extname(target).toLowerCase())) {
+          const format = documentFormat(target);
+          if (!format && !TEXT.has(path.extname(target).toLowerCase())) {
             materials.push({
               ...entry,
               state: "unsupported",
@@ -260,15 +269,57 @@ export class LocalMaterials {
             });
             return;
           }
-          if (stat.size > MAX_FILE || budget + stat.size > MAX_TOTAL) {
+          const cap = format ? MAX_DOC_FILE : MAX_FILE;
+          const totalCap = format ? MAX_DOC_TOTAL : MAX_TOTAL;
+          const spent = format ? docBudget : budget;
+          if (stat.size > cap || spent + stat.size > totalCap) {
             materials.push({
               ...entry,
-              reason: "超过本次读取上限，正文未读。",
+              reason: format
+                ? "超过本次文档读取上限（单个 32 MiB、全部文档共 64 MiB），正文未读。"
+                : "超过本次读取上限，正文未读。",
             });
             return;
           }
-          const { bytes, digest } = await readBounded(target);
-          budget += bytes.length;
+          const { bytes, digest } = await readBounded(target, cap);
+          if (format) docBudget += bytes.length;
+          else budget += bytes.length;
+          if (format) {
+            // Rich local document eyes (P0.6 Capability A): extraction is
+            // local and deterministic; the output passes the same sensitivity
+            // gate as any other text before it becomes evidence.
+            const extraction = await extractDocument(bytes, format);
+            if (extraction.status === "unreadable") {
+              materials.push({
+                ...entry,
+                state: "unsupported",
+                reason: extraction.reason,
+              });
+              return;
+            }
+            if (sensitiveText(extraction.text)) {
+              materials.push({
+                ...entry,
+                name: `已封存材料 ${materials.length + 1}`,
+                state: "sealed",
+                reason: "本地筛查在文档正文中发现敏感线索；内容未进入分析。",
+              });
+              return;
+            }
+            materials.push({
+              ...entry,
+              state: "read",
+              text: extraction.text,
+              digest,
+              excerpt: extraction.text.slice(0, 2000),
+              title: extraction.title,
+              titleAt: extraction.titleAt,
+              lineLocations: extraction.lineLocations,
+            });
+            limits.push(...extraction.notes);
+            grant.files.set(mid, { path: target, digest });
+            return;
+          }
           const text = decode(bytes);
           if (text === null || sensitiveText(text)) {
             materials.push({

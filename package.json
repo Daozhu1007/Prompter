@@ -22,7 +22,10 @@
     "@ai-sdk/openai": "^2.0.0",
     "@ai-sdk/openai-compatible": "^1.0.0",
     "ai": "^5.0.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.12.3",
     "next": "^15.5.0",
+    "pdfjs-dist": "~3.11.174",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.0.0"

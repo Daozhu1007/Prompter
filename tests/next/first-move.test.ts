@@ -266,3 +266,55 @@ describe("decide() against the real model path", () => {
     expect(payload).not.toContain("sk-");
   });
 });
+
+describe("P0.6 inspect_system move", () => {
+  it("mock brain maps machine-state questions to bounded probes", () => {
+    const ffmpeg = mockFirstMove({
+      ...context(),
+      input: "我电脑装了FFmpeg没有",
+    });
+    expect(ffmpeg.move).toBe("inspect_system");
+    expect(ffmpeg.systemProbe?.tools).toEqual(["ffmpeg"]);
+    const git = mockFirstMove({ ...context(), input: "我这电脑有 git 吗" });
+    expect(git.move).toBe("inspect_system");
+    expect(git.systemProbe?.tools).toEqual(["git"]);
+    // Non-probe phrasing of the same tool stays a plain answer.
+    expect(
+      mockFirstMove({ ...context(), input: "FFmpeg 不就是转格式的吗" }).move,
+    ).toBe("answer");
+  });
+
+  it("system prompt declares the new eyes and the closed probe list", () => {
+    expect(FIRST_MOVE_SYSTEM).toContain("PDF / PPTX / DOCX");
+    expect(FIRST_MOVE_SYSTEM).toContain("inspect_system");
+    expect(FIRST_MOVE_SYSTEM).toContain("ffmpeg、ffprobe、git");
+    expect(FIRST_MOVE_SYSTEM).not.toContain("六种开场");
+  });
+
+  it("shape-retry message path still enforces systemProbe presence", async () => {
+    // First call returns inspect_system without systemProbe → shape error;
+    // second (repair) call adds it and must parse.
+    vi.mocked(generateText)
+      .mockImplementationOnce(async () => ({
+        text: JSON.stringify({
+          understoodGoal: "确认 ffmpeg",
+          response: "我查一下。",
+          move: "inspect_system",
+        }),
+      }) as never)
+      .mockImplementationOnce(async () => ({
+        text: JSON.stringify({
+          understoodGoal: "确认 ffmpeg",
+          response: "我查一下。",
+          move: "inspect_system",
+          systemProbe: { tools: ["ffmpeg"] },
+        }),
+      }) as never);
+    const result = await decide(context({ input: "我电脑装了FFmpeg没有" }), validConfig, NO_DEFAULTS);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.move.move).toBe("inspect_system");
+    expect(result.move.systemProbe?.tools).toEqual(["ffmpeg"]);
+    expect(vi.mocked(generateText).mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});

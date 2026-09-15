@@ -5,7 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { LocalMaterials } from "../src/next/local";
 import { answer, decide, type DecideOptions } from "../src/next/assistant";
-import { providerState } from "../src/next/defaults";
+import { providerState, resolveDefaultIntelligence } from "../src/next/defaults";
+import { probeSystem } from "../src/next/system-probe";
+import type { IntelligenceStatus } from "../src/next/types";
 import {
   sanitizeMoveContext,
 } from "../src/next/first-move";
@@ -15,6 +17,44 @@ import type { MoveContext, ProviderSettings } from "../src/next/types";
 const ROOT = path.resolve(__dirname, "../..");
 const HOST = "127.0.0.1";
 const DECIDE_OPTIONS: DecideOptions = { root: ROOT };
+// The one place model-call parameters are named (P0.6 §26/§29): both the
+// First-Move decision and ordinary answers resolve the SAME default
+// intelligence with thinking explicitly off; extraction and probes never
+// touch a model.
+const STATUS = {
+  thinking: "off（显式关闭）",
+  timeouts: { firstMoveMs: 30_000, adviceMs: 25_000, probeMs: 5_000 },
+  outputTokens: { firstMove: 1000, advice: 1200 },
+  docExtraction: "本地确定性提取，不经过任何模型",
+  systemProbe: "确定性只读探测，不经过任何模型",
+};
+
+/** origin + path only; userinfo, query strings and fragments never leave. */
+function sanitizeEndpoint(raw?: string): string | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const url = new URL(raw);
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, "") || url.origin;
+  } catch {
+    return "（无法解析的本地地址，已省略）";
+  }
+}
+
+async function intelligenceStatus(
+  settings: ProviderSettings,
+): Promise<IntelligenceStatus> {
+  const resolved = await resolveDefaultIntelligence(settings, DECIDE_OPTIONS);
+  if (resolved.status === "none") return { available: false };
+  const { config, source } = resolved;
+  return {
+    available: true,
+    provider: config.provider,
+    model: config.model,
+    endpoint: sanitizeEndpoint(config.baseURL),
+    source,
+    ...STATUS,
+  };
+}
 app.setName("Prompter Next P0");
 const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
   ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
@@ -104,6 +144,13 @@ function register(): void {
   handle("next:provider-state", (settings: ProviderSettings) =>
     providerState(settings, DECIDE_OPTIONS),
   );
+  // System inspection: the bridge passes tool names; the main process maps
+  // them mechanically against the closed allowlist and runs product-fixed
+  // probes. Arguments are never accepted across this boundary (§15/§16/§35).
+  handle("next:probe", (tools: unknown) => probeSystem(tools as never));
+  handle("next:intelligence-status", (settings: ProviderSettings) =>
+    intelligenceStatus(settings),
+  );
 }
 async function ready(url: string): Promise<void> {
   const deadline = Date.now() + 90_000;
@@ -190,7 +237,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next P0.5",
+        title: "Prompter Next P0.6",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),

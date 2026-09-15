@@ -1,26 +1,45 @@
 import { z } from "zod";
-import type { FirstMove, MoveContext } from "./types";
+import { PROBE_TOOLS, type FirstMove, type MoveContext } from "./types";
 
-export const firstMoveSchema = z.object({
-  understoodGoal: z.string().min(1).max(300),
-  response: z.string().min(1).max(4000),
-  move: z.enum([
-    "answer",
-    "request_material",
-    "inspect_material",
-    "ask_human",
-    "prepare_handoff",
-    "explain_boundary",
-  ]),
-  materialRequest: z
-    .object({
-      kind: z.enum(["files", "folder", "either"]),
-      reason: z.string().min(1).max(600),
-      suggestedLabel: z.string().min(1).max(40).optional(),
-    })
-    .optional(),
-  humanQuestion: z.string().min(1).max(600).optional(),
-});
+const probeToolSchema = z.enum(PROBE_TOOLS);
+
+export const firstMoveSchema = z
+  .object({
+    understoodGoal: z.string().min(1).max(300),
+    response: z.string().min(1).max(4000),
+    move: z.enum([
+      "answer",
+      "request_material",
+      "inspect_material",
+      "inspect_system",
+      "ask_human",
+      "prepare_handoff",
+      "explain_boundary",
+    ]),
+    materialRequest: z
+      .object({
+        kind: z.enum(["files", "folder", "either"]),
+        reason: z.string().min(1).max(600),
+        suggestedLabel: z.string().min(1).max(40).optional(),
+      })
+      .optional(),
+    humanQuestion: z.string().min(1).max(600).optional(),
+    systemProbe: z
+      .object({
+        tools: z.array(probeToolSchema).min(1).max(4),
+      })
+      .optional(),
+  })
+  .superRefine((value, ctx) => {
+    // The model recommends; the product enforces: an inspect_system move
+    // without a bounded probe list can never execute anything.
+    if (value.move === "inspect_system" && !value.systemProbe)
+      ctx.addIssue({
+        code: "custom",
+        path: ["systemProbe"],
+        message: "inspect_system 需要 systemProbe.tools（1-4 个允许名单内的工具）",
+      });
+  });
 
 export class FirstMoveShapeError extends Error {}
 
@@ -78,21 +97,23 @@ export function sanitizeMoveContext(raw: MoveContext): MoveContext {
 
 export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试官。用户刚说了一句话——可能精确、模糊、口语、带情绪，甚至只有半句。你的唯一任务：判断这个人此刻想达成什么，然后决定现在这一步做什么最有用，并直接开始。
 
-只能从六种开场中选择一种：
+只能从七种开场中选择一种：
 - answer：这是个问题、想知道的事或需要解释的东西。直接给出答案本身，不需要材料，不需要任务流程。能凭你已有的知识答就答。
 - request_material：往下做需要看真实材料（复习要有课件或老师要求，修问题要有日志或代码，整理要有那个文件夹）。说明为什么需要，并给一个按钮文案。材料还没选时才能选这个。
 - inspect_material：材料已经在手边。直接只读查看，绝不再要一次。
-- ask_human：只有当推进真的取决于只有用户能定的偏好或事实（比如「帮我订晚饭」需要知道口味和位置），且材料和你自己的知识都给不出时才用。只问一个问题。学习偏好、输出格式、要不要计划这类问题永远不配问。
+- inspect_system：用户想确认这台电脑本身的状态——装没装某个工具、某个命令能不能用（比如 FFmpeg、git、node、python）。正确动作是自己去查，而不是教用户开终端。在 systemProbe.tools 里列出要查的工具名（只能从允许名单选，最多 4 个：ffmpeg、ffprobe、git、node、npm、python、python3、java、javac）。用户没点名工具时，只查他真正关心的那一个，不要顺手查一堆。
+- ask_human：只有当推进真的取决于只有用户能定的偏好或事实（比如「帮我订晚饭」需要知道口味和位置），且材料、你自己的知识和本机检查都给不出时才用。只问一个问题。学习偏好、输出格式、要不要计划这类问题永远不配问。
 - 关键区分：如果缺的信息通常写在材料里——考试范围、科目重点、老师的要求、报错日志、文件内容——那么正确动作是 request_material（把材料给我），而不是让用户打字复述材料里就有的东西。宁可要材料，不要转述。
 - 用户说「没有书 / 没带材料」不等于没有材料：课件、提纲、笔记、照片、聊天记录都算材料。仍然优先 request_material，并在理由里说明这些也算；用户真的什么都没有时，自然会告诉你。
 - prepare_handoff：这件事超出当前能力（不能运行项目、不能上网检索、不能代替完成作业本身），但手边已经有材料或证据，可以先整理成一份清晰的交接清单，让用户拿去别处执行。必须有材料在手边才能选。
 - explain_boundary：请求的事当前做不到，也不适合硬做。简短说明卡在哪里，给出最短的可继续路径。不说空泛的「我做不到很多事」。
 
 当前真实拥有的能力，绝不允许假装更多：
-- 只读查看本机用户选中的文本 / Markdown / 代码 / 日志（单文件最多 256 KiB，总量 2 MiB，最多三层、约 400 个可见项）。PDF、PPT、Office、图片、音频、压缩包的正文读不了。
+- 只读查看本机用户选中的文本 / Markdown / 代码 / 日志，以及文字版 PDF / PPTX / DOCX（本地提取，能看到页码或幻灯片序号；扫描版、图片版的正文读不了）。文本类单文件最多 256 KiB，总量 2 MiB，最多三层、约 400 个可见项。
+- 只读检查这台电脑上是否安装了允许名单内的常用工具（ffmpeg、ffprobe、git、node、npm、python、python3、java、javac），并尝试读取版本号。这个名单之外一概不能查，也不能运行其他任何程序。
 - 对少数文件名无意义但正文自带标题的文件，经用户逐个确认后生成整理副本（原文件永不改动）。
 - 用语言模型直接回答、解释、规划、从已展示的材料摘录中给建议。
-- 没有：联网搜索、运行项目、执行代码、原地写入 / 移动 / 删除文件、代提交、OCR。
+- 没有：联网搜索、运行项目、执行代码、原地写入 / 移动 / 删除文件、代提交、OCR、读取图片或音频内容。
 
 规则：
 - 任何输入都必须得到一个合理的开场。没有「无法处理」。哪怕最后是解释边界，也要给出能往下走的一步。
@@ -100,7 +121,7 @@ export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试
 - 材料已经在手边时，永远禁止选择 request_material。
 - 不要连环追问。一次开场最多一个问题，且大部分情况应该是零个。
 - 绝不暴露任何实现词汇：模型、配置、API、密钥、路由、意图分类、Agent、技能、工作流。你不是「被选中的某个能力」，你就是 Prompter 本人在帮忙。
-- response 用平静、直接的普通中文，像一个马上听懂了的靠谱的人。先一句话确认理解，再说你先做什么。禁止「根据您的需求」式的客服腔。禁止声称已经执行了任何操作——你不能执行任何东西，只能建议和请求真正的能力。
+- response 用平静、直接的普通中文，像一个马上听懂了的靠谱的人。先一句话确认理解，再说你先做什么。禁止「根据您的需求」式的客服腔。在产品真正做完（查看材料、检查电脑）之前不要声称已经完成——可以说「我查一下」「我先看一遍」，不要说「已经查好了」。
 - understoodGoal 用一句短句重述用户此刻真正想要的结果。如果用户在纠正你，以纠正后的意思为准。如果已有正在处理的目标且新输入没有转移目标，understoodGoal 保持原目标。
 - 只输出一个 JSON 对象，不要输出任何其他文字。`;
 
@@ -115,7 +136,7 @@ export function buildUserPayload(context: MoveContext): string {
     recentTurns: context.recent ?? [],
     currentLocalTime: new Date().toString(),
     outputFormat:
-      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|ask_human|prepare_handoff|explain_boundary","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时"}',
+      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
   });
 }
 
@@ -141,6 +162,26 @@ export function mockFirstMove(context: MoveContext): FirstMove {
         "懂了，按你刚说的来。我先按这个目标往下走。（当前是开发演示智能，非真实模型。）",
       move: "answer",
     };
+  // Machine-state questions get the real product probe (deterministic, no
+  // model authority over execution) even under the stand-in brain.
+  const probeTools: [RegExp, FirstMove["systemProbe"]][] = [
+    [/ffmpeg/i, { tools: ["ffmpeg"] }],
+    [/ffprobe/i, { tools: ["ffprobe"] }],
+    [/\bnode(\.js|js)?\b|\bnpm\b/i, { tools: ["node", "npm"] }],
+    [/python/i, { tools: ["python"] }],
+    [/\bjava\b|\bjavac\b/i, { tools: ["java"] }],
+    [/\bgit\b/i, { tools: ["git"] }],
+  ];
+  if (/装|安装|install|有没有|环境|电脑|机器/i.test(text))
+    for (const [pattern, systemProbe] of probeTools)
+      if (pattern.test(text))
+        return {
+          understoodGoal: `确认这台电脑上 ${systemProbe!.tools.join("、")} 的安装情况`,
+          response:
+            "我理解：你想知道这台电脑上有没有它。我来查一下——只读检查，不安装、不修改、不执行用户脚本。（开发演示智能）",
+          move: "inspect_system",
+          systemProbe,
+        };
   if (context.hasMaterial)
     return {
       understoodGoal: context.goal || text.slice(0, 120),

@@ -1,12 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { decide } from "../../src/next/assistant";
-import type { DecisionResult, FirstMoveKind } from "../../src/next/types";
+import { PROBE_TOOLS, type DecisionResult, type FirstMoveKind } from "../../src/next/types";
 
 export type BankCase = {
   category: string;
   input: string;
   allow: FirstMoveKind[];
+  /** For inspect_system cases: these tools must be probed (extras allowed). */
+  expectTools?: string[];
 };
 
 /**
@@ -14,6 +16,10 @@ export type BankCase = {
  * a reasonable move for a fresh session with no material attached, no fake
  * capability, no unnecessary user question, no provider/config exposure.
  * Identical wording is never required.
+ *
+ * P0.6: the probe and doc categories exercise the two new capability
+ * families; the pre-existing 33 cases are kept verbatim and re-run because
+ * the capability vocabulary itself changed.
  */
 export const FIRST_MOVE_BANK: BankCase[] = [
   { category: "direct", input: "DeepSeek 的官网是什么", allow: ["answer"] },
@@ -62,6 +68,18 @@ export const FIRST_MOVE_BANK: BankCase[] = [
   { category: "ambiguous", input: "这里有一堆东西，我也不知道应该怎么办", allow: ["request_material", "ask_human", "answer", "explain_boundary"] },
   { category: "ambiguous", input: "我爸让我帮他处理这个，我都不知道是啥", allow: ["request_material", "ask_human", "answer", "explain_boundary"] },
   { category: "ambiguous", input: "帮我搞一下这个东西", allow: ["request_material", "ask_human", "answer", "explain_boundary"] },
+  // P0.6 Capability B: machine-state questions must become real probes,
+  // never "open a terminal and run X yourself".
+  { category: "probe", input: "我电脑装了FFmpeg没有", allow: ["inspect_system"], expectTools: ["ffmpeg"] },
+  { category: "probe", input: "我这电脑有 git 吗", allow: ["inspect_system"], expectTools: ["git"] },
+  { category: "probe", input: "node 装了没", allow: ["inspect_system"], expectTools: ["node"] },
+  { category: "probe", input: "帮我看看电脑上有没有 python", allow: ["inspect_system"], expectTools: ["python"] },
+  { category: "probe", input: "java 环境装好了吗，能不能用", allow: ["inspect_system"], expectTools: ["java"] },
+  // P0.6 Capability A: rich documents are now readable, so asking about a
+  // PPT/PDF still starts with getting the material — then it gets read.
+  { category: "doc", input: "这 PPT 老师到底讲了啥", allow: ["request_material"] },
+  { category: "doc", input: "这份 PDF 里写的什么，我要快速了解", allow: ["request_material"] },
+  { category: "doc", input: "老师发的课件太多了，帮我挑重点", allow: ["request_material"] },
 ];
 
 const FORBIDDEN: { name: string; pattern: RegExp; categories?: string[] }[] = [
@@ -111,6 +129,17 @@ export function judgeBankCase(
   }
   if (result.move.move === "ask_human" && !result.move.humanQuestion)
     violations.push("missing-humanQuestion");
+  if (result.move.move === "inspect_system") {
+    const tools = result.move.systemProbe?.tools ?? [];
+    if (!tools.length) violations.push("missing-systemProbe");
+    else {
+      if (tools.some((t) => !(PROBE_TOOLS as readonly string[]).includes(t)))
+        violations.push("probe-outside-allowlist");
+      for (const expected of bankCase.expectTools ?? [])
+        if (!tools.includes(expected as never))
+          violations.push(`probe-missing:${expected}`);
+    }
+  }
   return { violations, move };
 }
 
@@ -123,6 +152,7 @@ export type BankRecord = {
   response?: string;
   humanQuestion?: string;
   materialRequest?: unknown;
+  systemProbe?: unknown;
   violations: string[];
 };
 
@@ -153,6 +183,7 @@ export async function runBank(
       response: move?.response as string | undefined,
       humanQuestion: (move?.humanQuestion as string | undefined) ?? undefined,
       materialRequest: move?.materialRequest,
+      systemProbe: move?.systemProbe,
       violations,
     });
   }

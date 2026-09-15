@@ -3,13 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { docx, pptx, scannedPdf, textPdf } from "./fixtures/doc-fixtures.mjs";
 
 // Real Electron, preload, filesystem and renderer. The native picker is
 // substituted with synthetic selections; the First-Move brain is the
 // deterministic stand-in (`provider: "mock"` via PROMPTER_NEXT_LLM_CONFIG),
 // so the whole product loop runs offline. PROMPTER_SMOKE_REAL=1 adds one
-// extra launch against the REAL default-intelligence provider (the quiz
-// sentence only; cost: one model call).
+// extra launch against the REAL default-intelligence provider (quiz →
+// material → document eyes, plus a real machine probe; two model calls).
 const root = process.cwd();
 const runRoot = path.join(root, ".p0-local", `desktop-${Date.now()}`);
 const data = path.join(runRoot, "app-data");
@@ -20,6 +21,65 @@ const fixture = path.join(runRoot, "materials");
 await fs.cp(path.join(root, "tests/next/fixtures"), fixture, {
   recursive: true,
 });
+// P0.6 §32/§33: a realistic (synthetic, non-sensitive) course folder with
+// text-based PDF/PPTX/DOCX plus one scanned PDF that must stay unread.
+const course = path.join(runRoot, "course");
+await fs.mkdir(course, { recursive: true });
+await fs.writeFile(
+  path.join(course, "Quiz Review.pdf"),
+  textPdf({
+    title: "CPS3440 Quiz Review",
+    pages: [
+      [
+        "CPS3440 Quiz Review",
+        "Chapter 1: Supply and demand",
+        "Must review: chapters 1 and 2 before Friday",
+        "Key terms: market equilibrium, price ceiling",
+      ],
+      [
+        "Chapter 2: Elasticity",
+        "Homework due Friday, week 4",
+        "Practice: computing elasticity from a demand schedule",
+      ],
+    ],
+  }),
+);
+await fs.writeFile(
+  path.join(course, "Unit 3.pptx"),
+  await pptx({
+    slides: [
+      {
+        title: "Unit 3: Market Structures",
+        body: ["Agenda", "Perfect competition", "Monopoly pricing", "Quiz covers chapters 1-3"],
+      },
+      {
+        title: "Elasticity in practice",
+        body: ["Price elasticity of demand", "Cross elasticity examples"],
+        notes: "Emphasize the midpoint formula; it is always on the quiz.",
+      },
+      { title: "Summary", body: ["Read chapters 1-3", "Homework due Friday"] },
+    ],
+  }),
+);
+await fs.writeFile(
+  path.join(course, "syllabus.docx"),
+  await docx({
+    blocks: [
+      { type: "heading", level: 1, text: "CPS3440 Course Syllabus" },
+      { type: "p", text: "Weekly quizzes cover the most recent two chapters." },
+      {
+        type: "table",
+        rows: [
+          ["Week", "Topic", "Assessment"],
+          ["3", "Market structures", "Quiz Friday"],
+          ["4", "Elasticity", "Homework due"],
+        ],
+      },
+      { type: "p", text: "The quiz allows one handwritten formula sheet." },
+    ],
+  }),
+);
+await fs.writeFile(path.join(course, "scanned-notes.pdf"), scannedPdf(1));
 const mockConfig = path.join(runRoot, "mock-llm.json");
 await fs.writeFile(
   mockConfig,
@@ -237,6 +297,125 @@ try {
     fullPage: true,
   });
 
+  // -----------------------------------------------------------------------
+  // P0.6 W1/W2/W9: the quiz case with REAL documents — the brain requests
+  // material, the product actually reads the PDF/PPTX/DOCX locally, evidence
+  // carries page/slide provenance, and the scanned PDF stays honestly unread.
+  // -----------------------------------------------------------------------
+  await page
+    .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+    .click();
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill(quiz);
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(
+    page.locator('[data-move="request_material"]'),
+  ).toBeVisible();
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: paths,
+    });
+  }, [course]);
+  await page.getByRole("button", { name: /选择课程资料/ }).click();
+  await expect(page.getByLabel("查看结果", { exact: true })).toBeVisible();
+  const results = page.getByLabel("查看结果", { exact: true });
+  await expect(results.getByText(/已读\s*3/)).toBeVisible();
+  await expect(results.getByText(/格式暂不支持\s*1/)).toBeVisible();
+  await expect(results.getByText(/读到了 3 份材料/)).toBeVisible();
+  // Provenance: PDF pages and PPTX slides are cited, not invented.
+  await expect(results.getByText(/第 1 页/).first()).toBeVisible();
+  await expect(results.getByText(/Slide \d/).first()).toBeVisible();
+  const resultText = await results.innerText();
+  assert.match(resultText, /Market Structures|Quiz Review|Syllabus/);
+  await page.screenshot({
+    path: path.join(shots, "11-doc-eyes.png"),
+    fullPage: true,
+  });
+
+  // -----------------------------------------------------------------------
+  // P0.6 W4: machine inspection — the product probes, the user never opens
+  // a terminal. ffmpeg's presence depends on this machine; the card must be
+  // honest either way.
+  // -----------------------------------------------------------------------
+  await page
+    .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+    .click();
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill("我电脑装了FFmpeg没有");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(page.locator("[data-probe]")).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText("只读检查这台电脑 · 不安装、不修改、不执行用户脚本"),
+  ).toBeVisible();
+  const ffmpegCard = await page.locator("[data-probe]").innerText();
+  assert.match(ffmpegCard, /ffmpeg/);
+  assert.match(ffmpegCard, /找到|没有在当前 PATH 中找到/);
+  assert.match(ffmpegCard, /不代表这台机器上绝对没有/);
+  await page.screenshot({
+    path: path.join(shots, "12-probe-ffmpeg.png"),
+    fullPage: true,
+  });
+
+  // A second machine-state question probes a different allowlisted tool,
+  // inside the same active goal (the composer label changes once a goal is
+  // being worked on).
+  await page
+    .getByLabel("接着做这件事", { exact: true })
+    .fill("我这电脑有 git 吗");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(page.locator("[data-probe]").nth(1)).toBeVisible({
+    timeout: 30_000,
+  });
+  const gitCard = await page.locator("[data-probe]").nth(1).innerText();
+  assert.match(gitCard, /git/);
+  assert.match(gitCard, /版本/);
+  await page.screenshot({
+    path: path.join(shots, "13-probe-git.png"),
+    fullPage: true,
+  });
+
+  // W5/§35: the renderer cannot name tools outside the allowlist — the IPC
+  // boundary rejects arbitrary executables and flag-shaped strings.
+  for (const forged of [["curl"], ["git; format C:"], ["node --eval 1"], []]) {
+    assert.match(
+      await page.evaluate(async (tools) => {
+        try {
+          await window.prompterNext.probe(tools);
+          return "BAD";
+        } catch (e) {
+          return e.message;
+        }
+      }, forged),
+      /名单|最多/,
+    );
+  }
+  // And a real allowlisted probe still works from the bridge.
+  assert.equal(
+    (await page.evaluate(() => window.prompterNext.probe(["git"]))).length,
+    1,
+  );
+
+  // §26/§27: dev-only intelligence status shows the RESOLVED runtime config
+  // (provider/model/source/endpoint) without ever exposing the key.
+  await page
+    .getByRole("button", { name: "连接设置", exact: true })
+    .click();
+  await page.getByText("开发信息 · 当前默认智能").click();
+  const devInfo = await page.locator("dialog").last().innerText();
+  assert.match(devInfo, /mock-brain/);
+  assert.match(devInfo, /开发演示/);
+  assert.match(devInfo, /不经过任何模型/);
+  await page.screenshot({
+    path: path.join(shots, "14-dev-info.png"),
+    fullPage: true,
+  });
+  await page
+    .getByRole("button", { name: "关闭连接设置", exact: true })
+    .click();
+
   // §33 simple questions stay lightweight: no goal shell, no evidence view.
   await page
     .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
@@ -355,6 +534,10 @@ try {
       "§32 correction updates the goal; picker card does not insist",
       "trust loop: preview → cancel → confirm → verified shadow copy + receipt",
       "§31 material-first → inspect_material, no repeated material request",
+      "P0.6 quiz + real PDF/PPTX/DOCX → 3 read, provenance 第N页/SlideN, scanned stays unread",
+      "P0.6 FFmpeg/git questions → real read-only probes with honest PATH bounds",
+      "P0.6 forged probes (curl/shell-chain/flags/empty) rejected at IPC",
+      "P0.6 dev info shows resolved provider/model/source, no key",
       "§33 direct questions stay lightweight (offline + brain answer)",
       "forged scope denied / consent enforced / subframe denied",
       "375/768/1024/1440px no horizontal overflow",
@@ -387,11 +570,11 @@ if (process.env.PROMPTER_SMOKE_REAL === "1") {
     page.on("pageerror", (e) => failures.push(`C: ${e.message}`));
     await page.waitForLoadState("domcontentloaded");
     assert.equal(await page.getByRole("note").count(), 0);
+    // Real brain on the Owner's sentence: the move kind only is asserted.
     await page
       .getByLabel("你想把什么事情办成？", { exact: true })
       .fill(quiz);
     await page.getByRole("button", { name: "开始处理", exact: true }).click();
-    // Only the move kind is asserted; wording belongs to the model.
     await expect(
       page.locator('[data-move="request_material"]'),
     ).toBeVisible({ timeout: 60_000 });
@@ -404,6 +587,84 @@ if (process.env.PROMPTER_SMOKE_REAL === "1") {
     });
     console.log(
       JSON.stringify({ real: true, quizResponse: card.slice(0, 400) }, null, 2),
+    );
+    // W9: hand over the real course folder — local extraction runs without
+    // any further model call and grounded evidence must appear.
+    await app.evaluate(({ dialog }, paths) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: paths,
+      });
+    }, [course]);
+    await page
+      .locator('[data-move="request_material"] button')
+      .first()
+      .click();
+    await expect(page.getByLabel("查看结果", { exact: true })).toBeVisible();
+    const results = page.getByLabel("查看结果", { exact: true });
+    await expect(results.getByText(/已读\s*3/)).toBeVisible();
+    await expect(results.getByText(/格式暂不支持\s*1/)).toBeVisible();
+    await expect(results.getByText(/第 1 页/).first()).toBeVisible();
+    await expect(results.getByText(/Slide \d/).first()).toBeVisible();
+    await page.screenshot({
+      path: path.join(shots, "15-real-quiz-docs.png"),
+      fullPage: true,
+    });
+    // W4 with the real brain: the machine probe must be chosen and run.
+    // Model choice varies run to run; on a non-probe move, log the response
+    // verbatim and retry the same sentence once (fresh session). No prompt
+    // tuning — this records what the model actually did.
+    let probeAttempt = 0;
+    let probeText = "";
+    while (probeAttempt < 2) {
+      probeAttempt++;
+      await page
+        .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: /直接告诉我你想要什么/ }),
+      ).toBeVisible();
+      await page
+        .getByLabel("你想把什么事情办成？", { exact: true })
+        .fill("我电脑装了FFmpeg没有");
+      await page.getByRole("button", { name: "开始处理", exact: true }).click();
+      try {
+        // inspect_system renders as a note + probe card (like
+        // inspect_material), never a data-move card.
+        await expect(page.locator("[data-probe]")).toBeVisible({
+          timeout: 60_000,
+        });
+      } catch {
+        const transcript = (await page.getByLabel("对话").innerText()) ?? "";
+        console.log(
+          JSON.stringify(
+            {
+              real: true,
+              probeAttempt,
+              note: "model did not choose inspect_system; transcript:",
+              transcript: transcript.slice(-700),
+            },
+            null,
+            2,
+          ),
+        );
+        if (probeAttempt === 2) throw new Error("real brain never chose inspect_system");
+        continue;
+      }
+      await expect(page.locator("[data-probe]")).toBeVisible({
+        timeout: 30_000,
+      });
+      probeText = await page.locator("[data-probe]").innerText();
+      break;
+    }
+    assert.match(probeText, /ffmpeg/);
+    assert.match(probeText, /找到|没有在当前 PATH 中找到/);
+    await page.screenshot({
+      path: path.join(shots, "16-real-probe.png"),
+      fullPage: true,
+    });
+    console.log(
+      JSON.stringify({ real: true, probeCard: probeText.slice(0, 400) }, null, 2),
     );
     assert.deepEqual(failures, []);
   } finally {

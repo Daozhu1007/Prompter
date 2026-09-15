@@ -977,3 +977,34 @@
   color: var(--muted);
   margin-top: 6px;
 }
+
+.probeCard {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 16px;
+  padding: 18px 22px;
+  box-shadow: 0 5px 25px #15231a05;
+  margin-top: 12px;
+}
+.probeCard code {
+  background: var(--soft);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 12.5px;
+  word-break: break-all;
+}
+.devInfo {
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.devInfo summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.devInfo p {
+  margin-top: 6px;
+  word-break: break-all;
+}

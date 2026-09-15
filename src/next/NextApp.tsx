@@ -10,7 +10,9 @@ import type {
   FirstMove,
   Inspection,
   MoveContext,
+  IntelligenceStatus,
   Preview,
+  ProbeResult,
   ProviderSettings,
   Receipt,
   Scope,
@@ -35,6 +37,12 @@ type Turn =
       link?: { label: string; url: string };
     }
   | { id: number; role: "prompter"; kind: "move"; move: FirstMove }
+  | {
+      id: number;
+      role: "prompter";
+      kind: "probe";
+      results: ProbeResult[];
+    }
   | {
       id: number;
       role: "prompter";
@@ -97,14 +105,18 @@ function Fact({ item }: { item: Evidence }) {
           <summary>
             查看依据 ·{" "}
             {item.sources
-              .map((x) => `${x.name}${x.line ? `:${x.line}` : ""}`)
+              .map((x) => `${x.name}${x.at ? ` · ${x.at}` : x.line ? `:${x.line}` : ""}`)
               .join("、")}
           </summary>
           {item.sources.map((x, i) => (
             <div className={s.source} key={i}>
               <span>
                 {x.name}
-                {x.line ? ` · 第 ${x.line} 行` : " · 文件内容校验"}
+                {x.at
+                  ? ` · ${x.at}`
+                  : x.line
+                    ? ` · 第 ${x.line} 行`
+                    : " · 文件内容校验"}
               </span>
               {x.quote && <blockquote>{x.quote}</blockquote>}
             </div>
@@ -112,6 +124,85 @@ function Fact({ item }: { item: Evidence }) {
         </details>
       )}
     </li>
+  );
+}
+
+/** Deterministic rendering of a finished probe batch: the product observed
+ * this, not the model — observed/inferred/unknown stay separated (§19). */
+function ProbeCard({ results }: { results: ProbeResult[] }) {
+  const anyFound = results.some((r) => r.status === "found");
+  return (
+    <section className={s.probeCard} data-probe aria-label="本机检查结果">
+      <div className={s.eyebrow}>
+        <Icon name="shield" size={17} />
+        只读检查这台电脑 · 不安装、不修改、不执行用户脚本
+      </div>
+      <ul className={s.facts}>
+        {results.map((r) => {
+          if (r.status === "not-found")
+            return (
+              <li className={s.fact} key={r.tool}>
+                <p>
+                  没有在当前 PATH 中找到 <code>{r.tool}</code>。
+                </p>
+                <p className={s.muted}>
+                  这只能说明 Prompter 的运行环境找不到它，不代表这台机器上绝对没有未加入
+                  PATH 的安装。
+                </p>
+              </li>
+            );
+          if (r.status === "probe-failed")
+            return (
+              <li className={s.fact} key={r.tool}>
+                <p>
+                  <code>{r.tool}</code> 的检查没有完成：{r.reason}
+                </p>
+                <p className={s.muted}>
+                  这是检查本身出了问题，不等于「没安装」。
+                </p>
+              </li>
+            );
+          return (
+            <li className={s.fact} key={r.tool}>
+              <p>
+                找到 <code>{r.tool}</code>：<code>{r.path}</code>
+              </p>
+              {r.versionStatus === "ok" && r.version && (
+                <p className={s.muted}>版本：{r.version}</p>
+              )}
+              {r.versionStatus === "failed" && (
+                <p className={s.muted}>
+                  可执行文件在，但版本号没有读出来（{r.versionDetail}）。
+                </p>
+              )}
+              {r.versionStatus === "skipped" && (
+                <p className={s.muted}>{r.versionDetail}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className={s.qualifications}>
+        <section>
+          <h3>我根据结果推测的</h3>
+          <p>
+            {anyFound
+              ? "上面找到的安装对日常使用大概率可用；具体某个项目是否用它、用哪个版本，仍以项目自身要求为准。"
+              : "这次没有找到可用的安装；如果你确定装过，它可能不在当前 PATH 里。"}
+          </p>
+        </section>
+        <section>
+          <h3>我还不能确定的</h3>
+          <p>
+            检查范围是 Prompter 运行环境的 PATH；其他用户、其他应用自带的副本，以及未加入
+            PATH 的安装都查不到。没有运行这些工具做更多验证。
+          </p>
+        </section>
+      </div>
+      <p className={s.muted}>
+        以上是本机实际检查的直接结果（共 {results.length} 项）；不是模型的猜测，也不会写入或改动任何东西。
+      </p>
+    </section>
   );
 }
 function ReceiptView({
@@ -189,6 +280,7 @@ export function NextApp() {
   const [notice, setNotice] = useState("");
   const [pendingRequest, setPendingRequest] = useState<string | null>(null);
   const [noProvider, setNoProvider] = useState(false);
+  const [devInfo, setDevInfo] = useState<IntelligenceStatus | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
@@ -224,8 +316,16 @@ export function NextApp() {
     else previewDialog.current?.close();
   }, [preview]);
   useEffect(() => {
-    if (settingsOpen) settingsDialog.current?.showModal();
-    else settingsDialog.current?.close();
+    if (settingsOpen) {
+      settingsDialog.current?.showModal();
+      // Dev-facing transparency (P0.6 §27): resolved runtime intelligence,
+      // read from the main process, credentials never included.
+      window.prompterNext
+        ?.intelligenceStatus(settings)
+        .then(setDevInfo)
+        .catch(() => setDevInfo(null));
+    } else settingsDialog.current?.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsOpen]);
 
   function appendTurn(turn: TurnDraft) {
@@ -314,8 +414,8 @@ export function NextApp() {
   }
   function firstLine(t: Turn): string {
     if (t.role === "user") return t.text;
-    if (t.kind === "move")
-      return t.move.humanQuestion ?? t.move.response ?? "";
+    if (t.kind === "move") return t.move.humanQuestion ?? t.move.response ?? "";
+    if (t.kind === "probe") return "本机检查结果";
     return t.text;
   }
   /** Notes for the two failure shapes; an ok decision is applied below. */
@@ -357,6 +457,14 @@ export function NextApp() {
           reason: "这一步需要先看到真实材料才能做。",
         },
       };
+    // Product-side guard: a probe recommendation without a bounded tool list
+    // never reaches the probe boundary; degrade to an honest answer.
+    if (move.move === "inspect_system" && !move.systemProbe)
+      return {
+        ...move,
+        move: "answer",
+        response: `${move.response}\n这一步我还没法替你检查——需要指一个具体的常用工具名。`,
+      };
     return move;
   }
   async function applyMove(move: FirstMove) {
@@ -389,6 +497,18 @@ export function NextApp() {
             move.understoodGoal || stateRef.current.goal,
           );
         }
+        return;
+      }
+      case "inspect_system": {
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text: `${move.response}\n我开始只读检查这台电脑（不安装、不修改、不执行用户脚本）。`,
+        });
+        const results = await window.prompterNext!.probe(
+          move.systemProbe!.tools,
+        );
+        appendTurn({ role: "prompter", kind: "probe", results });
         return;
       }
       case "prepare_handoff": {
@@ -482,6 +602,7 @@ export function NextApp() {
     "明天有门课要考，想速通复习",
     "这一坨文件我都忘了是干嘛的了",
     "AI 修了好几遍还是坏的",
+    "我电脑装了 FFmpeg 没有",
   ];
 
   function renderTurn(t: Turn) {
@@ -510,6 +631,8 @@ export function NextApp() {
           )}
         </div>
       );
+    if (t.kind === "probe")
+      return <ProbeCard key={t.id} results={t.results} />;
     if (t.kind === "note")
       return (
         <div className={s.noteTurn} key={t.id}>
@@ -586,7 +709,7 @@ export function NextApp() {
           aria-label="Prompter · 开始另一件事"
         >
           <span className={s.mark}>p</span>prompter{" "}
-          <span className={s.version}>NEXT · P0.5</span>
+          <span className={s.version}>NEXT · P0.6</span>
         </button>
         <nav aria-label="应用">
           <button
@@ -740,8 +863,8 @@ export function NextApp() {
               <h2>
                 {!inspection.counts.read && inspection.counts.unsupported ? (
                   <>
-                    这批材料我暂时读不了正文（PDF / PPT /
-                    图片这类格式）。原文件保持只读未动；先给我一份文字版或可复制的文字，我马上继续。
+                    这批材料里没有能直接读出文字的部分（扫描版 PDF、图片、音频这类格式还不支持）。
+                    原文件保持只读未动；有文字版或可复制的文字，我马上继续。
                   </>
                 ) : observed.some((f) => f.kind === "duplicate") ? (
                   "有内容完全相同的文件，也有值得保留的线索。"
@@ -1267,6 +1390,44 @@ export function NextApp() {
             }
           />
         </label>
+        <details className={s.devInfo}>
+          <summary>开发信息 · 当前默认智能</summary>
+          {devInfo?.available ? (
+            <>
+              <p>Provider：{devInfo.provider === "mock" ? "mock（开发演示应答，无真实模型）" : devInfo.provider}</p>
+              <p>Model：{devInfo.model}</p>
+              <p>
+                Source：
+                {
+                  {
+                    user: "连接设置（手动指定）",
+                    env: "环境变量 PROMPTER_NEXT_LLM_CONFIG",
+                    "dev-file": "仓库开发配置 .live-config.tmp.json",
+                    mock: "开发演示配置",
+                  }[devInfo.source]
+                }
+              </p>
+              {devInfo.endpoint && <p>Endpoint：<code>{devInfo.endpoint}</code></p>}
+              <p>
+                First-Move 与普通回答共用同一连接；thinking {devInfo.thinking}。
+              </p>
+              <p>
+                超时：开场判断 {Math.round(devInfo.timeouts.firstMoveMs / 1000)}s ·
+                材料建议 {Math.round(devInfo.timeouts.adviceMs / 1000)}s · 本机检查{" "}
+                {Math.round(devInfo.timeouts.probeMs / 1000)}s
+              </p>
+              <p>
+                输出上限：开场 {devInfo.outputTokens.firstMove} · 材料{" "}
+                {devInfo.outputTokens.advice} tokens
+              </p>
+              <p>文档正文提取：{devInfo.docExtraction}</p>
+              <p>系统检查：{devInfo.systemProbe}</p>
+              <p className={s.muted}>API Key 永不显示、永不写入日志。</p>
+            </>
+          ) : (
+            <p className={s.muted}>当前没有可用的默认智能。</p>
+          )}
+        </details>
         <p className={s.muted}>
           启用后，你的输入会发送给该服务；文件正文仍需每次明确允许。设置（含
           Key）只保存在这台电脑的应用浏览器存储中，未加密，不进入收据或日志。

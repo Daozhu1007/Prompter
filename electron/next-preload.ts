@@ -24,5 +24,8 @@ const bridge: NextBridge = {
     ipcRenderer.invoke("next:first-move", context, settings),
   providerState: (settings: ProviderSettings) =>
     ipcRenderer.invoke("next:provider-state", settings),
+  probe: (tools: string[]) => ipcRenderer.invoke("next:probe", tools),
+  intelligenceStatus: (settings: ProviderSettings) =>
+    ipcRenderer.invoke("next:intelligence-status", settings),
 };
 contextBridge.exposeInMainWorld("prompterNext", bridge);

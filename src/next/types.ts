@@ -3,7 +3,7 @@ export type Evidence = {
   state: Provenance;
   kind?: "title" | "requirement" | "error" | "duplicate" | "reference";
   text: string;
-  sources: { name: string; line?: number; quote?: string }[];
+  sources: { name: string; line?: number; quote?: string; at?: string }[];
 };
 export type Material = {
   id: string;
@@ -68,6 +68,7 @@ export type FirstMoveKind =
   | "answer"
   | "request_material"
   | "inspect_material"
+  | "inspect_system"
   | "ask_human"
   | "prepare_handoff"
   | "explain_boundary";
@@ -81,7 +82,55 @@ export type FirstMove = {
     suggestedLabel?: string;
   };
   humanQuestion?: string;
+  /** Required when move is inspect_system; tools are mechanically mapped to
+   * product-owned probes — never executed as model-chosen commands. */
+  systemProbe?: { tools: ProbeTool[] };
 };
+
+/** The closed set of tools Prompter may look for on this machine (P0.6 §14).
+ * The model can name only these identifiers; everything else is rejected. */
+export const PROBE_TOOLS = [
+  "ffmpeg",
+  "ffprobe",
+  "git",
+  "node",
+  "npm",
+  "python",
+  "python3",
+  "java",
+  "javac",
+] as const;
+export type ProbeTool = (typeof PROBE_TOOLS)[number];
+
+export type ProbeResult =
+  | {
+      tool: ProbeTool;
+      status: "found";
+      path: string;
+      ms: number;
+      version?: string;
+      versionStatus: "ok" | "failed" | "skipped";
+      versionDetail?: string;
+    }
+  | { tool: ProbeTool; status: "not-found"; ms: number }
+  | { tool: ProbeTool; status: "probe-failed"; reason: string; ms: number };
+
+/** Dev-facing resolved intelligence (P0.6 §26/§27). Never carries credentials;
+ * the endpoint is origin+path only. */
+export type IntelligenceStatus =
+  | { available: false }
+  | {
+      available: true;
+      provider: string;
+      model: string;
+      endpoint?: string;
+      source: "user" | "env" | "dev-file" | "mock";
+      thinking: string;
+      timeouts: { firstMoveMs: number; adviceMs: number; probeMs: number };
+      outputTokens: { firstMove: number; advice: number };
+      docExtraction: string;
+      systemProbe: string;
+    };
 /** What the decision layer sees. Kept deliberately small; no paths, no excerpts. */
 export type MoveContext = {
   input: string;
@@ -128,6 +177,8 @@ export type NextBridge = {
   ) => Promise<Answer>;
   firstMove: (context: MoveContext, settings: ProviderSettings) => Promise<DecisionResult>;
   providerState: (settings: ProviderSettings) => Promise<ProviderState>;
+  probe: (tools: string[]) => Promise<ProbeResult[]>;
+  intelligenceStatus: (settings: ProviderSettings) => Promise<IntelligenceStatus>;
 };
 declare global {
   interface Window {
