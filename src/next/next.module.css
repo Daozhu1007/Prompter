@@ -873,3 +873,107 @@
 .formatted ul {
   padding-left: 22px;
 }
+
+/* --- P0.5 universal entry + first-move transcript --- */
+.goalHint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 0 10px;
+}
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: 8px;
+}
+.userTurn {
+  align-self: flex-end;
+  max-width: 78%;
+  background: var(--warm);
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 4px 14px;
+  padding: 10px 16px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.answerTurn {
+  font-size: 15px;
+}
+.noteTurn {
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  padding: 14px 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.noteTurn > button {
+  display: inline-flex;
+  margin-top: 10px;
+}
+.moveCard {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 16px;
+  padding: 18px 22px;
+  box-shadow: 0 5px 25px #15231a05;
+}
+.moveActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.question {
+  border-left: 3px solid var(--accent);
+  padding: 6px 0 6px 14px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 26px;
+  justify-content: center;
+}
+.chips > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chips button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 16px;
+  min-height: 38px;
+  font-size: 13px !important;
+}
+.chips button:hover {
+  border-color: var(--accent);
+  background: var(--card);
+  color: var(--accent);
+}
+.chipQuestion {
+  border-style: dashed !important;
+  color: var(--muted) !important;
+}
+.devBanner {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-top: 26px;
+  font-size: 13px;
+}
+.devBanner strong {
+  font-size: 13px;
+}
+.devBanner p {
+  color: var(--muted);
+  margin-top: 6px;
+}

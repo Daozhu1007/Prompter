@@ -27,7 +27,12 @@ export function summarize(
     line,
   });
   const project = /坏了|报错|修复|修了|bug|error|项目/i.test(goal);
-  const assignment = /要交|作业|老师|论文|assignment|截止/i.test(goal);
+  // Study goals share the requirement extractor with assignments: quiz/考试
+  // phrasing must surface deadlines and rules without the word 作业 (P0.5 §10).
+  const assignment =
+    /要交|作业|老师|论文|assignment|截止|quiz|测[验试]|考试|复习|速通/i.test(
+      goal,
+    );
   const organizing =
     /整理|文件夹.*乱|乱.*文件夹|organize|folder.*mess|downloads/i.test(goal);
   for (const m of readable) {
@@ -208,7 +213,7 @@ export function handoff(inspection: Inspection, goal: string): string {
         `- ${f.text}\n  来源：${f.sources.map((s) => `${s.name}${s.line ? `:${s.line}` : ""}`).join("、")}`,
     )
     .join("\n");
-  return `# ${/作业|老师|要交|assignment/i.test(goal) ? "开工清单" : "下一步交接"}\n\n目标：${goal}\n\n## 从材料直接看到的\n${facts || "尚无可读正文。请先取得可读的非敏感材料。"}\n\n## 下一步\n${inspection.next}\n\n## 尚未完成\n${
+  return `# ${/作业|老师|要交|assignment|quiz|考|复习|速通/i.test(goal) ? "开工清单" : "下一步交接"}\n\n目标：${goal}\n\n## 从材料直接看到的\n${facts || "尚无可读正文。请先取得可读的非敏感材料。"}\n\n## 下一步\n${inspection.next}\n\n## 尚未完成\n${
     inspection.findings
       .filter((f) => f.state === "unknown")
       .map((f) => `- ${f.text}`)

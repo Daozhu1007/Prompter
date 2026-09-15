@@ -64,6 +64,47 @@ export type Answer = {
   link?: { label: string; url: string };
   needsMaterial?: boolean;
 };
+export type FirstMoveKind =
+  | "answer"
+  | "request_material"
+  | "inspect_material"
+  | "ask_human"
+  | "prepare_handoff"
+  | "explain_boundary";
+export type FirstMove = {
+  understoodGoal: string;
+  response: string;
+  move: FirstMoveKind;
+  materialRequest?: {
+    kind: "files" | "folder" | "either";
+    reason: string;
+    suggestedLabel?: string;
+  };
+  humanQuestion?: string;
+};
+/** What the decision layer sees. Kept deliberately small; no paths, no excerpts. */
+export type MoveContext = {
+  input: string;
+  goal: string;
+  hasMaterial: boolean;
+  hasInspection: boolean;
+  materialCounts?: {
+    total: number;
+    read: number;
+    sealed: number;
+    unsupported: number;
+    deferred: number;
+  };
+  pendingMaterialReason?: string;
+  recent?: { role: "user" | "prompter"; text: string }[];
+};
+export type DecisionResult =
+  | { status: "ok"; move: FirstMove }
+  | { status: "no-provider" }
+  | { status: "provider-failed"; message: string };
+export type ProviderState =
+  | { status: "ready"; source: "user" | "env" | "dev-file" }
+  | { status: "none" };
 export type ProviderSettings = {
   enabled: boolean;
   provider: "openai" | "anthropic" | "openai-compatible";
@@ -85,6 +126,8 @@ export type NextBridge = {
     scopeId?: string,
     shareMaterial?: boolean,
   ) => Promise<Answer>;
+  firstMove: (context: MoveContext, settings: ProviderSettings) => Promise<DecisionResult>;
+  providerState: (settings: ProviderSettings) => Promise<ProviderState>;
 };
 declare global {
   interface Window {

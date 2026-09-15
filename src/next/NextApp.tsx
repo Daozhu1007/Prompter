@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Markdown } from "../components/Markdown";
-import { directAnswer, materialInvitation } from "./direct";
+import { directAnswer } from "./direct";
 import { handoff } from "./inspection";
 import type {
-  Answer,
+  DecisionResult,
   Evidence,
+  FirstMove,
   Inspection,
+  MoveContext,
   Preview,
   ProviderSettings,
   Receipt,
@@ -23,6 +25,28 @@ const initialSettings: ProviderSettings = {
   apiKey: "",
   baseURL: "",
 };
+type Turn =
+  | { id: number; role: "user"; text: string }
+  | {
+      id: number;
+      role: "prompter";
+      kind: "answer";
+      text: string;
+      link?: { label: string; url: string };
+    }
+  | { id: number; role: "prompter"; kind: "move"; move: FirstMove }
+  | {
+      id: number;
+      role: "prompter";
+      kind: "note";
+      text: string;
+      retryInput?: string;
+    };
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+type TurnDraft = DistributiveOmit<Turn, "id">;
+
 function Icon({
   name,
   size = 20,
@@ -148,10 +172,9 @@ export function NextApp() {
   const [theme, setTheme] = useState("light");
   const [input, setInput] = useState("");
   const [goal, setGoal] = useState("");
-  const [directMode, setDirectMode] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
   const [scope, setScope] = useState<Scope | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
-  const [answer, setAnswer] = useState<Answer | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -164,9 +187,14 @@ export function NextApp() {
   const [suggestion, setSuggestion] = useState("");
   const [artifact, setArtifact] = useState("");
   const [notice, setNotice] = useState("");
+  const [pendingRequest, setPendingRequest] = useState<string | null>(null);
+  const [noProvider, setNoProvider] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
+  const turnId = useRef(0);
+  const stateRef = useRef({ goal, scope, inspection, turns, pendingRequest });
+  stateRef.current = { goal, scope, inspection, turns, pendingRequest };
   const active = Boolean(goal);
 
   useEffect(() => {
@@ -183,6 +211,13 @@ export function NextApp() {
     } catch {
       /* session settings still work */
     }
+    // Default intelligence should simply be available; when this development
+    // checkout has none, surface the developer bootstrap path immediately.
+    if (window.prompterNext)
+      window.prompterNext
+        .providerState(initialSettings)
+        .then((state) => setNoProvider(state.status === "none"))
+        .catch(() => {});
   }, []);
   useEffect(() => {
     if (preview) previewDialog.current?.showModal();
@@ -193,6 +228,10 @@ export function NextApp() {
     else settingsDialog.current?.close();
   }, [settingsOpen]);
 
+  function appendTurn(turn: TurnDraft) {
+    turnId.current += 1;
+    setTurns((prev) => [...prev, { ...turn, id: turnId.current } as Turn]);
+  }
   async function run(label: string, work: () => Promise<void>) {
     if (busy) return;
     setError("");
@@ -213,7 +252,26 @@ export function NextApp() {
       setBusy("");
     }
   }
-  async function select(kind: "files" | "folder") {
+  async function selectWithBridge(kind: "files" | "folder") {
+    if (!window.prompterNext) {
+      setNotice(
+        "文件与文件夹需要本机入口。在仓库运行 npm run next:desktop 即可打开。",
+      );
+      return null;
+    }
+    const chosen = await window.prompterNext.select(kind);
+    if (!chosen) return null;
+    const current = stateRef.current.scope;
+    if (current) await window.prompterNext.revoke(current.id);
+    setScope(chosen);
+    setInspection(null);
+    setReceipt(null);
+    setSuggestion("");
+    setShare(false);
+    setArtifact("");
+    return chosen;
+  }
+  async function pickMaterial(kind: "files" | "folder") {
     if (!window.prompterNext) {
       setNotice(
         "文件与文件夹需要本机入口。在仓库运行 npm run next:desktop 即可打开。",
@@ -221,93 +279,189 @@ export function NextApp() {
       return;
     }
     await run("正在选择材料", async () => {
-      const chosen = await window.prompterNext!.select(kind);
-      if (!chosen) return;
-      if (scope) await window.prompterNext!.revoke(scope.id);
-      setScope(chosen);
-      setInspection(null);
-      setReceipt(null);
-      setSuggestion("");
-      setShare(false);
-      setArtifact("");
+      const chosen = await selectWithBridge(kind);
       inputRef.current?.focus();
+      if (chosen && stateRef.current.goal) {
+        setBusy("只读查看中 · 尚未修改任何文件");
+        await inspectChosen(chosen, stateRef.current.goal);
+      }
+    });
+  }
+  async function inspectChosen(target: Scope, goalText: string) {
+    setInspection(null);
+    setInspection(
+      await window.prompterNext!.inspect(target.id, goalText.slice(0, 8000)),
+    );
+  }
+  function buildContext(text: string): MoveContext {
+    const { goal: g, scope: sc, inspection: insp, pendingRequest: pend } =
+      stateRef.current;
+    const recent = stateRef.current.turns
+      .slice(-6)
+      .map((t) => ({
+        role: t.role,
+        text: t.role === "user" ? t.text : firstLine(t),
+      }));
+    return {
+      input: text,
+      goal: g,
+      hasMaterial: Boolean(sc),
+      hasInspection: Boolean(insp),
+      materialCounts: insp?.counts,
+      pendingMaterialReason: pend ?? undefined,
+      recent,
+    };
+  }
+  function firstLine(t: Turn): string {
+    if (t.role === "user") return t.text;
+    if (t.kind === "move")
+      return t.move.humanQuestion ?? t.move.response ?? "";
+    return t.text;
+  }
+  /** Notes for the two failure shapes; an ok decision is applied below. */
+  function decisionNote(res: DecisionResult, text: string) {
+    if (res.status === "no-provider") {
+      setNoProvider(true);
+      appendTurn({
+        role: "prompter",
+        kind: "note",
+        text: "这台机器还没有可用的默认智能，我先把你说的这件事记在这里。这是开发环境的状态：普通使用不需要配置任何模型；开发者把开发配置放进仓库（.live-config.tmp.json 或 PROMPTER_NEXT_LLM_CONFIG）重启即可。你的目标没有丢。",
+      });
+      return;
+    }
+    if (res.status !== "provider-failed") return;
+    appendTurn({
+      role: "prompter",
+      kind: "note",
+      text: `${res.message}可以重试。`,
+      retryInput: text,
+    });
+  }  /** The decision layer recommends; the product enforces what is possible. */
+  function repairMove(move: FirstMove): FirstMove {
+    const hasMaterial = Boolean(stateRef.current.scope);
+    if (move.move === "request_material" && hasMaterial)
+      return {
+        ...move,
+        move: "inspect_material",
+        response: `${move.response}\n材料已经在手边，我直接看，不再要一次。`,
+      };
+    if (
+      (move.move === "inspect_material" && !hasMaterial) ||
+      (move.move === "prepare_handoff" && !stateRef.current.inspection)
+    )
+      return {
+        ...move,
+        move: "request_material",
+        materialRequest: move.materialRequest ?? {
+          kind: "either",
+          reason: "这一步需要先看到真实材料才能做。",
+        },
+      };
+    return move;
+  }
+  async function applyMove(move: FirstMove) {
+    if (move.move !== "answer" || stateRef.current.goal)
+      setGoal(move.understoodGoal);
+    switch (move.move) {
+      case "answer":
+      case "explain_boundary":
+        appendTurn({ role: "prompter", kind: "answer", text: move.response });
+        return;
+      case "ask_human":
+      case "request_material":
+        if (move.move === "request_material")
+          setPendingRequest(
+            move.materialRequest?.reason ?? "往下做需要看材料",
+          );
+        appendTurn({ role: "prompter", kind: "move", move });
+        return;
+      case "inspect_material": {
+        const target = stateRef.current.scope;
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text: `${move.response}\n我先只读看一遍这批材料。`,
+        });
+        if (target) {
+          setBusy("只读查看中 · 尚未修改任何文件");
+          await inspectChosen(
+            target,
+            move.understoodGoal || stateRef.current.goal,
+          );
+        }
+        return;
+      }
+      case "prepare_handoff": {
+        const insp = stateRef.current.inspection;
+        setArtifact(
+          handoff(insp!, stateRef.current.goal || move.understoodGoal),
+        );
+        appendTurn({
+          role: "prompter",
+          kind: "answer",
+          text: `${move.response}\n交接清单已经备好在下方：里面是从材料里能核实的内容和明确的未完成项。这里没有运行、修改或提交任何东西。`,
+        });
+        return;
+      }
+    }
+  }
+  async function submitText(text: string) {
+    if (!text || busy) return;
+    setError("");
+    setNotice("");
+    appendTurn({ role: "user", text });
+    setInput("");
+    const direct = directAnswer(text);
+    if (direct) {
+      appendTurn({
+        role: "prompter",
+        kind: "answer",
+        text: direct.text,
+        link: direct.link,
+      });
+      return;
+    }
+    await run("Prompter 正在想第一步怎么走", async () => {
+      if (!window.prompterNext) {
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text: "智能判断需要本机入口。在仓库运行 npm run next:desktop 即可打开完整产品；这里只保留直接回答。",
+        });
+        return;
+      }
+      const res = await window.prompterNext.firstMove(
+        buildContext(text),
+        settings,
+      );
+      if (res.status !== "ok") {
+        decisionNote(res, text);
+        return;
+      }
+      await applyMove(repairMove(res.move));
     });
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const text = input.trim();
-    if (!text || busy) return;
-    const direct = directAnswer(text);
-    if (direct) {
-      if (scope) void window.prompterNext?.revoke(scope.id).catch(() => {});
-      setScope(null);
-      setDirectMode(true);
-      setGoal(text);
-      setAnswer(direct);
-      setInspection(null);
-      setReceipt(null);
-      setArtifact("");
-      setSuggestion("");
-      setInput("");
-      setError("");
-      return;
-    }
-    const currentGoal = inspection && goal ? `${goal}\n接着：${text}` : text;
-    setDirectMode(false);
-    setGoal(currentGoal);
-    setAnswer(null);
-    setReceipt(null);
-    setArtifact("");
-    setSuggestion("");
-    setShare(false);
-    if (scope && window.prompterNext) {
-      await run("只读查看中 · 尚未修改任何文件", async () => {
-        setInspection(null);
-        setInspection(
-          await window.prompterNext!.inspect(scope.id, currentGoal),
-        );
-        setInput("");
-      });
-      return;
-    }
-    const invitation = materialInvitation(text);
-    if (invitation) {
-      setAnswer(invitation);
-      setInput("");
-      return;
-    }
-    setDirectMode(true);
-    await run("正在回答", async () => {
-      setAnswer(
-        window.prompterNext
-          ? await window.prompterNext.answer(text, settings)
-          : {
-              text: "这个问题可以直接回答。请从本机入口接入语言模型后重试；这里无需创建计划或填写问卷。",
-            },
-      );
-      setInput("");
-    });
+    await submitText(input.trim());
   }
-  async function inspectChosen() {
+  async function inspectButton() {
     if (!scope || !goal) return;
-    setAnswer(null);
-    setReceipt(null);
     setSuggestion("");
     setArtifact("");
     setShare(false);
     await run("只读查看中 · 尚未修改任何文件", async () =>
-      setInspection(await window.prompterNext!.inspect(scope.id, goal)),
+      inspectChosen(scope, goal),
     );
   }
   async function reset() {
     if (busy) return;
     if (scope) await window.prompterNext?.revoke(scope.id);
     setGoal("");
-    setDirectMode(false);
+    setTurns([]);
     setInput("");
     setScope(null);
     setInspection(null);
-    setAnswer(null);
     setReceipt(null);
     setPreview(null);
     setError("");
@@ -315,6 +469,7 @@ export function NextApp() {
     setSuggestion("");
     setArtifact("");
     setShare(false);
+    setPendingRequest(null);
     inputRef.current?.focus();
   }
   const observed =
@@ -323,11 +478,103 @@ export function NextApp() {
     inspection?.findings.filter((f) => f.state === "inferred") ?? [];
   const unknown =
     inspection?.findings.filter((f) => f.state === "unknown") ?? [];
-  const examples = [
-    "Downloads 太乱了，我想整理一下。",
-    "AI 做的东西坏了，修了好几遍还是不行。",
-    "这个周五要交，老师的东西都在这里。",
+  const inspirations = [
+    "明天有门课要考，想速通复习",
+    "这一坨文件我都忘了是干嘛的了",
+    "AI 修了好几遍还是坏的",
   ];
+
+  function renderTurn(t: Turn) {
+    if (t.role === "user")
+      return (
+        <p className={s.userTurn} key={t.id}>
+          {t.text}
+        </p>
+      );
+    if (t.kind === "answer")
+      return (
+        <div className={s.answerTurn} key={t.id}>
+          <div className={s.formatted}>
+            <Markdown source={t.text} />
+          </div>
+          {t.link && (
+            <a
+              className={s.answerLink}
+              href={t.link.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t.link.label}
+              <Icon name="arrow" size={18} />
+            </a>
+          )}
+        </div>
+      );
+    if (t.kind === "note")
+      return (
+        <div className={s.noteTurn} key={t.id}>
+          <div className={s.formatted}>
+            <Markdown source={t.text} />
+          </div>
+          {t.retryInput && (
+            <button
+              className={s.secondary}
+              disabled={!!busy}
+              onClick={() => void submitText(t.retryInput!)}
+            >
+              重试这一步 <Icon name="arrow" size={16} />
+            </button>
+          )}
+        </div>
+      );
+    const move = t.move;
+    return (
+      <div className={s.moveCard} data-move={move.move} key={t.id}>
+        <div className={s.formatted}>
+          <Markdown source={move.response} />
+        </div>
+        {move.move === "ask_human" && move.humanQuestion && (
+          <p className={s.question}>{move.humanQuestion}</p>
+        )}
+        {move.move === "request_material" && move.materialRequest && (
+          <div className={s.moveActions}>
+            {stateRef.current.scope ? (
+              <span className={s.muted}>材料已就位，下面直接继续。</span>
+            ) : (
+              <>
+                <button
+                  className={s.primary}
+                  disabled={!!busy}
+                  onClick={() =>
+                    void pickMaterial(
+                      move.materialRequest!.kind === "folder"
+                        ? "folder"
+                        : "files",
+                    )
+                  }
+                >
+                  {move.materialRequest.suggestedLabel ??
+                    (move.materialRequest.kind === "folder"
+                      ? "选择文件夹"
+                      : "选择文件")}{" "}
+                  <Icon name={move.materialRequest.kind === "folder" ? "folder" : "plus"} size={17} />
+                </button>
+                {move.materialRequest.kind === "either" && (
+                  <button
+                    className={s.secondary}
+                    disabled={!!busy}
+                    onClick={() => void pickMaterial("folder")}
+                  >
+                    或选整个文件夹
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={s.app} data-next-theme={theme} lang="zh-CN">
@@ -339,7 +586,7 @@ export function NextApp() {
           aria-label="Prompter · 开始另一件事"
         >
           <span className={s.mark}>p</span>prompter{" "}
-          <span className={s.version}>NEXT · P0</span>
+          <span className={s.version}>NEXT · P0.5</span>
         </button>
         <nav aria-label="应用">
           <button
@@ -412,20 +659,23 @@ export function NextApp() {
       )}
 
       <main className={`${s.main} ${active ? s.active : ""}`}>
-        {!active ? (
+        {!active && turns.length === 0 ? (
           <section className={s.hero}>
             <div className={s.eyebrow}>把事情往前带一步</div>
-            <h1>你想把什么事情办成？</h1>
-            <p>你告诉我目标。剩下的，我们先把下一步做对。</p>
+            <h1>
+              直接告诉我你想要什么，
+              <br />
+              哪怕你还不知道该怎么做。
+            </h1>
+            <p>我来判断怎么开始，先走第一步；方向偏了，你随时纠正。</p>
           </section>
-        ) : directMode ? (
-          <section className={s.directGoal}>
-            <h1>{goal}</h1>
-          </section>
-        ) : (
+        ) : active ? (
           <section className={s.goal}>
             <div className={s.eyebrow}>正在处理的这件事</div>
             <h1>{goal}</h1>
+            <p className={s.goalHint}>
+              理解有偏差？直接打字纠正就行，比如「不是，我只是想知道……」。
+            </p>
             <button
               className={s.textButton}
               onClick={() => void reset()}
@@ -433,6 +683,12 @@ export function NextApp() {
             >
               开始另一件事
             </button>
+          </section>
+        ) : null}
+
+        {turns.length > 0 && (
+          <section className={s.transcript} aria-label="对话">
+            {turns.map(renderTurn)}
           </section>
         )}
 
@@ -477,44 +733,23 @@ export function NextApp() {
           </section>
         )}
 
-        {answer && (
-          <section className={s.answer} aria-label="直接回答">
-            <div className={s.formatted}>
-              <Markdown source={answer.text} />
-            </div>
-            {answer.link && (
-              <a
-                className={s.answerLink}
-                href={answer.link.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {answer.link.label}
-                <Icon name="arrow" size={18} />
-              </a>
-            )}
-            {answer.needsMaterial && scope && (
-              <button
-                className={s.primary}
-                onClick={() => void inspectChosen()}
-                disabled={!!busy}
-              >
-                查看已选材料 <Icon name="arrow" size={17} />
-              </button>
-            )}
-          </section>
-        )}
-
         {inspection && (
           <section aria-label="查看结果" className={s.results}>
             <div className={s.resultHeading}>
               <div className={s.eyebrow}>先看到了这些</div>
               <h2>
-                {observed.some((f) => f.kind === "duplicate")
-                  ? "有内容完全相同的文件，也有值得保留的线索。"
-                  : inspection.counts.read
-                    ? `读到了 ${inspection.counts.read} 份材料，先有这些依据。`
-                    : "先把读不到的部分说清楚。"}
+                {!inspection.counts.read && inspection.counts.unsupported ? (
+                  <>
+                    这批材料我暂时读不了正文（PDF / PPT /
+                    图片这类格式）。原文件保持只读未动；先给我一份文字版或可复制的文字，我马上继续。
+                  </>
+                ) : observed.some((f) => f.kind === "duplicate") ? (
+                  "有内容完全相同的文件，也有值得保留的线索。"
+                ) : inspection.counts.read ? (
+                  `读到了 ${inspection.counts.read} 份材料，先有这些依据。`
+                ) : (
+                  "先把读不到的部分说清楚。"
+                )}
               </h2>
               <p className={s.muted}>
                 本次可见 {inspection.counts.total} 项 · 已读{" "}
@@ -660,7 +895,14 @@ export function NextApp() {
                 {!inspection.proposals.length && (
                   <button
                     className={s.secondary}
-                    onClick={() => setArtifact(handoff(inspection, goal))}
+                    onClick={() => {
+                      setArtifact(handoff(inspection, goal));
+                      appendTurn({
+                        role: "prompter",
+                        kind: "answer",
+                        text: "交接清单已经备好在下方：里面是从材料里能核实的内容和明确的未完成项。这里没有运行、修改或提交任何东西。",
+                      });
+                    }}
                   >
                     整理成下一步清单
                   </button>
@@ -684,7 +926,7 @@ export function NextApp() {
                 </p>
                 <button
                   className={s.secondary}
-                  onClick={() => void inspectChosen()}
+                  onClick={() => void inspectButton()}
                   disabled={!!busy}
                 >
                   继续查看这批材料
@@ -696,8 +938,7 @@ export function NextApp() {
               <summary>用这些材料继续想下一步</summary>
               <p>
                 先查看上方正文摘录。勾选后，仅在你点击按钮时，将前 10
-                份已读材料的文件名和各前 2,000
-                字符，以及目标文字发给连接设置中的服务。封存材料和绝对路径不发送。
+                份已读材料的文件名和各前 2,000 字符，以及目标文字发给默认智能服务（或连接设置中手动指定的服务）。封存材料和绝对路径不发送。
               </p>
               <label className={s.checkLabel}>
                 <input
@@ -727,14 +968,6 @@ export function NextApp() {
               >
                 根据材料给出建议
               </button>
-              {!settings.enabled && (
-                <button
-                  className={s.textButton}
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  先连接已有的模型服务
-                </button>
-              )}
             </details>
             {suggestion && (
               <section className={s.suggestion}>
@@ -747,31 +980,41 @@ export function NextApp() {
                 </span>
               </section>
             )}
-            {artifact && (
-              <section className={s.artifact}>
-                <div className={s.row}>
-                  <h3>下一步清单</h3>
-                  <button
-                    className={s.textButton}
-                    onClick={() =>
-                      void run("复制清单", async () => {
-                        await navigator.clipboard.writeText(artifact);
-                        setNotice(
-                          "已复制清单，可以交给执行端；这件事仍未执行。",
-                        );
-                      })
-                    }
-                  >
-                    复制清单
-                  </button>
-                </div>
-                <pre>{artifact}</pre>
-                <p className={s.muted}>
-                  这是交接内容；没有运行、修改或提交你的任务。
-                </p>
-              </section>
-            )}
           </section>
+        )}
+
+        {artifact && (
+          <section className={s.artifact}>
+            <div className={s.row}>
+              <h3>下一步清单</h3>
+              <button
+                className={s.textButton}
+                onClick={() =>
+                  void run("复制清单", async () => {
+                    await navigator.clipboard.writeText(artifact);
+                    setNotice("已复制清单，可以交给执行端；这件事仍未执行。");
+                  })
+                }
+              >
+                复制清单
+              </button>
+            </div>
+            <pre>{artifact}</pre>
+            <p className={s.muted}>
+              这是交接内容；没有运行、修改或提交你的任务。
+            </p>
+          </section>
+        )}
+
+        {noProvider && (
+          <aside className={s.devBanner} role="note">
+            <strong>开发环境 · 没有可用的默认智能</strong>
+            <p>
+              普通用户不需要配置任何模型。开发者可以让 Prompter
+              自带智能：在仓库根目录放一份 .live-config.tmp.json（沿用现有评测配置格式），或设置环境变量
+              PROMPTER_NEXT_LLM_CONFIG 指向同样的 JSON，然后重启应用。
+            </p>
+          </aside>
         )}
 
         <div role="status" aria-live="polite">
@@ -787,11 +1030,7 @@ export function NextApp() {
 
         <form className={s.composer} onSubmit={submit}>
           <label className={s.srOnly} htmlFor="next-goal">
-            {active
-              ? directMode
-                ? "再问一句"
-                : "接着做这件事"
-              : "你想把什么事情办成？"}
+            {active ? "接着做这件事" : "你想把什么事情办成？"}
           </label>
           <textarea
             id="next-goal"
@@ -801,10 +1040,8 @@ export function NextApp() {
             maxLength={8000}
             placeholder={
               active
-                ? directMode
-                  ? "再问一句…"
-                  : "接着说，或补充新的线索…"
-                : "说说你想做成的事，也可以把材料放进来…"
+                ? "接着说；理解偏了就直接纠正我…"
+                : "说说你想做成的事，哪怕还不知道从哪开始…"
             }
             rows={active ? 2 : 3}
             disabled={!!busy}
@@ -824,7 +1061,7 @@ export function NextApp() {
               <button
                 type="button"
                 className={s.attach}
-                onClick={() => void select("files")}
+                onClick={() => void pickMaterial("files")}
                 disabled={!!busy}
               >
                 <Icon name="plus" size={18} />
@@ -833,7 +1070,7 @@ export function NextApp() {
               <button
                 type="button"
                 className={s.attach}
-                onClick={() => void select("folder")}
+                onClick={() => void pickMaterial("folder")}
                 disabled={!!busy}
               >
                 <Icon name="folder" size={18} />
@@ -850,14 +1087,15 @@ export function NextApp() {
             </button>
           </div>
         </form>
-        {!active && (
+        {!active && turns.length === 0 && (
           <>
             <p className={s.localNote}>
               <Icon name="shield" size={15} />
               先看材料，再谈下一步。动手之前，你能看见并决定。
             </p>
-            <section className={s.examples} aria-label="试着从这些事情开始">
-              {examples.map((example, i) => (
+            <section className={s.chips} aria-label="像这样开口就行">
+              <span>像这样开口就行：</span>
+              {inspirations.map((example) => (
                 <button
                   key={example}
                   onClick={() => {
@@ -865,28 +1103,22 @@ export function NextApp() {
                     inputRef.current?.focus();
                   }}
                 >
-                  <span>0{i + 1}</span>
                   {example}
-                  <Icon name="arrow" size={15} />
                 </button>
               ))}
+              <button
+                className={s.chipQuestion}
+                onClick={() => void submitText("FFmpeg 不就是转格式的吗？")}
+              >
+                或者只是问一句：FFmpeg 不就是转格式的吗？
+              </button>
             </section>
-            <button
-              className={s.simpleExample}
-              onClick={() => {
-                setDirectMode(true);
-                setGoal("DeepSeek 官网");
-                setAnswer(directAnswer("DeepSeek 官网"));
-              }}
-            >
-              也可以只是问一句：DeepSeek 官网 <Icon name="arrow" size={14} />
-            </button>
           </>
         )}
         <footer className={s.footer}>
           {desktop
             ? "材料先留在本机 · 仅在明确允许后发送摘录"
-            : "Prompter Next P0 · 本机入口可查看文件与文件夹"}
+            : "Prompter Next · 本机入口可查看文件与文件夹"}
         </footer>
       </main>
 
@@ -925,7 +1157,7 @@ export function NextApp() {
               <p>{preview.proposal.reason.sources[0]?.quote}</p>
               <p>{preview.output}</p>
               <p>
-                写入前再检查冲突，写入后对比原文与副本内容，结果和未完成项保存在本地收据中。P0
+                写入前再检查冲突，写入后对比原文与副本内容，结果和未完成项保存在本地收据中。P0.5
                 不支持原地改名或删除。
               </p>
             </details>
@@ -970,8 +1202,14 @@ export function NextApp() {
           </button>
         </div>
         <p>
-          本地查看和整理副本不需要模型。其他问题可使用你已有的服务；只用一次简短回答，不要求特定品牌或昂贵模型。
+          正常使用不需要任何配置：Prompter
+          自带默认智能。这里只是开发者覆盖默认连接的后备入口；本地查看和整理副本永远不需要模型。
         </p>
+        {noProvider && (
+          <p className={s.muted}>
+            当前这台机器没有可用的默认智能（见页面下方的开发环境说明）。
+          </p>
+        )}
         <label className={s.checkLabel}>
           <input
             type="checkbox"
@@ -980,7 +1218,7 @@ export function NextApp() {
               setSettings({ ...settings, enabled: e.target.checked })
             }
           />
-          使用我的模型连接回答问题
+          手动指定一个连接，覆盖默认智能
         </label>
         <label>
           服务类型
@@ -1030,7 +1268,7 @@ export function NextApp() {
           />
         </label>
         <p className={s.muted}>
-          启用后，你输入的目标会发送给该服务；文件正文仍需每次明确允许。设置（含
+          启用后，你的输入会发送给该服务；文件正文仍需每次明确允许。设置（含
           Key）只保存在这台电脑的应用浏览器存储中，未加密，不进入收据或日志。
         </p>
         <div className={s.dialogActions}>
@@ -1045,6 +1283,11 @@ export function NextApp() {
                 setNotice("无法保存到本机；设置仅在本次打开期间生效。");
                 setSettingsOpen(false);
               }
+              if (window.prompterNext)
+                void window.prompterNext
+                  .providerState(settings)
+                  .then((state) => setNoProvider(state.status === "none"))
+                  .catch(() => {});
             }}
           >
             保存

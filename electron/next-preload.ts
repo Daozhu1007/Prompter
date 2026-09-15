@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { NextBridge, ProviderSettings } from "../src/next/types";
+import type {
+  MoveContext,
+  NextBridge,
+  ProviderSettings,
+} from "../src/next/types";
 
 const bridge: NextBridge = {
   select: (kind) => ipcRenderer.invoke("next:select", kind),
@@ -16,5 +20,9 @@ const bridge: NextBridge = {
     shareMaterial?: boolean,
   ) =>
     ipcRenderer.invoke("next:answer", goal, settings, scopeId, shareMaterial),
+  firstMove: (context: MoveContext, settings: ProviderSettings) =>
+    ipcRenderer.invoke("next:first-move", context, settings),
+  providerState: (settings: ProviderSettings) =>
+    ipcRenderer.invoke("next:provider-state", settings),
 };
 contextBridge.exposeInMainWorld("prompterNext", bridge);

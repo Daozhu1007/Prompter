@@ -4,12 +4,17 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { LocalMaterials } from "../src/next/local";
-import { answer } from "../src/next/assistant";
-import type { ProviderSettings } from "../src/next/types";
+import { answer, decide, type DecideOptions } from "../src/next/assistant";
+import { providerState } from "../src/next/defaults";
+import {
+  sanitizeMoveContext,
+} from "../src/next/first-move";
+import type { MoveContext, ProviderSettings } from "../src/next/types";
 
 // Independent entry: no legacy harness IPC or AUQ runtime is loaded.
 const ROOT = path.resolve(__dirname, "../..");
 const HOST = "127.0.0.1";
+const DECIDE_OPTIONS: DecideOptions = { root: ROOT };
 app.setName("Prompter Next P0");
 const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
   ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
@@ -85,8 +90,19 @@ function register(): void {
       if (typeof goal !== "string" || goal.length > 8000)
         throw new Error("目标文字过长。");
       if (id && share !== true) throw new Error("请先确认本次要发送的摘录。");
-      return answer(goal, settings, id ? local.inspection(id) : undefined);
+      return answer(goal, settings, id ? local.inspection(id) : undefined, DECIDE_OPTIONS);
     },
+  );
+  // The decision layer sees a bounded context — never paths, never excerpts.
+  handle(
+    "next:first-move",
+    (rawContext: MoveContext, settings: ProviderSettings) => {
+      const context = sanitizeMoveContext(rawContext);
+      return decide(context, settings, DECIDE_OPTIONS);
+    },
+  );
+  handle("next:provider-state", (settings: ProviderSettings) =>
+    providerState(settings, DECIDE_OPTIONS),
   );
 }
 async function ready(url: string): Promise<void> {
@@ -174,7 +190,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next P0",
+        title: "Prompter Next P0.5",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),
