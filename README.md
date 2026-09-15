@@ -1,5 +1,26 @@
 # Prompter
 
+## Prompter Next P0
+
+**你告诉我想把什么事情办成。剩下的，我们先把下一步做对。**
+
+独立的本机产品入口：目标输入、材料只读查看、证据与未知、确认后的整理副本、核验收据。
+
+```powershell
+npm install
+npm run build
+npm run next:desktop
+```
+
+[十分钟试用](docs/next/P0-OWNER-TEST.md) · [产品约定](docs/next/P0-PRODUCT-CONTRACT.md) · [实现与能力边界](docs/next/P0-IMPLEMENTATION-REPORT.md)
+
+内部名称为 **Prompter Next P0**；没有 v0.18 或新的公开发行。
+下面保留 legacy 产品的原始说明，`npm run desktop` 仍打开旧版。
+
+---
+
+## Legacy Prompter
+
 Prompter turns a vague natural-language idea into a structured, **Agent-ready task
 artifact** through low-friction, choice-first AI clarification. The product ends at
 the artifact — you hand it to Claude Code, Codex, Gemini CLI or any other agent

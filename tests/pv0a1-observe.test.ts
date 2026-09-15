@@ -54,6 +54,7 @@ describe("PV-0A.1 §6 observability check", () => {
     let content = "";
     let reasoning = "";
     let finish: string | null = null;
+    if (!r.body) throw new Error("Expected a streaming response body");
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let buf = "";

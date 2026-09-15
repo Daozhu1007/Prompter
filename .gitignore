@@ -28,3 +28,5 @@ dist-electron/
 # the durable record is the RF-3 report in docs/refounding/, anonymized.
 .rf3-local/
 
+# Prompter Next local verification runs (generated fixtures, app data, traces)
+.p0-local/

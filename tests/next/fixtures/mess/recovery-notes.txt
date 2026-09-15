@@ -1,0 +1,2 @@
+Synthetic fixture. No real credential is stored here.
+The sensitive filename must prevent content inspection.

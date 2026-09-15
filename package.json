@@ -12,7 +12,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "build:electron": "tsc -p tsconfig.electron.json",
-    "desktop": "npm run build:electron && electron ."
+    "desktop": "npm run build:electron && electron .",
+    "next:desktop": "npm run build:electron && electron dist-electron/electron/next-main.js",
+    "test:next": "vitest run tests/next",
+    "test:next:desktop": "npm run build:electron && node tests/next/desktop-smoke.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.0",
@@ -25,6 +28,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.2",
     "@types/node": "^24.0.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

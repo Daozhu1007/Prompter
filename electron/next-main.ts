@@ -1,0 +1,219 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
+import net from "node:net";
+import fs from "node:fs";
+import path from "node:path";
+import { LocalMaterials } from "../src/next/local";
+import { answer } from "../src/next/assistant";
+import type { ProviderSettings } from "../src/next/types";
+
+// Independent entry: no legacy harness IPC or AUQ runtime is loaded.
+const ROOT = path.resolve(__dirname, "../..");
+const HOST = "127.0.0.1";
+app.setName("Prompter Next P0");
+const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
+  ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
+  : path.join(app.getPath("appData"), "Prompter Next P0");
+fs.mkdirSync(dataPath, { recursive: true });
+app.setPath("userData", dataPath);
+const local = new LocalMaterials(
+  path.join(app.getPath("userData"), "receipts"),
+);
+let server: ChildProcess | undefined;
+let window: BrowserWindow | undefined;
+let closing = false;
+let origin = "";
+
+async function port(): Promise<number> {
+  for (let p = 4617; p < 4650; p++) {
+    const free = await new Promise<boolean>((resolve) => {
+      const s = net.createServer();
+      s.once("error", () => resolve(false));
+      s.listen(p, HOST, () => s.close(() => resolve(true)));
+    });
+    if (free) return p;
+  }
+  throw new Error("本地端口暂时不可用。");
+}
+function register(): void {
+  const handle = (name: string, fn: (...args: never[]) => unknown) =>
+    ipcMain.handle(name, (event, ...args) => {
+      if (
+        !window ||
+        event.sender !== window.webContents ||
+        event.senderFrame !== window.webContents.mainFrame ||
+        event.senderFrame.url !== `${origin}/next`
+      )
+        throw new Error("无效的本地权限请求。");
+      return fn(...(args as never[]));
+    });
+  handle("next:select", async (kind: string) => {
+    if (kind !== "folder" && kind !== "files")
+      throw new Error("请选择文件或文件夹。");
+    const result = await dialog.showOpenDialog(window!, {
+      title: "选择这件事需要的材料 · 只读查看",
+      properties:
+        kind === "folder" ? ["openDirectory"] : ["openFile", "multiSelections"],
+    });
+    return result.canceled ? null : local.select(result.filePaths);
+  });
+  handle("next:revoke", (id: string) => local.revoke(id));
+  handle("next:inspect", (id: string, goal: string) => {
+    if (typeof goal !== "string" || goal.length > 8000)
+      throw new Error("目标文字过长，请缩短后重试。");
+    return local.inspect(id, goal);
+  });
+  handle("next:preview", (id: string, proposal: string) =>
+    local.preview(id, proposal),
+  );
+  handle("next:execute", (id: string, confirmed: boolean) =>
+    local.execute(id, confirmed),
+  );
+  handle("next:receipts", () => local.receipts());
+  handle("next:open-receipt", async (id: string) => {
+    const error = await shell.openPath(await local.receiptFolder(id));
+    if (error) throw new Error("系统未能打开收据文件夹。");
+  });
+  handle(
+    "next:answer",
+    (
+      goal: string,
+      settings: ProviderSettings,
+      id?: string,
+      share?: boolean,
+    ) => {
+      if (typeof goal !== "string" || goal.length > 8000)
+        throw new Error("目标文字过长。");
+      if (id && share !== true) throw new Error("请先确认本次要发送的摘录。");
+      return answer(goal, settings, id ? local.inspection(id) : undefined);
+    },
+  );
+}
+async function ready(url: string): Promise<void> {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (r.ok) return;
+    } catch {
+      /* server booting */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error("本地页面启动超时。请关闭其他开发实例后重试。");
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => {
+    window?.restore();
+    window?.focus();
+  });
+  void app
+    .whenReady()
+    .then(async () => {
+      const p = await port();
+      origin = `http://${HOST}:${p}`;
+      // Same practical local Next runtime as legacy, independent page and bridge.
+      const production = fs.existsSync(path.join(ROOT, ".next", "BUILD_ID"));
+      server = spawn(
+        process.platform === "win32" ? "node.exe" : "node",
+        [
+          path.join(ROOT, "node_modules/next/dist/bin/next"),
+          production ? "start" : "dev",
+          "--hostname",
+          HOST,
+          "--port",
+          String(p),
+        ],
+        { cwd: ROOT, windowsHide: true, stdio: "ignore" },
+      );
+      server.on("error", () => {
+        dialog.showErrorBox(
+          "Prompter Next P0",
+          "无法启动本地服务，请确认 Node.js 可用。",
+        );
+        app.quit();
+      });
+      server.on("exit", () => {
+        if (!closing) {
+          dialog.showErrorBox(
+            "Prompter Next P0",
+            "本地服务已停止，请重新启动。",
+          );
+          app.quit();
+        }
+      });
+      await ready(`${origin}/next`);
+      register();
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          {
+            label: "编辑",
+            submenu: [
+              { role: "undo" },
+              { role: "redo" },
+              { role: "cut" },
+              { role: "copy" },
+              { role: "paste" },
+              { role: "selectAll" },
+            ],
+          },
+          {
+            label: "显示",
+            submenu: [
+              { role: "resetZoom" },
+              { role: "zoomIn" },
+              { role: "zoomOut" },
+              { role: "toggleDevTools" },
+            ],
+          },
+        ]),
+      );
+      window = new BrowserWindow({
+        width: 1160,
+        height: 850,
+        minWidth: 600,
+        minHeight: 620,
+        title: "Prompter Next P0",
+        backgroundColor: "#f7f6f2",
+        webPreferences: {
+          preload: path.join(__dirname, "next-preload.js"),
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          webSecurity: true,
+        },
+      });
+      window.webContents.setWindowOpenHandler(({ url }) => {
+        // Renderer links can open only the offline direct-answer allowlist.
+        if (url === "https://www.deepseek.com/") void shell.openExternal(url);
+        return { action: "deny" };
+      });
+      window.webContents.on("will-navigate", (event, url) => {
+        if (url !== `${origin}/next`) event.preventDefault();
+      });
+      window.webContents.session.setPermissionRequestHandler(
+        (_web, _permission, callback) => callback(false),
+      );
+      await window.loadURL(`${origin}/next`);
+    })
+    .catch(() => {
+      dialog.showErrorBox(
+        "Prompter Next P0",
+        "启动没有完成。请确认依赖已安装，并运行 npm run build 后重试。",
+      );
+      app.quit();
+    });
+  app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", () => {
+    closing = true;
+    if (server?.pid && process.platform === "win32")
+      execFile(
+        "taskkill",
+        ["/pid", String(server.pid), "/T", "/F"],
+        { windowsHide: true },
+        () => {},
+      );
+    else server?.kill();
+  });
+}
