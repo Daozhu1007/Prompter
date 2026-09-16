@@ -2,7 +2,7 @@
 
 Phase: GS-0 (Prompter Next, after ED-1)
 Baseline SHA: `bb4c995229fca0844cb907ee6cf762d9d29d4ebe` (post-ED-1)
-Implementation SHA: recorded in the bookkeeping commit that follows this report.
+Implementation SHA: recorded as implementation commit: `bda71ed66e7257cb763eb6d0665858ec073ad444`.
 Verdict: **engineering evidence complete; §28 A/B/C/D verdict NOT CLAIMED — it is defined over real Owner tests (§27), which only the Owner can perform.** No counter-evidence against GS-0-A was found at any level available to this implementation; known judgment weaknesses are recorded below.
 
 No API keys are contained in this report.
