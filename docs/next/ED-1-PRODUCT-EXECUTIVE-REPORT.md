@@ -55,8 +55,9 @@ Not A-forced honesty check against the alternatives:
   the one proven by the real ED-0 run (spawn shape, scoped read-only
   OpenCode config, `{env:…}` key placeholder, Windows workarounds).
 
-**Implementation SHA:** recorded in the bookkeeping commit that follows this
-report (convention of P0.5/P0.6/ED-0).
+**Implementation SHA:** `d22fdb5`
+(`next ED-1: PRODUCT EXECUTIVE LOOP — verdict ED-1-A (product loop holds)`;
+bookkeeping convention of P0.5/P0.6/ED-0).
 
 ---
 
