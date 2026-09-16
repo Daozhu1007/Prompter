@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { decide } from "../../src/next/assistant";
-import { PROBE_TOOLS, type DecisionResult, type FirstMoveKind } from "../../src/next/types";
+import { PROBE_TOOLS, type DecisionResult, type FirstMoveKind, type ProviderSettings } from "../../src/next/types";
 
 export type BankCase = {
   category: string;
@@ -156,10 +156,16 @@ export type BankRecord = {
   violations: string[];
 };
 
+/**
+ * P0.6.1 §15: the harness passes the connection EXPLICITLY. Live evals load
+ * their own config file and hand it in here; the product runtime itself never
+ * discovers a config, so `null` always means the no-provider state.
+ */
 export async function runBank(
   cases: BankCase[],
   label: string,
   root: string,
+  explicit: ProviderSettings | null,
 ): Promise<BankRecord[]> {
   const records: BankRecord[] = [];
   for (const bankCase of cases) {
@@ -170,8 +176,7 @@ export async function runBank(
         hasMaterial: false,
         hasInspection: false,
       },
-      null,
-      { root },
+      explicit,
     );
     const { violations, move } = judgeBankCase(bankCase, result);
     records.push({

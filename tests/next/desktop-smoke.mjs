@@ -6,11 +6,16 @@ import { createHash } from "node:crypto";
 import { docx, pptx, scannedPdf, textPdf } from "./fixtures/doc-fixtures.mjs";
 
 // Real Electron, preload, filesystem and renderer. The native picker is
-// substituted with synthetic selections; the First-Move brain is the
-// deterministic stand-in (`provider: "mock"` via PROMPTER_NEXT_LLM_CONFIG),
-// so the whole product loop runs offline. PROMPTER_SMOKE_REAL=1 adds one
-// extra launch against the REAL default-intelligence provider (quiz →
-// material → document eyes, plus a real machine probe; two model calls).
+// substituted with synthetic selections. P0.6.1: the product runtime has NO
+// default intelligence and NO hidden config discovery — the only model source
+// is the in-app Connection Settings, so this harness seeds its mock brain
+// through exactly that channel (the app's own connection storage), and the
+// clean launch proves that even a repo `.live-config.tmp.json` +
+// PROMPTER_NEXT_LLM_CONFIG present on the machine are ignored.
+// PROMPTER_SMOKE_REAL=1 adds one extra launch in the Owner's style: the
+// harness explicitly loads the eval config (key never printed), seeds an
+// in-app connection for `glm-5.3-flash`, verifies resolved runtime state,
+// makes two real model calls, then 清除连接 and verifies model calls stop.
 const root = process.cwd();
 const runRoot = path.join(root, ".p0-local", `desktop-${Date.now()}`);
 const data = path.join(runRoot, "app-data");
@@ -89,6 +94,41 @@ await fs.writeFile(
     apiKey: "mock-local-only",
   }),
 );
+// P0.6.1: the mock brain is injected through the PRODUCT's own config
+// channel — the in-app connection storage — never through a hidden env/file
+// discovery path (which no longer exists). Same key as the app writes.
+const CONNECTION_KEY = "prompter-next.p0.connection";
+const mockSettings = {
+  enabled: true,
+  provider: "mock",
+  model: "mock-brain",
+  apiKey: "mock-local-only",
+  baseURL: "",
+};
+const seedConnection = async (page, settings) => {
+  // Wait for the app to finish its first navigation, then re-navigate with
+  // the init script so the seeded connection is read at mount time.
+  await page.waitForSelector("textarea", { timeout: 120_000 });
+  await page.addInitScript(
+    ([key, value]) => {
+      window.localStorage.setItem(key, value);
+    },
+    [CONNECTION_KEY, JSON.stringify(settings)],
+  );
+  await page.goto(page.url(), { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("textarea", { timeout: 120_000 });
+};
+// textContent keeps closed <details> content visible to assertions and is
+// immune to the open/close toggle a click would cause.
+const dialogText = (page) =>
+  page.locator("dialog").last().evaluate((el) => el.textContent ?? "");
+const openDevInfo = (page) =>
+  page
+    .locator("dialog details")
+    .last()
+    .evaluate((el) => {
+      el.open = true;
+    });
 const failures = [];
 let app;
 let browser;
@@ -105,15 +145,26 @@ const baseEnv = () => {
 const quiz = "我明天有个傻逼quiz，我想速通复习。";
 
 // ---------------------------------------------------------------------------
-// Launch A: a development checkout with NO default intelligence must show an
-// honest developer bootstrap state — never a consumer config wall (§34).
+// Launch A: clean state — the app was never configured inside its own
+// Connection Settings. Even with the repo's gitignored live-eval config and
+// PROMPTER_NEXT_LLM_CONFIG pointing at it (both present on this machine),
+// the product must stay unconnected: honest no-model state, no model call
+// (P0.6.1 §13A, §14).
 // ---------------------------------------------------------------------------
+const legacyDevFile = path.join(root, ".live-config.tmp.json");
+const legacyDevFilePresent = await fs
+  .stat(legacyDevFile)
+  .then(() => true, () => false);
 app = await electron.launch({
   args: [path.join(root, "dist-electron/electron/next-main.js")],
   cwd: root,
   env: {
     ...baseEnv(),
-    PROMPTER_NEXT_DISABLE_DEFAULT_LLM: "1",
+    // Deliberately NOT deleted here: if any legacy discovery survived, this
+    // launch would silently connect and the assertions below would fail.
+    ...(legacyDevFilePresent
+      ? { PROMPTER_NEXT_LLM_CONFIG: legacyDevFile }
+      : {}),
     PROMPTER_NEXT_DATA_DIR: path.join(runRoot, "app-data-a"),
   },
   timeout: 120_000,
@@ -122,25 +173,33 @@ try {
   const page = await app.firstWindow({ timeout: 120_000 });
   page.on("pageerror", (e) => failures.push(`A: ${e.message}`));
   await page.waitForLoadState("domcontentloaded");
-  await expect(page.getByRole("note")).toContainText(
-    "没有可用的默认智能",
-  );
+  // The no-model state is honest about connection, not a dev bootstrap note.
+  await expect(page.getByRole("note")).toContainText("当前未连接 AI 服务");
+  await expect(page.getByRole("note")).toContainText("本地查看和安全检查仍可使用");
   await page
     .getByLabel("你想把什么事情办成？", { exact: true })
     .fill("随便一个模糊的目标");
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  await expect(page.getByLabel("对话")).toContainText(
-    "还没有可用的默认智能",
-  );
+  await expect(page.getByLabel("对话")).toContainText("未连接 AI 服务");
   assert.equal(
     await page.getByText("正在处理的这件事", { exact: true }).count(),
     0,
   );
+  // Dev info: no explicit connection, and the legacy files are named as
+  // ignored rather than consumed.
+  await page.getByRole("button", { name: "连接设置", exact: true }).click();
+  const devInfoText = await dialogText(page);
+  assert.match(devInfoText, /当前未连接 AI 服务：没有任何显式配置/);
+  assert.match(devInfoText, /不会调用模型/);
+  assert.match(devInfoText, /不会被使用/);
+  await page
+    .getByRole("button", { name: "关闭连接设置", exact: true })
+    .click();
   await page
     .locator("[data-next-theme]")
     .evaluate((el) => el.setAttribute("data-next-theme", "light"));
   await page.screenshot({
-    path: path.join(shots, "08-dev-bootstrap.png"),
+    path: path.join(shots, "08-no-connection.png"),
     fullPage: true,
     animations: "disabled",
   });
@@ -149,7 +208,8 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// Launch B: mock-brain full product loop.
+// Launch B: mock brain, seeded through the in-app connection channel; full
+// product loop, then the settings form (save + validation) and 清除连接.
 // ---------------------------------------------------------------------------
 app = await electron.launch({
   args: [path.join(root, "dist-electron/electron/next-main.js")],
@@ -157,7 +217,6 @@ app = await electron.launch({
   env: {
     ...baseEnv(),
     PROMPTER_NEXT_DATA_DIR: data,
-    PROMPTER_NEXT_LLM_CONFIG: mockConfig,
   },
   timeout: 120_000,
 });
@@ -165,7 +224,8 @@ try {
   const page = await app.firstWindow({ timeout: 120_000 });
   page.on("pageerror", (e) => failures.push(`B: ${e.message}`));
   await page.waitForLoadState("domcontentloaded");
-  // The dev banner must NOT appear when default intelligence resolves.
+  await seedConnection(page, mockSettings);
+  // The dev banner must NOT appear when an explicit connection is in place.
   assert.equal(await page.getByRole("note").count(), 0);
   await expect(
     page.getByRole("heading", { name: /直接告诉我你想要什么/ }),
@@ -398,16 +458,18 @@ try {
     1,
   );
 
-  // §26/§27: dev-only intelligence status shows the RESOLVED runtime config
-  // (provider/model/source/endpoint) without ever exposing the key.
+  // §26/§27 + P0.6.1 §12: dev-only intelligence status shows the RESOLVED
+  // runtime config (provider/model/source/endpoint) without ever exposing
+  // the key; the source is always the explicit in-app connection.
   await page
     .getByRole("button", { name: "连接设置", exact: true })
     .click();
-  await page.getByText("开发信息 · 当前默认智能").click();
-  const devInfo = await page.locator("dialog").last().innerText();
+  const devInfo = await dialogText(page);
   assert.match(devInfo, /mock-brain/);
   assert.match(devInfo, /开发演示/);
+  assert.match(devInfo, /应用内显式连接/);
   assert.match(devInfo, /不经过任何模型/);
+  await openDevInfo(page);
   await page.screenshot({
     path: path.join(shots, "14-dev-info.png"),
     fullPage: true,
@@ -447,6 +509,80 @@ try {
   );
   await page.screenshot({
     path: path.join(shots, "07-direct.png"),
+    fullPage: true,
+  });
+
+  // -----------------------------------------------------------------------
+  // P0.6.1 §5/§13B: the Connection Settings form is the authority. An
+  // incomplete explicit connection fails loudly; a complete one is applied
+  // immediately (resolved state visible in dev info); 清除连接 then removes
+  // everything and model-dependent requests stop with no fallback (§13D).
+  // -----------------------------------------------------------------------
+  await page
+    .getByRole("button", { name: "连接设置", exact: true })
+    .click();
+  await page.getByLabel("模型名称").fill("");
+  await page.getByRole("button", { name: "保存并启用", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("还没有填写");
+  // Complete the form like the Owner would (pilot prefill available too).
+  await page
+    .getByLabel("服务类型")
+    .selectOption("openai-compatible");
+  await page
+    .getByLabel("服务地址")
+    .fill("http://127.0.0.1:9/v1");
+  await page.getByLabel("模型名称").fill("form-test-model");
+  await page.getByLabel("API Key").fill("form-dummy-key");
+  await page.getByRole("button", { name: "保存并启用", exact: true }).click();
+  // Saved connection becomes the resolved intelligence immediately.
+  assert.equal(await page.getByRole("note").count(), 0);
+  assert.equal(
+    await page.evaluate((key) => localStorage.getItem(key), CONNECTION_KEY),
+    JSON.stringify({
+      enabled: true,
+      provider: "openai-compatible",
+      model: "form-test-model",
+      apiKey: "form-dummy-key",
+      baseURL: "http://127.0.0.1:9/v1",
+    }),
+  );
+  await page.getByRole("button", { name: "连接设置", exact: true }).click();
+  const savedInfo = await dialogText(page);
+  assert.match(savedInfo, /form-test-model/);
+  assert.match(savedInfo, /应用内显式连接/);
+  await page
+    .getByRole("button", { name: "关闭连接设置", exact: true })
+    .click();
+
+  // 清除连接: model configuration is removed everywhere.
+  await page
+    .getByRole("button", { name: "连接设置", exact: true })
+    .click();
+  await page.getByRole("button", { name: "清除连接", exact: true }).click();
+  await expect(page.getByRole("note")).toContainText("当前未连接 AI 服务");
+  assert.equal(
+    await page.evaluate((key) => localStorage.getItem(key), CONNECTION_KEY),
+    null,
+  );
+  // A model-dependent request now gets the honest no-connection note; local
+  // deterministic questions still answer (direct allowlist, no model).
+  await page
+    .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+    .click();
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill("帮我想一个只有模型才能回答的问题");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(page.getByLabel("对话")).toContainText("未连接 AI 服务");
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill("DeepSeek 官网");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "打开 deepseek.com" }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: path.join(shots, "17-cleared-connection.png"),
     fullPage: true,
   });
 
@@ -526,10 +662,11 @@ try {
   const result = {
     testedAt: new Date().toISOString(),
     decideMs,
-    brain: "mock (deterministic stand-in via PROMPTER_NEXT_LLM_CONFIG)",
+    brain: "mock (seeded through the in-app connection storage by this harness)",
+    legacyDevFilePresent,
     scenarios: [
-      "A: no default intelligence → developer bootstrap state, goal preserved",
-      "§30 quiz sentence → request_material first move with contextual picker",
+      "A: never-configured app → 当前未连接 AI 服务, legacy dev-file + env config ignored, no model call",
+      "B: mock connection seeded in-app → full loop (quiz → material → docs → probes)",
       "§12 material chosen → auto read-only inspection",
       "§32 correction updates the goal; picker card does not insist",
       "trust loop: preview → cancel → confirm → verified shadow copy + receipt",
@@ -537,8 +674,10 @@ try {
       "P0.6 quiz + real PDF/PPTX/DOCX → 3 read, provenance 第N页/SlideN, scanned stays unread",
       "P0.6 FFmpeg/git questions → real read-only probes with honest PATH bounds",
       "P0.6 forged probes (curl/shell-chain/flags/empty) rejected at IPC",
-      "P0.6 dev info shows resolved provider/model/source, no key",
+      "P0.6 dev info shows resolved provider/model/source=应用内显式连接, no key",
       "§33 direct questions stay lightweight (offline + brain answer)",
+      "P0.6.1 settings form: incomplete save fails loudly, complete save applies immediately",
+      "P0.6.1 清除连接 → storage empty, banner shown, model requests stop, direct answers still work",
       "forged scope denied / consent enforced / subframe denied",
       "375/768/1024/1440px no horizontal overflow",
     ],
@@ -556,117 +695,130 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// Optional launch C: the REAL brain on the Owner's sentence (one model call).
+// Optional launch C (PROMPTER_SMOKE_REAL=1): the Owner's style, end to end.
+// The harness EXPLICITLY loads the eval config (PROMPTER_SMOKE_REAL_CONFIG
+// path, else the repo's gitignored .live-config.tmp.json) — the product
+// runtime never reads it. The connection is then entered through the
+// product's own channel with the pinned Owner-test model glm-5.3-flash
+// (P0.6.1 §6/§13B/C). Two real model calls max; the key is never printed.
 // ---------------------------------------------------------------------------
 if (process.env.PROMPTER_SMOKE_REAL === "1") {
+  const realConfigPath =
+    process.env.PROMPTER_SMOKE_REAL_CONFIG?.trim() ||
+    path.join(root, ".live-config.tmp.json");
+  const raw = JSON.parse(await fs.readFile(realConfigPath, "utf8"));
+  if (!raw.apiKey) throw new Error("real smoke needs an eval config with a key");
+  // P0.6.1 §6: the Owner test model is pinned here — never glm-5.3, never a
+  // silent substitute. Only the (secret) key is reused from the eval config.
+  const ownerSettings = {
+    enabled: true,
+    provider: "openai-compatible",
+    baseURL: "https://open.bigmodel.cn/api/coding/paas/v4",
+    model: "glm-5.3-flash",
+    apiKey: raw.apiKey,
+  };
+  const transcriptTurns = async () =>
+    page.getByLabel("对话").locator(":scope > *").count();
+  const assertNoFailureCopy = async () => {
+    const text = await page.getByLabel("对话").innerText();
+    assert.doesNotMatch(text, /没有完成|未连接 AI 服务|没有连接 AI 服务/);
+  };
   app = await electron.launch({
     args: [path.join(root, "dist-electron/electron/next-main.js")],
     cwd: root,
     env: { ...baseEnv(), PROMPTER_NEXT_DATA_DIR: path.join(runRoot, "app-data-real") },
     timeout: 120_000,
   });
+  let page;
   try {
-    const page = await app.firstWindow({ timeout: 120_000 });
+    page = await app.firstWindow({ timeout: 120_000 });
     page.on("pageerror", (e) => failures.push(`C: ${e.message}`));
     await page.waitForLoadState("domcontentloaded");
+    await seedConnection(page, ownerSettings);
     assert.equal(await page.getByRole("note").count(), 0);
-    // Real brain on the Owner's sentence: the move kind only is asserted.
+
+    // §13B: inspect resolved runtime config — model must be exactly
+    // glm-5.3-flash from the explicit in-app source, never the eval file's
+    // own model, and never relying on model self-identification.
+    await page.getByRole("button", { name: "连接设置", exact: true }).click();
+    const realDevInfo = await dialogText(page);
+    assert.match(realDevInfo, /Model：glm-5\.3-flash/);
+    assert.match(realDevInfo, /应用内显式连接/);
+    assert.match(realDevInfo, /open\.bigmodel\.cn\/api\/coding\/paas\/v4/);
+    await openDevInfo(page);
+    await page.screenshot({
+      path: path.join(shots, "18-real-explicit-connection.png"),
+      fullPage: true,
+    });
+    await page
+      .getByRole("button", { name: "关闭连接设置", exact: true })
+      .click();
+
+    // §13B: a plain model question gets a real answer turn.
+    await page
+      .getByLabel("你想把什么事情办成？", { exact: true })
+      .fill("你好，你现在是什么模型？");
+    await page.getByRole("button", { name: "开始处理", exact: true }).click();
+    await expect
+      .poll(transcriptTurns, { timeout: 90_000 })
+      .toBeGreaterThanOrEqual(2);
+    await assertNoFailureCopy();
+
+    // §13C: the real First Move on the Owner's sentence — some reasonable
+    // prompter turn, no failure, no fallback copy.
+    await page
+      .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+      .click();
     await page
       .getByLabel("你想把什么事情办成？", { exact: true })
       .fill(quiz);
     await page.getByRole("button", { name: "开始处理", exact: true }).click();
-    await expect(
-      page.locator('[data-move="request_material"]'),
-    ).toBeVisible({ timeout: 60_000 });
-    const card = await page
-      .locator('[data-move="request_material"]')
-      .innerText();
+    // 开始另一件事 reset the transcript: user turn + prompter reply = 2.
+    await expect
+      .poll(transcriptTurns, { timeout: 90_000 })
+      .toBeGreaterThanOrEqual(2);
+    await assertNoFailureCopy();
     await page.screenshot({
       path: path.join(shots, "10-real-quiz.png"),
       fullPage: true,
     });
-    console.log(
-      JSON.stringify({ real: true, quizResponse: card.slice(0, 400) }, null, 2),
+
+    // §13D: 清除连接 with a real connection in place → model calls stop.
+    await page.getByRole("button", { name: "连接设置", exact: true }).click();
+    await page.getByRole("button", { name: "清除连接", exact: true }).click();
+    await expect(page.getByRole("note")).toContainText("当前未连接 AI 服务");
+    assert.equal(
+      await page.evaluate((key) => localStorage.getItem(key), CONNECTION_KEY),
+      null,
     );
-    // W9: hand over the real course folder — local extraction runs without
-    // any further model call and grounded evidence must appear.
-    await app.evaluate(({ dialog }, paths) => {
-      dialog.showOpenDialog = async () => ({
-        canceled: false,
-        filePaths: paths,
-      });
-    }, [course]);
     await page
-      .locator('[data-move="request_material"] button')
-      .first()
+      .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
       .click();
-    await expect(page.getByLabel("查看结果", { exact: true })).toBeVisible();
-    const results = page.getByLabel("查看结果", { exact: true });
-    await expect(results.getByText(/已读\s*3/)).toBeVisible();
-    await expect(results.getByText(/格式暂不支持\s*1/)).toBeVisible();
-    await expect(results.getByText(/第 1 页/).first()).toBeVisible();
-    await expect(results.getByText(/Slide \d/).first()).toBeVisible();
+    await page
+      .getByLabel("你想把什么事情办成？", { exact: true })
+      .fill("你好，你现在是什么模型？");
+    await page.getByRole("button", { name: "开始处理", exact: true }).click();
+    await expect(page.getByLabel("对话")).toContainText("未连接 AI 服务", {
+      timeout: 30_000,
+    });
     await page.screenshot({
-      path: path.join(shots, "15-real-quiz-docs.png"),
+      path: path.join(shots, "19-real-cleared.png"),
       fullPage: true,
     });
-    // W4 with the real brain: the machine probe must be chosen and run.
-    // Model choice varies run to run; on a non-probe move, log the response
-    // verbatim and retry the same sentence once (fresh session). No prompt
-    // tuning — this records what the model actually did.
-    let probeAttempt = 0;
-    let probeText = "";
-    while (probeAttempt < 2) {
-      probeAttempt++;
-      await page
-        .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
-        .click();
-      await expect(
-        page.getByRole("heading", { name: /直接告诉我你想要什么/ }),
-      ).toBeVisible();
-      await page
-        .getByLabel("你想把什么事情办成？", { exact: true })
-        .fill("我电脑装了FFmpeg没有");
-      await page.getByRole("button", { name: "开始处理", exact: true }).click();
-      try {
-        // inspect_system renders as a note + probe card (like
-        // inspect_material), never a data-move card.
-        await expect(page.locator("[data-probe]")).toBeVisible({
-          timeout: 60_000,
-        });
-      } catch {
-        const transcript = (await page.getByLabel("对话").innerText()) ?? "";
-        console.log(
-          JSON.stringify(
-            {
-              real: true,
-              probeAttempt,
-              note: "model did not choose inspect_system; transcript:",
-              transcript: transcript.slice(-700),
-            },
-            null,
-            2,
-          ),
-        );
-        if (probeAttempt === 2) throw new Error("real brain never chose inspect_system");
-        continue;
-      }
-      await expect(page.locator("[data-probe]")).toBeVisible({
-        timeout: 30_000,
-      });
-      probeText = await page.locator("[data-probe]").innerText();
-      break;
-    }
-    assert.match(probeText, /ffmpeg/);
-    assert.match(probeText, /找到|没有在当前 PATH 中找到/);
-    await page.screenshot({
-      path: path.join(shots, "16-real-probe.png"),
-      fullPage: true,
-    });
-    console.log(
-      JSON.stringify({ real: true, probeCard: probeText.slice(0, 400) }, null, 2),
-    );
     assert.deepEqual(failures, []);
+    console.log(
+      JSON.stringify(
+        {
+          real: true,
+          model: ownerSettings.model,
+          source: "in-app explicit connection",
+          cleared: true,
+          configOrigin: realConfigPath.replace(/^.*[\/]/, ""),
+        },
+        null,
+        2,
+      ),
+    );
   } finally {
     await app?.close();
   }

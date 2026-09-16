@@ -12,24 +12,23 @@ import {
 } from "../../src/next/first-move";
 import {
   providerState,
-  resolveDefaultIntelligence,
-} from "../../src/next/defaults";
+  resolveConnection,
+} from "../../src/next/connection";
 import { decide } from "../../src/next/assistant";
-import type { MoveContext } from "../../src/next/types";
+import type { MoveContext, ProviderSettings } from "../../src/next/types";
 
 vi.mock("ai", () => ({
   generateText: vi.fn(),
 }));
 import { generateText } from "ai";
 
-const validConfig = {
+const validConfig: ProviderSettings = {
   enabled: true,
-  provider: "openai-compatible" as const,
+  provider: "openai-compatible",
   model: "test-model",
   apiKey: "synthetic-key",
   baseURL: "https://example.test/v1",
 };
-const NO_DEFAULTS = { env: {}, root: "Z:/nonexistent-root" };
 
 function context(overrides: Partial<MoveContext> = {}): MoveContext {
   return {
@@ -95,17 +94,15 @@ describe("first move decision shape", () => {
     expect(buildUserPayload(context())).toContain("outputFormat");
   });
   it("keeps the no-provider state honest and separate from failures", async () => {
-    expect(await decide(context(), null, NO_DEFAULTS)).toEqual({
+    expect(await decide(context(), null)).toEqual({
       status: "no-provider",
     });
     vi.mocked(generateText).mockRejectedValueOnce(new Error("offline"));
-    const failed = await decide(context(), validConfig, NO_DEFAULTS);
+    const failed = await decide(context(), validConfig);
     expect(failed.status).toBe("provider-failed");
     if (failed.status === "provider-failed")
       expect(failed.message).toContain("还在");
-    expect(
-      await providerState(null, NO_DEFAULTS),
-    ).toEqual({ status: "none" });
+    expect(providerState(null)).toEqual({ status: "none" });
   });
   it("the mock stand-in brain stays deterministic for the six moves", async () => {
     expect(mockFirstMove(context()).move).toBe("request_material");
@@ -134,74 +131,67 @@ describe("first move decision shape", () => {
     expect(mockFirstMove(context({ input: "为什么天空是蓝的？" })).move).toBe(
       "answer",
     );
-    const viaBridge = await decide(context(), null, {
-      env: {},
-      root: "Z:/none",
-    });
+    const viaBridge = await decide(context(), null);
     expect(viaBridge.status).toBe("no-provider");
   });
 });
 
-describe("default intelligence resolution", () => {
-  it("prefers explicit user connection, then env file, then repo dev-file", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "p05-defaults-"));
-    const devFile = path.join(root, ".live-config.tmp.json");
-    const envFile = path.join(root, "custom-llm.json");
-    await fs.writeFile(devFile, JSON.stringify(validConfig));
-    await fs.writeFile(
-      envFile,
-      JSON.stringify({ ...validConfig, model: "env-model" }),
-    );
-    const explicit = {
-      ...validConfig,
-      model: "user-model",
-    };
-    expect(
-      await resolveDefaultIntelligence(explicit, { root, env: {} }),
-    ).toMatchObject({ status: "ready", source: "user" });
-    expect(
-      await resolveDefaultIntelligence(null, {
-        root,
-        env: { PROMPTER_NEXT_LLM_CONFIG: envFile },
-      }),
-    ).toMatchObject({ status: "ready", source: "env" });
-    expect(
-      await resolveDefaultIntelligence(null, { root, env: {} }),
-    ).toMatchObject({ status: "ready", source: "dev-file" });
-    // An explicit but disabled connection never blocks default intelligence.
-    expect(
-      await resolveDefaultIntelligence(
-        { ...explicit, enabled: false },
-        { root, env: {} },
-      ),
-    ).toMatchObject({ source: "dev-file" });
-    await fs.rm(root, { recursive: true, force: true });
-  });
-  it("skips broken candidates, honors the dev kill-switch, never leaks values in state", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "p05-defaults-"));
-    await fs.writeFile(
-      path.join(root, ".live-config.tmp.json"),
-      "{ not json ",
-    );
-    expect(await resolveDefaultIntelligence(null, { root, env: {} })).toEqual({
-      status: "none",
-    });
-    await fs.writeFile(
-      path.join(root, ".live-config.tmp.json"),
-      JSON.stringify({ provider: "mock", model: "mock-brain", apiKey: "m" }),
-    );
-    expect(
-      await resolveDefaultIntelligence(null, {
-        root,
-        env: { PROMPTER_NEXT_DISABLE_DEFAULT_LLM: "1" },
-      }),
-    ).toEqual({ status: "none" });
-    expect(await providerState(null, { root, env: {} })).toEqual({
+describe("explicit connection is the only model source (P0.6.1)", () => {
+  it("resolves ready only from an enabled, complete explicit connection", async () => {
+    expect(resolveConnection(validConfig)).toEqual({
       status: "ready",
-      source: "dev-file",
+      config: expect.objectContaining({ model: "test-model" }),
+      source: "user",
     });
-    expect(JSON.stringify(await providerState(null, { root, env: {} }))).not.toContain("mock-brain");
-    await fs.rm(root, { recursive: true, force: true });
+    // Disabled, incomplete, or absent connections never resolve.
+    expect(resolveConnection(null).status).toBe("none");
+    expect(resolveConnection(undefined).status).toBe("none");
+    expect(resolveConnection({ ...validConfig, enabled: false }).status).toBe(
+      "none",
+    );
+    expect(resolveConnection({ ...validConfig, apiKey: "" }).status).toBe(
+      "none",
+    );
+    expect(
+      resolveConnection({ ...validConfig, baseURL: "  " }).status,
+    ).toBe("none");
+  });
+  it("never discovers configuration from env files or repo dev-files", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "p061-connection-"));
+    // Both legacy discovery sources exist and are valid — the product runtime
+    // must ignore them completely (owner decision, P0.6.1 §0-§2).
+    await fs.writeFile(
+      path.join(root, ".live-config.tmp.json"),
+      JSON.stringify(validConfig),
+    );
+    const envFile = path.join(root, "custom-llm.json");
+    await fs.writeFile(envFile, JSON.stringify(validConfig));
+    const prevEnv = process.env.PROMPTER_NEXT_LLM_CONFIG;
+    process.env.PROMPTER_NEXT_LLM_CONFIG = envFile;
+    try {
+      expect(resolveConnection(null)).toEqual({ status: "none" });
+      expect(providerState(null)).toEqual({ status: "none" });
+      // The kill-switch is gone because there is nothing left to discover:
+      // a disabled explicit connection also means no model, regardless of env.
+      process.env.PROMPTER_NEXT_DISABLE_DEFAULT_LLM = undefined;
+      expect(resolveConnection({ ...validConfig, enabled: false })).toEqual({
+        status: "none",
+      });
+    } finally {
+      if (prevEnv === undefined)
+        delete process.env.PROMPTER_NEXT_LLM_CONFIG;
+      else process.env.PROMPTER_NEXT_LLM_CONFIG = prevEnv;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+  it("provider state names only the explicit source and never leaks values", () => {
+    expect(providerState(validConfig)).toEqual({
+      status: "ready",
+      source: "user",
+    });
+    expect(JSON.stringify(providerState(validConfig))).not.toContain(
+      "synthetic-key",
+    );
   });
 });
 
@@ -220,7 +210,7 @@ describe("decide() against the real model path", () => {
         materialRequest: { kind: "either", reason: "需要范围" },
       }),
     }) as never);
-    const result = await decide(context(), validConfig, NO_DEFAULTS);
+    const result = await decide(context(), validConfig);
     expect(result.status).toBe("ok");
     expect(mocked).toHaveBeenCalledTimes(2);
     const call = mocked.mock.calls.at(-1)![0];
@@ -230,7 +220,7 @@ describe("decide() against the real model path", () => {
   });
   it("transport failures surface honestly with the goal preserved message", async () => {
     vi.mocked(generateText).mockRejectedValueOnce(new Error("ECONNREFUSED"));
-    const result = await decide(context(), validConfig, NO_DEFAULTS);
+    const result = await decide(context(), validConfig);
     expect(result.status).toBe("provider-failed");
     if (result.status === "provider-failed")
       expect(result.message).toContain("没有完成");
@@ -257,7 +247,6 @@ describe("decide() against the real model path", () => {
         },
       }),
       validConfig,
-      NO_DEFAULTS,
     );
     const payload = vi.mocked(generateText).mock.calls.at(-1)![0]
       .prompt as string;
@@ -310,7 +299,7 @@ describe("P0.6 inspect_system move", () => {
           systemProbe: { tools: ["ffmpeg"] },
         }),
       }) as never);
-    const result = await decide(context({ input: "我电脑装了FFmpeg没有" }), validConfig, NO_DEFAULTS);
+    const result = await decide(context({ input: "我电脑装了FFmpeg没有" }), validConfig);
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.move.move).toBe("inspect_system");

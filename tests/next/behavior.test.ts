@@ -27,8 +27,6 @@ const config = {
   apiKey: "synthetic-test-key",
   baseURL: "https://example.test/v1",
 };
-// Isolate offline tests from any real default intelligence on this machine.
-const NO_DEFAULTS = { env: {}, root: "Z:/nonexistent-root" };
 
 describe("one shell, different behavior", () => {
   it("D answers instantly with no model call, scope, question or artifact", async () => {
@@ -43,8 +41,7 @@ describe("one shell, different behavior", () => {
       directAnswer("Cannot read properties of undefined (reading 'map')")?.text,
     ).toContain("根因");
     expect(
-      (await answer("DeepSeek 官网", config, undefined, NO_DEFAULTS))
-        .needsMaterial,
+      (await answer("DeepSeek 官网", config)).needsMaterial,
     ).not.toBe(true);
     expect(generateText).not.toHaveBeenCalled();
   });
@@ -59,7 +56,6 @@ describe("one shell, different behavior", () => {
       const result = await decide(
         { input: phrase, goal: "", hasMaterial: false, hasInspection: false },
         null,
-        NO_DEFAULTS,
       );
       expect(result.status).toBe("no-provider");
     }
@@ -68,7 +64,6 @@ describe("one shell, different behavior", () => {
     const mocked = await decide(
       { input: "我爸让我帮他处理这个，我都不知道是啥", goal: "", hasMaterial: false, hasInspection: false },
       { ...config, enabled: false },
-      NO_DEFAULTS,
     );
     expect(mocked.status).toBe("no-provider");
   });

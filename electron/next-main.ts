@@ -4,8 +4,8 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { LocalMaterials } from "../src/next/local";
-import { answer, decide, type DecideOptions } from "../src/next/assistant";
-import { providerState, resolveDefaultIntelligence } from "../src/next/defaults";
+import { answer, decide } from "../src/next/assistant";
+import { providerState, resolveConnection } from "../src/next/connection";
 import { probeSystem } from "../src/next/system-probe";
 import type { IntelligenceStatus } from "../src/next/types";
 import {
@@ -16,11 +16,10 @@ import type { MoveContext, ProviderSettings } from "../src/next/types";
 // Independent entry: no legacy harness IPC or AUQ runtime is loaded.
 const ROOT = path.resolve(__dirname, "../..");
 const HOST = "127.0.0.1";
-const DECIDE_OPTIONS: DecideOptions = { root: ROOT };
 // The one place model-call parameters are named (P0.6 §26/§29): both the
-// First-Move decision and ordinary answers resolve the SAME default
-// intelligence with thinking explicitly off; extraction and probes never
-// touch a model.
+// First-Move decision and ordinary answers use ONLY the explicit in-app
+// connection (P0.6.1) with thinking explicitly off; extraction and probes
+// never touch a model.
 const STATUS = {
   thinking: "off（显式关闭）",
   timeouts: { firstMoveMs: 30_000, adviceMs: 25_000, probeMs: 5_000 },
@@ -43,7 +42,7 @@ function sanitizeEndpoint(raw?: string): string | undefined {
 async function intelligenceStatus(
   settings: ProviderSettings,
 ): Promise<IntelligenceStatus> {
-  const resolved = await resolveDefaultIntelligence(settings, DECIDE_OPTIONS);
+  const resolved = resolveConnection(settings);
   if (resolved.status === "none") return { available: false };
   const { config, source } = resolved;
   return {
@@ -130,7 +129,7 @@ function register(): void {
       if (typeof goal !== "string" || goal.length > 8000)
         throw new Error("目标文字过长。");
       if (id && share !== true) throw new Error("请先确认本次要发送的摘录。");
-      return answer(goal, settings, id ? local.inspection(id) : undefined, DECIDE_OPTIONS);
+      return answer(goal, settings, id ? local.inspection(id) : undefined);
     },
   );
   // The decision layer sees a bounded context — never paths, never excerpts.
@@ -138,11 +137,11 @@ function register(): void {
     "next:first-move",
     (rawContext: MoveContext, settings: ProviderSettings) => {
       const context = sanitizeMoveContext(rawContext);
-      return decide(context, settings, DECIDE_OPTIONS);
+      return decide(context, settings);
     },
   );
   handle("next:provider-state", (settings: ProviderSettings) =>
-    providerState(settings, DECIDE_OPTIONS),
+    providerState(settings),
   );
   // System inspection: the bridge passes tool names; the main process maps
   // them mechanically against the closed allowlist and runs product-fixed
@@ -237,7 +236,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next P0.6",
+        title: "Prompter Next P0.6.1",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),

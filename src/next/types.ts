@@ -116,7 +116,8 @@ export type ProbeResult =
   | { tool: ProbeTool; status: "probe-failed"; reason: string; ms: number };
 
 /** Dev-facing resolved intelligence (P0.6 §26/§27). Never carries credentials;
- * the endpoint is origin+path only. */
+ * the endpoint is origin+path only. P0.6.1: the only possible source is the
+ * explicit in-app connection. */
 export type IntelligenceStatus =
   | { available: false }
   | {
@@ -124,7 +125,7 @@ export type IntelligenceStatus =
       provider: string;
       model: string;
       endpoint?: string;
-      source: "user" | "env" | "dev-file" | "mock";
+      source: "user";
       thinking: string;
       timeouts: { firstMoveMs: number; adviceMs: number; probeMs: number };
       outputTokens: { firstMove: number; advice: number };
@@ -152,7 +153,7 @@ export type DecisionResult =
   | { status: "no-provider" }
   | { status: "provider-failed"; message: string };
 export type ProviderState =
-  | { status: "ready"; source: "user" | "env" | "dev-file" }
+  | { status: "ready"; source: "user" }
   | { status: "none" };
 export type ProviderSettings = {
   enabled: boolean;

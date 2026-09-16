@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { resolveModel } from "../lib/llm/provider";
-import { resolveDefaultIntelligence } from "./defaults";
+import { resolveConnection } from "./connection";
 import { directAnswer } from "./direct";
 import {
   FIRST_MOVE_SYSTEM,
@@ -18,11 +18,6 @@ import type {
   ProviderSettings,
 } from "./types";
 
-export type DecideOptions = {
-  root?: string;
-  env?: Record<string, string | undefined>;
-};
-
 export function sharedExcerpts(
   inspection: Inspection,
 ): { name: string; excerpt: string }[] {
@@ -37,7 +32,6 @@ export function sharedExcerpts(
 export async function decide(
   rawContext: MoveContext,
   explicit: ProviderSettings | null,
-  options: DecideOptions = {},
 ): Promise<DecisionResult> {
   let context: MoveContext;
   try {
@@ -48,10 +42,7 @@ export async function decide(
       message: e instanceof Error ? e.message : "输入无效。",
     };
   }
-  const resolved = await resolveDefaultIntelligence(explicit, {
-    root: options.root ?? process.cwd(),
-    env: options.env ?? process.env,
-  });
+  const resolved = resolveConnection(explicit);
   if (resolved.status === "none") return { status: "no-provider" };
   if (resolved.config.provider === "mock")
     return { status: "ok", move: mockFirstMove(context) };
@@ -91,19 +82,15 @@ export async function answer(
   goal: string,
   raw: ProviderSettings,
   inspection?: Inspection,
-  options: DecideOptions = {},
 ): Promise<Answer> {
   if (!inspection) {
     const direct = directAnswer(goal);
     if (direct) return direct;
   }
-  const resolved = await resolveDefaultIntelligence(raw, {
-    root: options.root ?? process.cwd(),
-    env: options.env ?? process.env,
-  });
+  const resolved = resolveConnection(raw);
   if (resolved.status === "none")
     return {
-      text: "这台机器现在没有可用的默认智能（开发者环境）。把开发配置放到仓库根目录的 .live-config.tmp.json，或设置 PROMPTER_NEXT_LLM_CONFIG 后重启即可；也可以在「连接设置」里手动接一个你已有的服务。本地查看结果不受影响。",
+      text: "当前没有连接 AI 服务，需要语言模型的这个回答暂时给不了。已经看到的本地材料和安全检查结果都还在，不受影响；要继续，可以在「连接设置」里显式连接一个服务后再试。",
       needsMaterial: false,
     };
   if (resolved.config.provider === "mock")

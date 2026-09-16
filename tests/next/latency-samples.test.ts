@@ -2,6 +2,7 @@ import { it } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { decide } from "../../src/next/assistant";
+import { resolveConnection } from "../../src/next/connection";
 import { extractDocument } from "../../src/next/documents";
 import { probeExecutable } from "../../src/next/system-probe";
 import {
@@ -16,6 +17,10 @@ import {
  * Gated — never runs in CI:
  *
  *   PROMPTER_LATENCY=1 npx vitest run tests/next/latency-samples.test.ts
+ *
+ * P0.6.1 §15: the harness loads the eval config explicitly
+ * (PROMPTER_LIVE_LLM_CONFIG path, else the repo's gitignored
+ * `.live-config.tmp.json`) — the product runtime never discovers it.
  */
 it.runIf(process.env.PROMPTER_LATENCY === "1")(
   "records latency samples",
@@ -26,7 +31,16 @@ it.runIf(process.env.PROMPTER_LATENCY === "1")(
     await fs.mkdir(outDir, { recursive: true });
     const samples: Record<string, unknown> = {};
 
-    // 1. First-move real model call (same path as the product).
+    // 1. First-move real model call (explicit harness-loaded connection).
+    const configPath =
+      process.env.PROMPTER_LIVE_LLM_CONFIG?.trim() ||
+      path.join(root, ".live-config.tmp.json");
+    const raw = JSON.parse(await fs.readFile(configPath, "utf8"));
+    // Harness-side adaptation: eval config predates the `enabled` flag.
+    const settings = { ...raw, enabled: true };
+    const resolved = resolveConnection(settings);
+    if (resolved.status !== "ready")
+      throw new Error("latency harness needs a valid explicit eval config");
     const t0 = Date.now();
     const decision = await decide(
       {
@@ -35,8 +49,7 @@ it.runIf(process.env.PROMPTER_LATENCY === "1")(
         hasMaterial: false,
         hasInspection: false,
       },
-      null,
-      { root },
+      settings,
     );
     samples.firstMoveMs = Date.now() - t0;
     samples.firstMoveStatus = decision.status;

@@ -20,6 +20,13 @@ import type {
 import s from "./next.module.css";
 
 const SETTINGS = "prompter-next.p0.connection";
+// P0.6.1 owner-test convenience: the non-secret recommended values may be
+// prefilled, but the API Key must stay blank until the Owner types it.
+const PILOT_FIELDS = {
+  provider: "openai-compatible" as const,
+  baseURL: "https://open.bigmodel.cn/api/coding/paas/v4",
+  model: "glm-5.3-flash",
+};
 const initialSettings: ProviderSettings = {
   enabled: false,
   provider: "openai-compatible",
@@ -273,6 +280,7 @@ export function NextApp() {
   const [history, setHistory] = useState<Receipt[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [settings, setSettings] = useState<ProviderSettings>(initialSettings);
+  const [remember, setRemember] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [share, setShare] = useState(false);
   const [suggestion, setSuggestion] = useState("");
@@ -297,17 +305,24 @@ export function NextApp() {
         ? "dark"
         : "light",
     );
+    let loaded = initialSettings;
+    let persisted = false;
     try {
       const raw = localStorage.getItem(SETTINGS);
-      if (raw) setSettings({ ...initialSettings, ...JSON.parse(raw) });
+      if (raw) {
+        loaded = { ...initialSettings, ...JSON.parse(raw) };
+        persisted = true;
+      }
     } catch {
       /* session settings still work */
     }
-    // Default intelligence should simply be available; when this development
-    // checkout has none, surface the developer bootstrap path immediately.
+    setSettings(loaded);
+    setRemember(persisted);
+    // P0.6.1: the connection state reflects ONLY the explicit in-app
+    // settings — there is no default intelligence to fall back to.
     if (window.prompterNext)
       window.prompterNext
-        .providerState(initialSettings)
+        .providerState(loaded)
         .then((state) => setNoProvider(state.status === "none"))
         .catch(() => {});
   }, []);
@@ -425,7 +440,7 @@ export function NextApp() {
       appendTurn({
         role: "prompter",
         kind: "note",
-        text: "这台机器还没有可用的默认智能，我先把你说的这件事记在这里。这是开发环境的状态：普通使用不需要配置任何模型；开发者把开发配置放进仓库（.live-config.tmp.json 或 PROMPTER_NEXT_LLM_CONFIG）重启即可。你的目标没有丢。",
+        text: "当前未连接 AI 服务，这一步需要语言模型的判断没有执行；你说的话我还留在这里。本地查看材料和安全检查不受影响。要继续，可以在「连接设置」里显式连接一个服务，然后重试这一步。",
       });
       return;
     }
@@ -592,6 +607,67 @@ export function NextApp() {
     setPendingRequest(null);
     inputRef.current?.focus();
   }
+  /** P0.6.1: the in-app connection is the only authority. Saving applies it
+   * immediately; an incomplete explicit connection fails loudly instead of
+   * half-saving. */
+  async function saveConnection() {
+    if (settings.enabled) {
+      const missing: string[] = [];
+      if (!settings.model.trim()) missing.push("模型名称");
+      if (!settings.apiKey.trim()) missing.push("API Key");
+      if (
+        settings.provider === "openai-compatible" &&
+        !settings.baseURL?.trim()
+      )
+        missing.push("服务地址");
+      if (missing.length) {
+        setNotice(`${missing.join("、")}还没有填写；显式连接需要这些信息。`);
+        return;
+      }
+    }
+    try {
+      if (remember)
+        localStorage.setItem(SETTINGS, JSON.stringify(settings));
+      else localStorage.removeItem(SETTINGS);
+    } catch {
+      /* persistence unavailable — connection stays session-only */
+    }
+    setSettingsOpen(false);
+    if (window.prompterNext) {
+      void window.prompterNext
+        .providerState(settings)
+        .then((state) => setNoProvider(state.status === "none"))
+        .catch(() => {});
+      void window.prompterNext
+        .intelligenceStatus(settings)
+        .then(setDevInfo)
+        .catch(() => setDevInfo(null));
+    }
+    setNotice(
+      settings.enabled
+        ? remember
+          ? "连接已保存到本机（含 API Key，明文存储，未加密）。"
+          : "连接只在本次打开期间生效，未写入本机存储。"
+        : "已保存：当前未启用连接，不会发起模型调用。",
+    );
+  }
+  /** 清除连接: the model configuration is removed everywhere; local
+   * deterministic capabilities keep working and nothing falls back. */
+  function clearConnection() {
+    try {
+      localStorage.removeItem(SETTINGS);
+    } catch {
+      /* nothing persisted anyway */
+    }
+    setSettings({ ...initialSettings });
+    setRemember(false);
+    setDevInfo({ available: false });
+    setSettingsOpen(false);
+    setNoProvider(true);
+    setNotice(
+      "已清除连接：模型回答和开场判断立即停止；本地查看和安全检查不受影响。",
+    );
+  }
   const observed =
     inspection?.findings.filter((f) => f.state === "observed") ?? [];
   const inferred =
@@ -709,7 +785,7 @@ export function NextApp() {
           aria-label="Prompter · 开始另一件事"
         >
           <span className={s.mark}>p</span>prompter{" "}
-          <span className={s.version}>NEXT · P0.6</span>
+          <span className={s.version}>NEXT · P0.6.1</span>
         </button>
         <nav aria-label="应用">
           <button
@@ -1061,7 +1137,7 @@ export function NextApp() {
               <summary>用这些材料继续想下一步</summary>
               <p>
                 先查看上方正文摘录。勾选后，仅在你点击按钮时，将前 10
-                份已读材料的文件名和各前 2,000 字符，以及目标文字发给默认智能服务（或连接设置中手动指定的服务）。封存材料和绝对路径不发送。
+                份已读材料的文件名和各前 2,000 字符，以及目标文字发给连接设置里显式连接的服务（未连接时会明确告知）。封存材料和绝对路径不发送。
               </p>
               <label className={s.checkLabel}>
                 <input
@@ -1131,12 +1207,17 @@ export function NextApp() {
 
         {noProvider && (
           <aside className={s.devBanner} role="note">
-            <strong>开发环境 · 没有可用的默认智能</strong>
+            <strong>当前未连接 AI 服务</strong>
             <p>
-              普通用户不需要配置任何模型。开发者可以让 Prompter
-              自带智能：在仓库根目录放一份 .live-config.tmp.json（沿用现有评测配置格式），或设置环境变量
-              PROMPTER_NEXT_LLM_CONFIG 指向同样的 JSON，然后重启应用。
+              本地查看和安全检查仍可使用；需要语言模型的理解与回答暂不可用。Prompter
+              不会自动发现或借用任何模型配置——只有在这里显式连接之后，才会调用模型。
             </p>
+            <button
+              className={s.secondary}
+              onClick={() => setSettingsOpen(true)}
+            >
+              打开连接设置 <Icon name="settings" size={16} />
+            </button>
           </aside>
         )}
 
@@ -1325,14 +1406,8 @@ export function NextApp() {
           </button>
         </div>
         <p>
-          正常使用不需要任何配置：Prompter
-          自带默认智能。这里只是开发者覆盖默认连接的后备入口；本地查看和整理副本永远不需要模型。
+          Prompter 不会自动发现或借用任何模型配置——仓库里的开发配置文件、环境变量或其他应用的连接都不会被使用。只有在这里显式启用并保存连接之后，开场判断和普通回答才会调用该服务；本地查看、安全检查和整理副本永远不需要模型。
         </p>
-        {noProvider && (
-          <p className={s.muted}>
-            当前这台机器没有可用的默认智能（见页面下方的开发环境说明）。
-          </p>
-        )}
         <label className={s.checkLabel}>
           <input
             type="checkbox"
@@ -1341,7 +1416,7 @@ export function NextApp() {
               setSettings({ ...settings, enabled: e.target.checked })
             }
           />
-          手动指定一个连接，覆盖默认智能
+          显式连接 AI 服务（未勾选时不会发起任何模型调用）
         </label>
         <label>
           服务类型
@@ -1376,7 +1451,7 @@ export function NextApp() {
             onChange={(e) =>
               setSettings({ ...settings, model: e.target.value })
             }
-            placeholder="填写已有连接的模型名称"
+            placeholder="例如 glm-5.3-flash"
           />
         </label>
         <label>
@@ -1391,22 +1466,43 @@ export function NextApp() {
           />
         </label>
         <details className={s.devInfo}>
-          <summary>开发信息 · 当前默认智能</summary>
+          <summary>本次内测推荐配置（不含 API Key）</summary>
+          <p>服务类型：OpenAI-compatible</p>
+          <p>
+            服务地址：<code>{PILOT_FIELDS.baseURL}</code>
+          </p>
+          <p>
+            模型名称：<code>{PILOT_FIELDS.model}</code>
+          </p>
+          <button
+            className={s.secondary}
+            onClick={() => setSettings({ ...settings, ...PILOT_FIELDS })}
+          >
+            填入这三项（API Key 仍需自己输入） <Icon name="arrow" size={16} />
+          </button>
+        </details>
+        <label className={s.checkLabel}>
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(e) => setRemember(e.target.checked)}
+          />
+          在这台电脑上记住连接
+        </label>
+        <p className={s.muted}>
+          {remember
+            ? "已勾选：连接信息（含 API Key）会明文保存在这台电脑的应用浏览器存储中，未加密；不进入收据或日志。清除连接即可删除。"
+            : "未勾选：连接只保留到本应用窗口关闭为止，之后需要重新输入，不会写入本机存储。"}
+        </p>
+        <details className={s.devInfo}>
+          <summary>开发信息 · 当前智能</summary>
           {devInfo?.available ? (
             <>
               <p>Provider：{devInfo.provider === "mock" ? "mock（开发演示应答，无真实模型）" : devInfo.provider}</p>
-              <p>Model：{devInfo.model}</p>
               <p>
-                Source：
-                {
-                  {
-                    user: "连接设置（手动指定）",
-                    env: "环境变量 PROMPTER_NEXT_LLM_CONFIG",
-                    "dev-file": "仓库开发配置 .live-config.tmp.json",
-                    mock: "开发演示配置",
-                  }[devInfo.source]
-                }
+                Model：<code>{devInfo.model}</code>
               </p>
+              <p>Source：应用内显式连接</p>
               {devInfo.endpoint && <p>Endpoint：<code>{devInfo.endpoint}</code></p>}
               <p>
                 First-Move 与普通回答共用同一连接；thinking {devInfo.thinking}。
@@ -1425,33 +1521,18 @@ export function NextApp() {
               <p className={s.muted}>API Key 永不显示、永不写入日志。</p>
             </>
           ) : (
-            <p className={s.muted}>当前没有可用的默认智能。</p>
+            <p className={s.muted}>
+              当前未连接 AI 服务：没有任何显式配置，Prompter
+              不会调用模型；仓库或环境中的开发配置文件也不会被使用。
+            </p>
           )}
         </details>
-        <p className={s.muted}>
-          启用后，你的输入会发送给该服务；文件正文仍需每次明确允许。设置（含
-          Key）只保存在这台电脑的应用浏览器存储中，未加密，不进入收据或日志。
-        </p>
         <div className={s.dialogActions}>
-          <button
-            className={s.primary}
-            onClick={() => {
-              try {
-                localStorage.setItem(SETTINGS, JSON.stringify(settings));
-                setSettingsOpen(false);
-                setNotice("连接设置已保存在本机。");
-              } catch {
-                setNotice("无法保存到本机；设置仅在本次打开期间生效。");
-                setSettingsOpen(false);
-              }
-              if (window.prompterNext)
-                void window.prompterNext
-                  .providerState(settings)
-                  .then((state) => setNoProvider(state.status === "none"))
-                  .catch(() => {});
-            }}
-          >
-            保存
+          <button className={s.secondary} onClick={clearConnection}>
+            清除连接
+          </button>
+          <button className={s.primary} onClick={() => void saveConnection()}>
+            保存并启用
           </button>
         </div>
       </dialog>
