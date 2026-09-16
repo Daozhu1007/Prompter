@@ -27,5 +27,12 @@ const bridge: NextBridge = {
   probe: (tools: string[]) => ipcRenderer.invoke("next:probe", tools),
   intelligenceStatus: (settings: ProviderSettings) =>
     ipcRenderer.invoke("next:intelligence-status", settings),
+  delegateStart: (goal: string, settings: ProviderSettings, ownerWording?: string) =>
+    ipcRenderer.invoke("next:delegate-start", goal, settings, ownerWording),
+  delegateState: () => ipcRenderer.invoke("next:delegate-state"),
+  delegateStop: () => ipcRenderer.invoke("next:delegate-stop"),
+  delegateAnswer: (choice: "A" | "B") =>
+    ipcRenderer.invoke("next:delegate-answer", choice),
+  delegateDismiss: () => ipcRenderer.invoke("next:delegate-dismiss"),
 };
 contextBridge.exposeInMainWorld("prompterNext", bridge);

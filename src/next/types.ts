@@ -1,3 +1,5 @@
+import type { DelegationPublicState } from "./delegation/types";
+
 export type Provenance = "observed" | "inferred" | "unknown";
 export type Evidence = {
   state: Provenance;
@@ -71,7 +73,8 @@ export type FirstMoveKind =
   | "inspect_system"
   | "ask_human"
   | "prepare_handoff"
-  | "explain_boundary";
+  | "explain_boundary"
+  | "delegate_agent";
 export type FirstMove = {
   understoodGoal: string;
   response: string;
@@ -180,6 +183,18 @@ export type NextBridge = {
   providerState: (settings: ProviderSettings) => Promise<ProviderState>;
   probe: (tools: string[]) => Promise<ProbeResult[]>;
   intelligenceStatus: (settings: ProviderSettings) => Promise<IntelligenceStatus>;
+  /** ED-1 executive loop: start (asks the folder permission boundary),
+   * poll, stop, answer the human gate, dismiss a finished card. */
+  delegateStart: (
+    goal: string,
+    settings: ProviderSettings,
+    /** The Owner's verbatim words, kept for provenance (§17). */
+    ownerWording?: string,
+  ) => Promise<DelegationPublicState>;
+  delegateState: () => Promise<DelegationPublicState>;
+  delegateStop: () => Promise<DelegationPublicState>;
+  delegateAnswer: (choice: "A" | "B") => Promise<DelegationPublicState>;
+  delegateDismiss: () => Promise<DelegationPublicState>;
 };
 declare global {
   interface Window {

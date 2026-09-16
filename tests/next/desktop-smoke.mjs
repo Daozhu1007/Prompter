@@ -513,6 +513,51 @@ try {
   });
 
   // -----------------------------------------------------------------------
+  // ED-1: the universal entry gains delegation — one broad project sentence,
+  // the folder permission boundary, the read-only executive loop, and a
+  // human-readable reviewed result. The mock brain + mock worker (labeled
+  // 开发演示) prove the full UI loop offline; the real loop is proven by the
+  // gated live acceptance + real product run.
+  // -----------------------------------------------------------------------
+  const proj = path.join(runRoot, "proj");
+  await fs.mkdir(proj, { recursive: true });
+  await fs.writeFile(
+    path.join(proj, "README.md"),
+    "# demo-proj\n\nA tiny fixture project for the delegation smoke loop.\n",
+  );
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: paths,
+    });
+  }, [proj]);
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill("我想把这个演示项目做得更好。");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(
+    page.locator('[data-move="delegate_agent"]'),
+  ).toBeVisible();
+  await expect(page.getByLabel("执行进度", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("已授权文件夹：proj（只读，未改动）"),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-stage="done"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText(/只读流程走通/)).toBeVisible();
+  await expect(page.getByText(/个发现证据充分/)).toBeVisible();
+  assert.equal(await page.getByRole("button", { name: /停止/ }).count(), 0);
+  await page.screenshot({
+    path: path.join(shots, "20-delegation-done.png"),
+    fullPage: true,
+  });
+  await page
+    .getByRole("button", { name: "收起这份记录", exact: true })
+    .click();
+  assert.equal(await page.getByLabel("执行进度", { exact: true }).count(), 0);
+
+  // -----------------------------------------------------------------------
   // P0.6.1 §5/§13B: the Connection Settings form is the authority. An
   // incomplete explicit connection fails loudly; a complete one is applied
   // immediately (resolved state visible in dev info); 清除连接 then removes
@@ -676,6 +721,7 @@ try {
       "P0.6 forged probes (curl/shell-chain/flags/empty) rejected at IPC",
       "P0.6 dev info shows resolved provider/model/source=应用内显式连接, no key",
       "§33 direct questions stay lightweight (offline + brain answer)",
+    "ED-1 delegate_agent: one sentence → folder authority → mock executive loop → reviewed card (开发演示), dismiss",
       "P0.6.1 settings form: incomplete save fails loudly, complete save applies immediately",
       "P0.6.1 清除连接 → storage empty, banner shown, model requests stop, direct answers still work",
       "forged scope denied / consent enforced / subframe denied",

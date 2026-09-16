@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Markdown } from "../components/Markdown";
 import { directAnswer } from "./direct";
 import { handoff } from "./inspection";
+import type { DelegationPublicState } from "./delegation/types";
 import type {
   DecisionResult,
   Evidence,
@@ -265,6 +266,225 @@ function ReceiptView({
   );
 }
 
+/** The delegated executive loop, rendered as one Prompter doing the job
+ * (§15): human stage lines, one useful question at most, raw backend events
+ * confined to Developer Details. */
+const ACTIVE_DELEGATION = new Set([
+  "awaiting-authority",
+  "contracting",
+  "working",
+  "reviewing",
+  "verifying",
+  "redelegating",
+  "human-gate",
+]);
+const KIND_LABEL = {
+  product: "产品",
+  implementation: "实现",
+  process: "流程",
+} as const;
+const STRENGTH_LABEL = {
+  strong: "证据充分",
+  weak: "证据偏弱",
+  speculative: "推测",
+} as const;
+
+function DelegationCard({
+  state,
+  onStop,
+  onAnswer,
+  onDismiss,
+}: {
+  state: DelegationPublicState;
+  onStop: () => void;
+  onAnswer: (choice: "A" | "B") => void;
+  onDismiss: () => void;
+}) {
+  const active = ACTIVE_DELEGATION.has(state.stage);
+  const terminal =
+    state.stage === "done" ||
+    state.stage === "stopped" ||
+    state.stage === "failed" ||
+    state.stage === "blocked";
+  return (
+    <section className={s.delegationCard} data-stage={state.stage} aria-label="执行进度">
+      <div className={s.eyebrow}>
+        <Icon name="shield" size={17} />
+        {active ? "执行中 · 只读" : "已结束 · 只读"}
+      </div>
+      <h2>{state.goal}</h2>
+      {state.workspaceName && (
+        <p className={s.muted}>
+          已授权文件夹：{state.workspaceName}（只读，未改动）
+        </p>
+      )}
+      {state.ownerVisibleExplanation &&
+        (state.stage === "contracting" || state.stage === "working") && (
+          <div className={s.formatted}>
+            <Markdown source={state.ownerVisibleExplanation} />
+          </div>
+        )}
+      {state.stageLine && <p className={s.delegationStage}>{state.stageLine}</p>}
+      {state.activityLine && <p className={s.muted}>{state.activityLine}</p>}
+      {state.restartedAfterAppRestart && (
+        <p className={s.muted}>
+          这是上一次打开应用时留下的目标；执行不会在重启后自动恢复。
+        </p>
+      )}
+      {state.stage === "working" && (
+        <p className={s.muted}>已进行 {Math.round(state.elapsedMs / 1000)} 秒。</p>
+      )}
+
+      {state.stage === "human-gate" && state.gate && (
+        <div className={s.gateBlock}>
+          <p className={s.question}>{state.gate.question}</p>
+          <div className={s.gateOptions}>
+            <button
+              className={s.primary}
+              onClick={() => onAnswer("A")}
+            >
+              {state.gate.optionA.label}
+            </button>
+            <button
+              className={s.secondary}
+              onClick={() => onAnswer("B")}
+            >
+              {state.gate.optionB.label}
+            </button>
+          </div>
+          <details>
+            <summary>两个选项分别改善什么</summary>
+            <p>A · {state.gate.optionA.label}：{state.gate.optionA.improves}</p>
+            <p>B · {state.gate.optionB.label}：{state.gate.optionB.improves}</p>
+          </details>
+        </div>
+      )}
+      {state.stage === "human-gate" && state.gate === null && (
+        <p className={s.muted}>正在整理需要你决定的问题…</p>
+      )}
+
+      {state.gateAnswer && (
+        <p className={s.gateAnswerLine}>
+          你的选择已记录：{state.gateAnswer}。这件事先到这里，项目没有被改动；下一次从这里继续。
+        </p>
+      )}
+
+      {state.review && (state.stage === "done" || state.stage === "stopped") && (
+        <div className={s.delegationReview}>
+          <div className={s.formatted}>
+            <Markdown source={state.review.summaryForOwner} />
+          </div>
+          <p className={s.muted}>
+            {state.review.counts.strong} 个发现证据充分 ·{" "}
+            {state.review.counts.weak} 个偏弱 · {state.review.counts.speculative}{" "}
+            个只是推测
+            {state.review.findings.some((f) => f.totalRefs > 0) &&
+              ` · 引用依据已逐条在本机核对`}
+          </p>
+          {state.review.findings.length > 0 && (
+            <ul className={s.facts}>
+              {state.review.findings.map((f, i) => (
+                <li className={s.fact} key={i}>
+                  <p>
+                    <span className={`${s.strengthTag} ${s[`strength_${f.strength}`]}`}>
+                      {STRENGTH_LABEL[f.strength]}
+                    </span>
+                    <span className={s.kindTag}>{KIND_LABEL[f.kind]}</span>
+                    {f.title}
+                  </p>
+                  <p className={s.muted}>{f.detail}</p>
+                  {f.totalRefs > 0 && (
+                    <p className={s.muted}>
+                      依据核对：{f.verifiedRefs}/{f.totalRefs} 条引用在本机得到确认。
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {state.review.missedAreas.length > 0 && (
+            <p className={s.muted}>
+              还有没覆盖到的方面：{state.review.missedAreas.join("、")}。
+            </p>
+          )}
+          {state.review.uncertaintyForOwner && (
+            <p className={s.muted}>仍不确定的：{state.review.uncertaintyForOwner}</p>
+          )}
+        </div>
+      )}
+
+      {(state.stage === "failed" || state.stage === "blocked") && state.error && (
+        <div role="alert" className={s.delegationError}>
+          {state.error}
+        </div>
+      )}
+      {terminal && !state.modelVerified && state.runId && (
+        <p className={s.muted}>
+          注意：这次执行者会话未能在本机独立核对，结果标记为未核实。
+        </p>
+      )}
+
+      <div className={s.delegationActions}>
+        {active && state.stage !== "awaiting-authority" && (
+          <button className={s.secondary} onClick={onStop}>
+            停止 <Icon name="close" size={16} />
+          </button>
+        )}
+        {terminal && (
+          <button className={s.textButton} onClick={onDismiss}>
+            收起这份记录
+          </button>
+        )}
+      </div>
+
+      {state.dev && (
+        <details className={s.devInfo}>
+          <summary>开发信息 · 这次执行</summary>
+          <p>后端：opencode {state.dev.backendVersion ?? "（版本未知）"}</p>
+          <p>
+            模型：请求 <code>{state.dev.requestedModel ?? "?"}</code>
+            {state.dev.actualModel && (
+              <>
+                {" "}
+                · 实际 <code>{state.dev.actualProvider}/{state.dev.actualModel}</code>
+              </>
+            )}
+          </p>
+          <p>连接来源：应用内显式连接{state.dev.endpoint ? ` · ${state.dev.endpoint}` : ""}</p>
+          {state.dev.sessions.length > 0 && (
+            <p>执行者会话：{state.dev.sessions.join("、")}</p>
+          )}
+          <p>
+            工具调用：
+            {Object.entries(state.dev.toolCalls).map(([tool, n]) => `${tool} ${n}`).join(" · ") ||
+              "0"}
+          </p>
+          <p>
+            模型步数 {state.dev.providerSteps} · tokens {state.dev.tokens.input}/
+            {state.dev.tokens.output}
+          </p>
+          {state.dev.integrity?.isRepo && (
+            <p>
+              只读核查：HEAD {state.dev.integrity.headUnchanged ? "未变化" : "发生变化"} ·
+              工作区状态{state.dev.integrity.porcelainAfter.trim() ? "有变化" : "干净"}
+              {state.dev.integrity.untrackedBefore !== null &&
+                ` · 未跟踪文件 ${state.dev.integrity.untrackedBefore} → ${state.dev.integrity.untrackedAfter}`}
+            </p>
+          )}
+          {state.dev.integrity && !state.dev.integrity.isRepo && (
+            <p>只读核查：该文件夹不是 git 仓库，按文件系统只读处理。</p>
+          )}
+          {state.dev.redelegations > 0 && <p>自动补充检查：{state.dev.redelegations} 次</p>}
+          {state.dev.provenancePath && (
+            <p>执行记录：{state.dev.provenancePath}</p>
+          )}
+          <p className={s.muted}>API Key 永不显示、永不写入记录。</p>
+        </details>
+      )}
+    </section>
+  );
+}
+
 export function NextApp() {
   const [desktop, setDesktop] = useState(false);
   const [theme, setTheme] = useState("light");
@@ -289,6 +509,7 @@ export function NextApp() {
   const [pendingRequest, setPendingRequest] = useState<string | null>(null);
   const [noProvider, setNoProvider] = useState(false);
   const [devInfo, setDevInfo] = useState<IntelligenceStatus | null>(null);
+  const [delegation, setDelegation] = useState<DelegationPublicState | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
@@ -330,6 +551,29 @@ export function NextApp() {
     if (preview) previewDialog.current?.showModal();
     else previewDialog.current?.close();
   }, [preview]);
+  // ED-1: the delegated executive loop runs in the main process; the UI
+  // polls its public state. Polling also surfaces the restart story (§19).
+  useEffect(() => {
+    if (!window.prompterNext) return;
+    let stopped = false;
+    const tick = () => {
+      window.prompterNext!
+        .delegateState()
+        .then((next) => {
+          if (stopped) return;
+          setDelegation((prev) =>
+            JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+          );
+        })
+        .catch(() => {});
+    };
+    tick();
+    const timer = setInterval(tick, 1500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, []);
   useEffect(() => {
     if (settingsOpen) {
       settingsDialog.current?.showModal();
@@ -526,6 +770,40 @@ export function NextApp() {
         appendTurn({ role: "prompter", kind: "probe", results });
         return;
       }
+      case "delegate_agent": {
+        appendTurn({ role: "prompter", kind: "move", move });
+        if (!window.prompterNext) {
+          appendTurn({
+            role: "prompter",
+            kind: "note",
+            text: "这个执行步骤需要本机入口。在仓库运行 npm run next:desktop 即可打开完整产品。",
+          });
+          return;
+        }
+        const delegateGoal =
+          move.understoodGoal || stateRef.current.goal || "";
+        if (delegateGoal) setGoal(delegateGoal);
+        // The move turn is already appended by now; the Owner's verbatim
+        // words are the last USER turn, not the last turn.
+        const userTurns = stateRef.current.turns.filter(
+          (t) => t.role === "user",
+        );
+        const ownerWording = userTurns.length
+          ? userTurns[userTurns.length - 1].text
+          : delegateGoal;
+        const state = await window.prompterNext.delegateStart(
+          delegateGoal,
+          settings,
+          ownerWording,
+        );
+        if (state.stage === "idle" && state.error) {
+          setNotice(state.error);
+          setDelegation(null);
+          return;
+        }
+        setDelegation(state);
+        return;
+      }
       case "prepare_handoff": {
         const insp = stateRef.current.inspection;
         setArtifact(
@@ -579,6 +857,15 @@ export function NextApp() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     await submitText(input.trim());
+  }
+  async function delegateStop() {
+    setDelegation(await window.prompterNext!.delegateStop());
+  }
+  async function delegateAnswer(choice: "A" | "B") {
+    setDelegation(await window.prompterNext!.delegateAnswer(choice));
+  }
+  async function delegateDismiss() {
+    setDelegation(await window.prompterNext!.delegateDismiss());
   }
   async function inspectButton() {
     if (!scope || !goal) return;
@@ -785,7 +1072,7 @@ export function NextApp() {
           aria-label="Prompter · 开始另一件事"
         >
           <span className={s.mark}>p</span>prompter{" "}
-          <span className={s.version}>NEXT · P0.6.1</span>
+          <span className={s.version}>NEXT · ED-1</span>
         </button>
         <nav aria-label="应用">
           <button
@@ -889,6 +1176,17 @@ export function NextApp() {
           <section className={s.transcript} aria-label="对话">
             {turns.map(renderTurn)}
           </section>
+        )}
+
+        {delegation && delegation.stage !== "idle" && (
+          <DelegationCard
+            state={delegation}
+            onStop={() => void run("正在停止执行", delegateStop)}
+            onAnswer={(choice) =>
+              void run("记录你的选择", () => delegateAnswer(choice))
+            }
+            onDismiss={() => void run("收起记录", delegateDismiss)}
+          />
         )}
 
         {scope && (

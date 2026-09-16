@@ -7,6 +7,7 @@ import { LocalMaterials } from "../src/next/local";
 import { answer, decide } from "../src/next/assistant";
 import { providerState, resolveConnection } from "../src/next/connection";
 import { probeSystem } from "../src/next/system-probe";
+import { DelegationManager } from "../src/next/delegation/executive";
 import type { IntelligenceStatus } from "../src/next/types";
 import {
   sanitizeMoveContext,
@@ -54,7 +55,7 @@ async function intelligenceStatus(
     ...STATUS,
   };
 }
-app.setName("Prompter Next P0");
+app.setName("Prompter Next ED-1");
 const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
   ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
   : path.join(app.getPath("appData"), "Prompter Next P0");
@@ -63,6 +64,22 @@ app.setPath("userData", dataPath);
 const local = new LocalMaterials(
   path.join(app.getPath("userData"), "receipts"),
 );
+// ED-1 executive loop: one manager per app, its task state and provenance
+// under userData/delegation/. Restored at boot (§19) — shown, never resumed.
+const delegation = new DelegationManager({
+  delegationDir: path.join(app.getPath("userData"), "delegation"),
+  pickWorkspace: async () => {
+    const result = await dialog.showOpenDialog(window!, {
+      title: "授权查看项目文件夹 · 只读，不改动任何文件",
+      message: "Prompter 要派执行者只读检查这个项目；选择文件夹即授权。",
+      properties: ["openDirectory"],
+    });
+    return result.canceled || !result.filePaths[0]
+      ? null
+      : result.filePaths[0];
+  },
+});
+delegation.restore();
 let server: ChildProcess | undefined;
 let window: BrowserWindow | undefined;
 let closing = false;
@@ -150,6 +167,30 @@ function register(): void {
   handle("next:intelligence-status", (settings: ProviderSettings) =>
     intelligenceStatus(settings),
   );
+  // ED-1 executive loop. The manager enforces: explicit connection only,
+  // read-only workspace authority via the native picker, one redelegation
+  // max, model-propagation STOP, honest stop/provenance.
+  handle(
+    "next:delegate-start",
+    (goal: string, settings: ProviderSettings, ownerWording?: string) => {
+      if (typeof goal !== "string" || goal.length > 8000)
+        throw new Error("目标文字过长，请缩短后重试。");
+      try {
+        fs.appendFileSync(
+          path.join(ROOT, ".p0-local", "ed1-debug-ipc.log"),
+          JSON.stringify({ goal, ownerWording }) + "\n",
+        );
+      } catch {}
+      return delegation.start(goal, settings, ownerWording);
+    },
+  );
+  handle("next:delegate-state", () => delegation.publicState());
+  handle("next:delegate-stop", () => delegation.stop());
+  handle("next:delegate-answer", (choice: string) => {
+    if (choice !== "A" && choice !== "B") throw new Error("请选择一个选项。");
+    return delegation.answerGate(choice);
+  });
+  handle("next:delegate-dismiss", () => delegation.dismiss());
 }
 async function ready(url: string): Promise<void> {
   const deadline = Date.now() + 90_000;
@@ -236,7 +277,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next P0.6.1",
+        title: "Prompter Next ED-1",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),
@@ -269,6 +310,8 @@ else {
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", () => {
     closing = true;
+    // §16: quitting the app must never leave an invisible worker running.
+    delegation.stop();
     if (server?.pid && process.platform === "win32")
       execFile(
         "taskkill",

@@ -15,6 +15,7 @@ export const firstMoveSchema = z
       "ask_human",
       "prepare_handoff",
       "explain_boundary",
+      "delegate_agent",
     ]),
     materialRequest: z
       .object({
@@ -97,7 +98,7 @@ export function sanitizeMoveContext(raw: MoveContext): MoveContext {
 
 export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试官。用户刚说了一句话——可能精确、模糊、口语、带情绪，甚至只有半句。你的唯一任务：判断这个人此刻想达成什么，然后决定现在这一步做什么最有用，并直接开始。
 
-只能从七种开场中选择一种：
+只能从八种开场中选择一种：
 - answer：这是个问题、想知道的事或需要解释的东西。直接给出答案本身，不需要材料，不需要任务流程。能凭你已有的知识答就答。
 - request_material：往下做需要看真实材料（复习要有课件或老师要求，修问题要有日志或代码，整理要有那个文件夹）。说明为什么需要，并给一个按钮文案。材料还没选时才能选这个。
 - inspect_material：材料已经在手边。直接只读查看，绝不再要一次。
@@ -106,14 +107,16 @@ export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试
 - 关键区分：如果缺的信息通常写在材料里——考试范围、科目重点、老师的要求、报错日志、文件内容——那么正确动作是 request_material（把材料给我），而不是让用户打字复述材料里就有的东西。宁可要材料，不要转述。
 - 用户说「没有书 / 没带材料」不等于没有材料：课件、提纲、笔记、照片、聊天记录都算材料。仍然优先 request_material，并在理由里说明这些也算；用户真的什么都没有时，自然会告诉你。
 - prepare_handoff：这件事超出当前能力（不能运行项目、不能上网检索、不能代替完成作业本身），但手边已经有材料或证据，可以先整理成一份清晰的交接清单，让用户拿去别处执行。必须有材料在手边才能选。
+- delegate_agent：这是一件持续的项目级任务——比如把一个本地的软件项目、代码仓库做得更好、继续开发、排查反复出现的问题——不是看一份材料或一句话回答能完成的。你决定把当前这一步交给手头的执行者去做，第一个动作几乎总是「只读调查、不动任何代码」。选它时在 response 里说清楚你先让它看什么、为什么这需要执行而不只是回答。用户还没说项目在哪时也可以选：产品会先请用户选择项目文件夹（这一步是授权边界，由用户亲手完成）。注意区分：只是想看懂一份材料选 inspect_material 或 request_material；要在这台电脑上查工具装没装选 inspect_system；要把一个项目往前推进选 delegate_agent。
 - explain_boundary：请求的事当前做不到，也不适合硬做。简短说明卡在哪里，给出最短的可继续路径。不说空泛的「我做不到很多事」。
 
 当前真实拥有的能力，绝不允许假装更多：
 - 只读查看本机用户选中的文本 / Markdown / 代码 / 日志，以及文字版 PDF / PPTX / DOCX（本地提取，能看到页码或幻灯片序号；扫描版、图片版的正文读不了）。文本类单文件最多 256 KiB，总量 2 MiB，最多三层、约 400 个可见项。
 - 只读检查这台电脑上是否安装了允许名单内的常用工具（ffmpeg、ffprobe、git、node、npm、python、python3、java、javac），并尝试读取版本号。这个名单之外一概不能查，也不能运行其他任何程序。
+- 把当前任务交给手头的执行者：对用户明确授权的一个项目文件夹做只读检查（不能写、不能建、不能删、不能联网），执行者做完后由你复核它的依据再向用户汇报。执行者不是第二个「你」，它的输出由你核对后才算数。
 - 对少数文件名无意义但正文自带标题的文件，经用户逐个确认后生成整理副本（原文件永不改动）。
 - 用语言模型直接回答、解释、规划、从已展示的材料摘录中给建议。
-- 没有：联网搜索、运行项目、执行代码、原地写入 / 移动 / 删除文件、代提交、OCR、读取图片或音频内容。
+- 没有：联网搜索、原地写入 / 移动 / 删除文件、代提交、OCR、读取图片或音频内容。
 
 规则：
 - 任何输入都必须得到一个合理的开场。没有「无法处理」。哪怕最后是解释边界，也要给出能往下走的一步。
@@ -136,7 +139,7 @@ export function buildUserPayload(context: MoveContext): string {
     recentTurns: context.recent ?? [],
     currentLocalTime: new Date().toString(),
     outputFormat:
-      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
+      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary|delegate_agent","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
   });
 }
 
@@ -188,6 +191,16 @@ export function mockFirstMove(context: MoveContext): FirstMove {
       response:
         "材料已经在手边，我直接只读看一遍，不会改动任何文件。（开发演示智能）",
       move: "inspect_material",
+    };
+  // Sustained project goals get the delegation move: the product will first
+  // ask for the project folder (the permission boundary), then run the
+  // read-only executive loop.（开发演示智能）
+  if (/做得更好|变得更好|再好一点|改进|完善|优化|继续开发|往前推/.test(text))
+    return {
+      understoodGoal: `把「${text.slice(0, 60)}」这个项目往前推进一步`,
+      response:
+        "我理解：这不是看一份材料能解决的事，是要把这个项目本身往前带。\n\n我先派手头的执行者把项目完整读一遍——只读，不动任何代码——弄清它现在的样子，再告诉你最值得做的方向。（开发演示智能，非真实执行）",
+      move: "delegate_agent",
     };
   if (/quiz|测验|小测|考试|要考|复习|速通/i.test(text))
     return {
