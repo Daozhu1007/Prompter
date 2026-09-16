@@ -221,7 +221,7 @@ app = await electron.launch({
   timeout: 120_000,
 });
 try {
-  const page = await app.firstWindow({ timeout: 120_000 });
+  let page = await app.firstWindow({ timeout: 120_000 });
   page.on("pageerror", (e) => failures.push(`B: ${e.message}`));
   await page.waitForLoadState("domcontentloaded");
   await seedConnection(page, mockSettings);
@@ -288,7 +288,9 @@ try {
       name: "我现在只想知道今晚怎么安排时间",
     }),
   ).toBeVisible();
-  await expect(page.getByText("懂了，按你刚说的来")).toBeVisible();
+  await expect(
+    page.getByLabel("对话").getByText("懂了，按你刚说的来"),
+  ).toBeVisible();
   await expect(
     page.getByText("材料已就位，下面直接继续。"),
   ).toBeVisible();
@@ -552,10 +554,100 @@ try {
     path: path.join(shots, "20-delegation-done.png"),
     fullPage: true,
   });
+
+  // -----------------------------------------------------------------------
+  // GS-0: goal stewardship. The worker finishing is not the goal finishing:
+  // the steward reviews the executive result against the ORIGINAL goal,
+  // parks with a visible next step (no dead end), keeps the Owner's verbatim
+  // wording on record, and states the honest capability boundary (read-only
+  // worker cannot implement improvements).
+  // -----------------------------------------------------------------------
+  await expect(
+    page.locator('[data-goal-status="progressing"]'),
+  ).toBeVisible();
+  await expect(page.getByText(/这一轮我先到这里/)).toBeVisible();
+  await expect(
+    page.getByText(/你最初说：我想把这个演示项目做得更好/),
+  ).toBeVisible();
+  await expect(page.getByLabel("对话").getByText(/写入权限/)).toBeVisible();
+  await expect(page.getByText(/下一步：决定下一步方向/)).toBeVisible();
+  // Explicit continuation (§21): the parked goal resumes through the button.
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(
+    page.getByLabel("对话").getByText(/继续推进：当前没有新的观察结果/),
+  ).toBeVisible();
+  // Owner steering inside an active goal goes to the steward (§23) — a
+  // world-owned machine fact is probed, never bounced back as a question;
+  // the mock steward then closes the goal with a grounded completion note.
   await page
-    .getByRole("button", { name: "收起这份记录", exact: true })
-    .click();
+    .getByLabel("接着做这件事", { exact: true })
+    .fill("顺便查查这台电脑有没有 git");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect
+    .poll(() => page.locator("[data-probe]").count(), { timeout: 30_000 })
+    .toBe(1);
+  const gs0Probe = await page.locator("[data-probe]").last().innerText();
+  assert.match(gs0Probe, /git/);
+  await expect(
+    page.locator('[data-goal-status="complete"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByText("这件事已经完成到说得通的终点。"),
+  ).toBeVisible();
+  await page.screenshot({
+    path: path.join(shots, "21-goal-complete.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "收起这份记录", exact: true }).click();
   assert.equal(await page.getByLabel("执行进度", { exact: true }).count(), 0);
+
+  // GS-0 restart story (§19/§22): a parked goal survives the app restart
+  // with its original wording, is shown honestly as not-resumed, and the
+  // explicit continuation still works. The completed git goal keeps the
+  // composer in active-goal phrasing until 开始另一件事 clears it.
+  await page
+    .getByLabel("接着做这件事", { exact: true })
+    .fill("再把演示项目做得更好一点");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(page.locator('[data-stage="done"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.locator('[data-goal-status="progressing"]'),
+  ).toBeVisible();
+  await page.screenshot({
+    path: path.join(shots, "22-goal-parked.png"),
+    fullPage: true,
+  });
+  await app.close();
+  app = await electron.launch({
+    args: [path.join(root, "dist-electron/electron/next-main.js")],
+    cwd: root,
+    env: {
+      ...baseEnv(),
+      PROMPTER_NEXT_DATA_DIR: data,
+    },
+    timeout: 120_000,
+  });
+  page = await app.firstWindow({ timeout: 120_000 });
+  page.on("pageerror", (e) => failures.push(`B2: ${e.message}`));
+  await page.waitForLoadState("domcontentloaded");
+  await seedConnection(page, mockSettings);
+  await expect(
+    page.locator('[data-goal-status="progressing"]'),
+  ).toBeVisible();
+  await expect(page.getByText(/应用重启过/)).toBeVisible();
+  await expect(
+    page.getByText(/你最初说：再把演示项目做得更好一点/),
+  ).toBeVisible();
+  await page.screenshot({
+    path: path.join(shots, "23-goal-restart.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(
+    page.getByLabel("对话").getByText(/继续推进：当前没有新的观察结果/),
+  ).toBeVisible({ timeout: 30_000 });
 
   // -----------------------------------------------------------------------
   // P0.6.1 §5/§13B: the Connection Settings form is the authority. An
@@ -722,6 +814,9 @@ try {
       "P0.6 dev info shows resolved provider/model/source=应用内显式连接, no key",
       "§33 direct questions stay lightweight (offline + brain answer)",
     "ED-1 delegate_agent: one sentence → folder authority → mock executive loop → reviewed card (开发演示), dismiss",
+    "GS-0 goal stewardship: worker done ≠ goal done — steward parks with next step, original wording shown, honest read-only capability boundary",
+    "GS-0 explicit continuation (继续) resumes a parked goal; owner steering inside a goal routes to the steward (world fact probed, never asked)",
+    "GS-0 goal completes with grounded note; restart restores the parked goal honestly (original wording, no auto-resume) and 继续 still works",
       "P0.6.1 settings form: incomplete save fails loudly, complete save applies immediately",
       "P0.6.1 清除连接 → storage empty, banner shown, model requests stop, direct answers still work",
       "forged scope denied / consent enforced / subframe denied",

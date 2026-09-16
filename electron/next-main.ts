@@ -8,6 +8,9 @@ import { answer, decide } from "../src/next/assistant";
 import { providerState, resolveConnection } from "../src/next/connection";
 import { probeSystem } from "../src/next/system-probe";
 import { DelegationManager } from "../src/next/delegation/executive";
+import { GoalStore } from "../src/next/steward/store";
+import { decideSteward, sanitizeOutcome } from "../src/next/steward/steward";
+import type { GoalMoveOutcome } from "../src/next/steward/types";
 import type { IntelligenceStatus } from "../src/next/types";
 import {
   sanitizeMoveContext,
@@ -55,7 +58,7 @@ async function intelligenceStatus(
     ...STATUS,
   };
 }
-app.setName("Prompter Next ED-1");
+app.setName("Prompter Next GS-0");
 const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
   ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
   : path.join(app.getPath("appData"), "Prompter Next P0");
@@ -80,6 +83,10 @@ const delegation = new DelegationManager({
   },
 });
 delegation.restore();
+// GS-0 goal stewardship: one persistent goal record, restored at boot
+// (§19/§22) — shown honestly, never resumed.
+const goalStore = new GoalStore(path.join(app.getPath("userData"), "goal"));
+goalStore.restore();
 let server: ChildProcess | undefined;
 let window: BrowserWindow | undefined;
 let closing = false;
@@ -191,6 +198,62 @@ function register(): void {
     return delegation.answerGate(choice);
   });
   handle("next:delegate-dismiss", () => delegation.dismiss());
+  // GS-0 goal stewardship. The goal record lives here, not in the renderer:
+  // the original Owner wording is written once (§22), decisions and outcomes
+  // are recorded with their guard notes, and restore never resumes work.
+  handle("next:goal-state", () => goalStore.current());
+  handle("next:goal-begin", (text: string, firstMove?: unknown) => {
+    if (typeof text !== "string" || !text.trim())
+      throw new Error("先说一说想做成什么。");
+    if (text.length > 8000) throw new Error("输入过长，请缩短后重试。");
+    const move =
+      firstMove && typeof firstMove === "object"
+        ? (firstMove as {
+            move?: unknown;
+            understoodGoal?: unknown;
+            response?: unknown;
+            settlesGoal?: unknown;
+            humanQuestion?: unknown;
+            materialRequest?: unknown;
+          })
+        : undefined;
+    return goalStore.begin(
+      text,
+      move && typeof move.move === "string"
+        ? {
+            move: move.move,
+            understoodGoal:
+              typeof move.understoodGoal === "string" ? move.understoodGoal : "",
+            response: typeof move.response === "string" ? move.response : "",
+            settlesGoal: move.settlesGoal === true ? true : move.settlesGoal === false ? false : undefined,
+            humanQuestion:
+              typeof move.humanQuestion === "string" ? move.humanQuestion : undefined,
+            materialRequest:
+              move.materialRequest &&
+              typeof move.materialRequest === "object" &&
+              typeof (move.materialRequest as { reason?: unknown }).reason === "string"
+                ? { reason: (move.materialRequest as { reason: string }).reason }
+                : undefined,
+          }
+        : undefined,
+    );
+  });
+  handle("next:goal-clear", () => goalStore.clear());
+  handle(
+    "next:steward-outcome",
+    (
+      settings: ProviderSettings,
+      rawOutcome: GoalMoveOutcome,
+      opts: { newEpisode?: boolean; materialAttached?: boolean },
+    ) => {
+      const outcome = sanitizeOutcome(rawOutcome);
+      if (!outcome) throw new Error("这一步的结果没有记录成功，请重试。");
+      return decideSteward(goalStore, settings, outcome, {
+        newEpisode: opts?.newEpisode === true,
+        materialAttached: opts?.materialAttached === true,
+      });
+    },
+  );
 }
 async function ready(url: string): Promise<void> {
   const deadline = Date.now() + 90_000;
@@ -277,7 +340,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next ED-1",
+        title: "Prompter Next GS-0",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),

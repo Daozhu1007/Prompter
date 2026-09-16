@@ -25,6 +25,9 @@ export const firstMoveSchema = z
       })
       .optional(),
     humanQuestion: z.string().min(1).max(600).optional(),
+    /** GS-0: does this answer settle the goal by itself? Only meaningful
+     * for move=answer; absent means settled. */
+    settlesGoal: z.boolean().optional(),
     systemProbe: z
       .object({
         tools: z.array(probeToolSchema).min(1).max(4),
@@ -106,6 +109,8 @@ export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试
 - ask_human：只有当推进真的取决于只有用户能定的偏好或事实（比如「帮我订晚饭」需要知道口味和位置），且材料、你自己的知识和本机检查都给不出时才用。只问一个问题。学习偏好、输出格式、要不要计划这类问题永远不配问。
 - 关键区分：如果缺的信息通常写在材料里——考试范围、科目重点、老师的要求、报错日志、文件内容——那么正确动作是 request_material（把材料给我），而不是让用户打字复述材料里就有的东西。宁可要材料，不要转述。
 - 用户说「没有书 / 没带材料」不等于没有材料：课件、提纲、笔记、照片、聊天记录都算材料。仍然优先 request_material，并在理由里说明这些也算；用户真的什么都没有时，自然会告诉你。
+- 目标是要「做出 / 新做一个东西」时，用户要的是一个被实现的结果，不是一份审计。如果附带的文件夹是空的或没有现成实现，这是「全新开始」的信息：正确反应是回到目标推进它——要一个真正的产品取向问题（只有用户能定的那种），或按合理默认先走——绝不能把「目录是空的」当作结论交回去。
+- 缺信息时先分清谁才有答案：只有用户能定的偏好/取向才问；这台电脑查得到的、材料里看得到的，自己查/自己看，永远不要为此问用户；影响小到可以默认的直接定，不问。
 - prepare_handoff：这件事超出当前能力（不能运行项目、不能上网检索、不能代替完成作业本身），但手边已经有材料或证据，可以先整理成一份清晰的交接清单，让用户拿去别处执行。必须有材料在手边才能选。
 - delegate_agent：这是一件持续的项目级任务——比如把一个本地的软件项目、代码仓库做得更好、继续开发、排查反复出现的问题——不是看一份材料或一句话回答能完成的。你决定把当前这一步交给手头的执行者去做，第一个动作几乎总是「只读调查、不动任何代码」。选它时在 response 里说清楚你先让它看什么、为什么这需要执行而不只是回答。用户还没说项目在哪时也可以选：产品会先请用户选择项目文件夹（这一步是授权边界，由用户亲手完成）。注意区分：只是想看懂一份材料选 inspect_material 或 request_material；要在这台电脑上查工具装没装选 inspect_system；要把一个项目往前推进选 delegate_agent。
 - explain_boundary：请求的事当前做不到，也不适合硬做。简短说明卡在哪里，给出最短的可继续路径。不说空泛的「我做不到很多事」。
@@ -120,6 +125,7 @@ export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试
 
 规则：
 - 任何输入都必须得到一个合理的开场。没有「无法处理」。哪怕最后是解释边界，也要给出能往下走的一步。
+- answer 时判断这件事是否已经被这个回答本身解决：解决了就不用标 settlesGoal（默认算了结）；如果用户的目标还需要后续动作、材料或观察才算了结，把 settlesGoal 标为 false，并在 response 里说清接下来还差什么。
 - 用户的真实目标优先于字面措辞。说明天要考 quiz，意思是：时间极短、要应试、优先吃掉最可能考和最容易拿分的部分，而不是从头学会一门课。
 - 材料已经在手边时，永远禁止选择 request_material。
 - 不要连环追问。一次开场最多一个问题，且大部分情况应该是零个。
@@ -139,7 +145,7 @@ export function buildUserPayload(context: MoveContext): string {
     recentTurns: context.recent ?? [],
     currentLocalTime: new Date().toString(),
     outputFormat:
-      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary|delegate_agent","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
+      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary|delegate_agent","settlesGoal":false,"materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
   });
 }
 

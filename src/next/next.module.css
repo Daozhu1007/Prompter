@@ -371,6 +371,61 @@
 .goal > button {
   padding-left: 0;
 }
+/* GS-0 goal stewardship panel */
+.originalGoal {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 2px 0 10px;
+  overflow-wrap: anywhere;
+}
+.goalStatus {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  margin: 8px 0 4px;
+}
+.statusChip {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.status_progressing,
+.status_understanding {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.status_needs_human {
+  color: #b45309;
+  border-color: #b45309;
+}
+.status_blocked {
+  color: #b3261e;
+  border-color: #b3261e;
+}
+.status_complete {
+  color: #1b7f4d;
+  border-color: #1b7f4d;
+}
+.goalNext {
+  font-size: 14px;
+  margin: 6px 0;
+}
+.goalLog {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.goalLog ul {
+  margin: 8px 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
 .scope {
   border: 1px solid var(--line);
   border-radius: 12px;

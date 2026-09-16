@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  GoalBeginMove,
+  GoalMoveOutcome,
   MoveContext,
   NextBridge,
   ProviderSettings,
@@ -34,5 +36,14 @@ const bridge: NextBridge = {
   delegateAnswer: (choice: "A" | "B") =>
     ipcRenderer.invoke("next:delegate-answer", choice),
   delegateDismiss: () => ipcRenderer.invoke("next:delegate-dismiss"),
+  goalState: () => ipcRenderer.invoke("next:goal-state"),
+  goalBegin: (text: string, firstMove?: GoalBeginMove) =>
+    ipcRenderer.invoke("next:goal-begin", text, firstMove),
+  goalClear: () => ipcRenderer.invoke("next:goal-clear"),
+  stewardOutcome: (
+    settings: ProviderSettings,
+    outcome: GoalMoveOutcome,
+    opts: { newEpisode: boolean; materialAttached: boolean },
+  ) => ipcRenderer.invoke("next:steward-outcome", settings, outcome, opts),
 };
 contextBridge.exposeInMainWorld("prompterNext", bridge);

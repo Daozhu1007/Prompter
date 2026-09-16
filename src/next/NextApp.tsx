@@ -6,6 +6,11 @@ import { directAnswer } from "./direct";
 import { handoff } from "./inspection";
 import type { DelegationPublicState } from "./delegation/types";
 import type {
+  GoalMoveOutcome,
+  GoalPublicState,
+  StewardDecision,
+} from "./steward/types";
+import type {
   DecisionResult,
   Evidence,
   FirstMove,
@@ -485,6 +490,136 @@ function DelegationCard({
   );
 }
 
+/** GS-0 goal stewardship panel (§17/§19): what Prompter understood, where
+ * the goal stands, what happens next — with the continuation indicator
+ * always visible and the evidence trail collapsed. */
+const STATUS_LABEL = {
+  understanding: "理解中",
+  progressing: "推进中",
+  needs_human: "等你决定",
+  blocked: "被卡住",
+  complete: "已完成",
+} as const;
+const VIA_LABEL = {
+  "first-move": "开场",
+  steward: "管家",
+  guard: "护栏",
+} as const;
+const UNKNOWN_OWNER_LABEL = {
+  human: "只有你能定",
+  world: "我自己查",
+  defaultable: "我直接定",
+} as const;
+
+function GoalPanel({
+  g,
+  busy,
+  onContinue,
+  onReset,
+}: {
+  g: GoalPublicState;
+  busy: string;
+  onContinue: () => void;
+  onReset: () => void;
+}) {
+  const indicator =
+    g.status === "needs_human"
+      ? "我需要你决定这一件事，才能继续往下走。"
+      : g.status === "blocked"
+        ? "我被这个真实问题卡住了；卡在哪、为什么，都写在下面。"
+        : g.status === "complete"
+          ? "这件事已经完成到说得通的终点。"
+          : g.parked
+            ? "这一轮我先到这里；事情还没结束，下一步是明确的。"
+            : "我正在继续。";
+  const terminal = g.status === "complete" || g.status === "blocked";
+  return (
+    <section className={s.goal} data-goal-status={g.status}>
+      <div className={s.eyebrow}>正在处理的这件事</div>
+      <h1>{g.workingUnderstanding}</h1>
+      {g.originalGoal !== g.workingUnderstanding && (
+        <p className={s.originalGoal}>你最初说：{g.originalGoal}</p>
+      )}
+      <p className={s.goalStatus}>
+        <span className={`${s.statusChip} ${s[`status_${g.status}`]}`}>
+          {STATUS_LABEL[g.status]}
+        </span>
+        {indicator}
+      </p>
+      {g.nextStep && g.status !== "complete" && g.status !== "blocked" && (
+        <p className={s.goalNext}>
+          下一步：{g.nextStep}
+          {g.parked ? "（这一轮先到这里）" : ""}
+        </p>
+      )}
+      {g.restarted && (
+        <p className={s.muted}>
+          应用重启过：目标和已确认的进展都还在，执行不会自动恢复；要继续就说一声或点「继续」。
+        </p>
+      )}
+      {g.status === "needs_human" && g.pendingQuestion && (
+        <p className={s.question}>{g.pendingQuestion}</p>
+      )}
+      {g.status === "blocked" && g.blockedReason && (
+        <p className={s.muted}>
+          卡点（
+          {g.blockedKind === "capability"
+            ? "能力还没有"
+            : g.blockedKind === "authority"
+              ? "权限没有给"
+              : "证据拿不到"}
+          ）：{g.blockedReason}
+        </p>
+      )}
+      {g.status === "complete" && g.completionNote && (
+        <p className={s.muted}>完成的依据：{g.completionNote}</p>
+      )}
+      {g.parked && !terminal && (
+        <button
+          className={s.secondary}
+          disabled={!!busy}
+          onClick={onContinue}
+        >
+          继续 <Icon name="arrow" size={16} />
+        </button>
+      )}
+      <details className={s.goalLog}>
+        <summary>进展记录 · 未决之事 {g.unresolved.length}</summary>
+        {g.unresolved.length > 0 && (
+          <ul>
+            {g.unresolved.map((u, i) => (
+              <li key={i}>
+                {u.description}
+                <span className={s.kindTag}>{UNKNOWN_OWNER_LABEL[u.ownership]}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <ul>
+          {g.moveLog.map((m, i) => (
+            <li key={i}>
+              <span className={s.muted}>
+                {new Date(m.at).toLocaleTimeString("zh-CN")} · {VIA_LABEL[m.via]}
+              </span>{" "}
+              {m.summary || m.move}
+              {m.guardNote && (
+                <p className={s.muted}>护栏：{m.guardNote}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <button
+        className={s.textButton}
+        onClick={onReset}
+        disabled={!!busy}
+      >
+        开始另一件事
+      </button>
+    </section>
+  );
+}
+
 export function NextApp() {
   const [desktop, setDesktop] = useState(false);
   const [theme, setTheme] = useState("light");
@@ -510,12 +645,18 @@ export function NextApp() {
   const [noProvider, setNoProvider] = useState(false);
   const [devInfo, setDevInfo] = useState<IntelligenceStatus | null>(null);
   const [delegation, setDelegation] = useState<DelegationPublicState | null>(null);
+  const [goalInfo, setGoalInfo] = useState<GoalPublicState | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const previewDialog = useRef<HTMLDialogElement>(null);
   const settingsDialog = useRef<HTMLDialogElement>(null);
   const turnId = useRef(0);
-  const stateRef = useRef({ goal, scope, inspection, turns, pendingRequest });
-  stateRef.current = { goal, scope, inspection, turns, pendingRequest };
+  const awaitingDelegation = useRef(false);
+  const prevDelegationStage = useRef<string | null>(null);
+  const busyRef = useRef("");
+  const stateRef = useRef({ goal, scope, inspection, turns, pendingRequest, goalInfo });
+  stateRef.current = { goal, scope, inspection, turns, pendingRequest, goalInfo };
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const active = Boolean(goal);
 
   useEffect(() => {
@@ -546,6 +687,16 @@ export function NextApp() {
         .providerState(loaded)
         .then((state) => setNoProvider(state.status === "none"))
         .catch(() => {});
+    // GS-0: the goal survives restarts (§19/§22) — restored honestly, never
+    // resumed; continuation is explicit.
+    window.prompterNext
+      ?.goalState()
+      .then((restored) => {
+        if (!restored) return;
+        setGoalInfo(restored);
+        setGoal(restored.workingUnderstanding);
+      })
+      .catch(() => {});
   }, []);
   useEffect(() => {
     if (preview) previewDialog.current?.showModal();
@@ -553,6 +704,8 @@ export function NextApp() {
   }, [preview]);
   // ED-1: the delegated executive loop runs in the main process; the UI
   // polls its public state. Polling also surfaces the restart story (§19).
+  // GS-0: a terminal stage while the goal awaits this delegation feeds the
+  // outcome back into stewardship (§15/§16) — worker done ≠ goal done.
   useEffect(() => {
     if (!window.prompterNext) return;
     let stopped = false;
@@ -564,6 +717,42 @@ export function NextApp() {
           setDelegation((prev) =>
             JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
           );
+          const terminal =
+            next.stage === "done" ||
+            next.stage === "stopped" ||
+            next.stage === "failed" ||
+            next.stage === "blocked";
+          // Feed a finished delegation back into stewardship exactly once.
+          // A busy UI does NOT consume the trigger — the next poll retries,
+          // so the goal can never silently lose its outcome (§15).
+          if (
+            terminal &&
+            awaitingDelegation.current &&
+            !next.restartedAfterAppRestart
+          ) {
+            if (busyRef.current) return;
+            prevDelegationStage.current = next.stage;
+            awaitingDelegation.current = false;
+            void run("继续这件事", () =>
+              stewardChain(
+                {
+                  kind: "delegation",
+                  stage: next.stage,
+                  outcome: next.outcome,
+                  reviewSummary: next.review?.summaryForOwner ?? null,
+                  counts: next.review?.counts ?? null,
+                  missedAreas: next.review?.missedAreas ?? [],
+                  workerMisunderstood: next.review?.workerMisunderstood ?? false,
+                  error: next.error,
+                },
+                { newEpisode: false },
+              ),
+            );
+            return;
+          }
+          const prevStage = prevDelegationStage.current;
+          prevDelegationStage.current = next.stage;
+          if (!prevStage || prevStage === next.stage) return;
         })
         .catch(() => {});
     };
@@ -592,9 +781,10 @@ export function NextApp() {
     setTurns((prev) => [...prev, { ...turn, id: turnId.current } as Turn]);
   }
   async function run(label: string, work: () => Promise<void>) {
-    if (busy) return;
+    if (busyRef.current) return;
     setError("");
     setNotice("");
+    busyRef.current = label;
     setBusy(label);
     try {
       await work();
@@ -608,6 +798,7 @@ export function NextApp() {
           : "这一步没有完成。请重试。",
       );
     } finally {
+      busyRef.current = "";
       setBusy("");
     }
   }
@@ -642,15 +833,35 @@ export function NextApp() {
       inputRef.current?.focus();
       if (chosen && stateRef.current.goal) {
         setBusy("只读查看中 · 尚未修改任何文件");
-        await inspectChosen(chosen, stateRef.current.goal);
+        const insp = await inspectChosen(chosen, stateRef.current.goal);
+        // GS-0 §15: a material attachment is a goal event — stewardship
+        // sees the observation and decides what is next.
+        if (stateRef.current.goalInfo)
+          await stewardChain(materialOutcome(insp), { newEpisode: true });
       }
     });
   }
   async function inspectChosen(target: Scope, goalText: string) {
     setInspection(null);
-    setInspection(
-      await window.prompterNext!.inspect(target.id, goalText.slice(0, 8000)),
+    const result = await window.prompterNext!.inspect(
+      target.id,
+      goalText.slice(0, 8000),
     );
+    setInspection(result);
+    return result;
+  }
+  /** §17: the observation crosses into stewardship bounded — texts and
+   * counts, never excerpts, never paths. */
+  function materialOutcome(insp: Inspection): GoalMoveOutcome {
+    return {
+      kind: "inspect_material",
+      counts: insp.counts,
+      findings: insp.findings
+        .filter((f) => f.state !== "unknown")
+        .slice(0, 12)
+        .map((f) => f.text),
+      limitations: insp.limitations.slice(0, 8),
+    };
   }
   function buildContext(text: string): MoveContext {
     const { goal: g, scope: sc, inspection: insp, pendingRequest: pend } =
@@ -695,7 +906,118 @@ export function NextApp() {
       text: `${res.message}可以重试。`,
       retryInput: text,
     });
-  }  /** The decision layer recommends; the product enforces what is possible. */
+  }  /** The decision layer recommends; the product enforces what is possible.
+   * GS-0: returns the move's observation outcome (if any) so stewardship can
+   * take the result from here (§15). */
+  async function applyMove(move: FirstMove): Promise<GoalMoveOutcome | null> {
+    if (move.move !== "answer" || stateRef.current.goal)
+      setGoal(move.understoodGoal);
+    switch (move.move) {
+      case "answer":
+      case "explain_boundary":
+        appendTurn({ role: "prompter", kind: "answer", text: move.response });
+        return null;
+      case "ask_human":
+      case "request_material":
+        if (move.move === "request_material")
+          setPendingRequest(
+            move.materialRequest?.reason ?? "往下做需要看材料",
+          );
+        appendTurn({ role: "prompter", kind: "move", move });
+        return null;
+      case "inspect_material": {
+        const target = stateRef.current.scope;
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text: `${move.response}\n我先只读看一遍这批材料。`,
+        });
+        if (!target) return null;
+        setBusy("只读查看中 · 尚未修改任何文件");
+        const insp = await inspectChosen(
+          target,
+          move.understoodGoal || stateRef.current.goal,
+        );
+        return materialOutcome(insp);
+      }
+      case "inspect_system": {
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text: `${move.response}\n我开始只读检查这台电脑（不安装、不修改、不执行用户脚本）。`,
+        });
+        const results = await window.prompterNext!.probe(
+          move.systemProbe!.tools,
+        );
+        appendTurn({ role: "prompter", kind: "probe", results });
+        return {
+          kind: "inspect_system",
+          results: results.map((r) => ({
+            tool: r.tool,
+            status: r.status,
+            version: r.status === "found" ? r.version : undefined,
+          })),
+        };
+      }
+      case "delegate_agent": {
+        appendTurn({ role: "prompter", kind: "move", move });
+        if (!window.prompterNext) {
+          appendTurn({
+            role: "prompter",
+            kind: "note",
+            text: "这个执行步骤需要本机入口。在仓库运行 npm run next:desktop 即可打开完整产品。",
+          });
+          return null;
+        }
+        const delegateGoal =
+          move.understoodGoal || stateRef.current.goal || "";
+        if (delegateGoal) setGoal(delegateGoal);
+        // §22: with a goal record, the Owner's verbatim original wording is
+        // the provenance source; otherwise the last user turn is.
+        const goalInfo = stateRef.current.goalInfo;
+        const userTurns = stateRef.current.turns.filter(
+          (t) => t.role === "user",
+        );
+        const ownerWording =
+          goalInfo?.originalGoal ??
+          (userTurns.length
+            ? userTurns[userTurns.length - 1].text
+            : delegateGoal);
+        const state = await window.prompterNext.delegateStart(
+          delegateGoal,
+          settingsRef.current,
+          ownerWording,
+        );
+        awaitingDelegation.current = ![
+          "done",
+          "stopped",
+          "failed",
+          "blocked",
+          "idle",
+        ].includes(state.stage);
+        if (state.stage === "idle" && state.error) {
+          setNotice(state.error);
+          setDelegation(null);
+          return null;
+        }
+        setDelegation(state);
+        return null;
+      }
+      case "prepare_handoff": {
+        const insp = stateRef.current.inspection;
+        setArtifact(
+          handoff(insp!, stateRef.current.goal || move.understoodGoal),
+        );
+        appendTurn({
+          role: "prompter",
+          kind: "answer",
+          text: `${move.response}\n交接清单已经备好在下方：里面是从材料里能核实的内容和明确的未完成项。这里没有运行、修改或提交任何东西。`,
+        });
+        return null;
+      }
+    }
+  }
+  /** The decision layer recommends; the product enforces what is possible. */
   function repairMove(move: FirstMove): FirstMove {
     const hasMaterial = Boolean(stateRef.current.scope);
     if (move.move === "request_material" && hasMaterial)
@@ -726,100 +1048,178 @@ export function NextApp() {
       };
     return move;
   }
-  async function applyMove(move: FirstMove) {
-    if (move.move !== "answer" || stateRef.current.goal)
-      setGoal(move.understoodGoal);
-    switch (move.move) {
+  /** GS-0 §22: the goal record starts with the Owner's verbatim words; the
+   * brain's restatement becomes the working understanding. Settled answers
+   * never create a goal (simple Q&A stays lightweight, §33). */
+  async function beginGoalIfNeeded(text: string, move: FirstMove) {
+    const startsGoal = move.move !== "answer" || move.settlesGoal === false;
+    if (!startsGoal || !window.prompterNext) return;
+    const g = await window.prompterNext.goalBegin(text, {
+      move: move.move,
+      understoodGoal: move.understoodGoal,
+      response: move.response,
+      settlesGoal: move.settlesGoal,
+      humanQuestion: move.humanQuestion,
+      materialRequest: move.materialRequest,
+    });
+    setGoalInfo(g);
+    setGoal(g.workingUnderstanding);
+  }
+  /** GS-0 §15: one steward decision per round; the chain continues only
+   * through observation moves (inspection, probes) while the episode budget
+   * (main-enforced, §21) allows. Everything else — a spoken update, a
+   * question, delegation, a terminal state — ends the chain here. */
+  async function stewardChain(
+    outcome: GoalMoveOutcome,
+    opts: { newEpisode: boolean },
+  ): Promise<void> {
+    const bridge = window.prompterNext;
+    if (!bridge) return;
+    let nextOutcome: GoalMoveOutcome | null = outcome;
+    let newEpisode = opts.newEpisode;
+    for (let guard = 0; guard < 4 && nextOutcome; guard++) {
+      const res = await bridge.stewardOutcome(
+        settingsRef.current,
+        nextOutcome,
+        {
+          newEpisode,
+          materialAttached: Boolean(stateRef.current.scope),
+        },
+      );
+      newEpisode = false;
+      nextOutcome = null;
+      if (res.state) {
+        setGoalInfo(res.state);
+        setGoal(res.state.workingUnderstanding);
+      }
+      if (!res.ok) {
+        appendTurn({
+          role: "prompter",
+          kind: "note",
+          text:
+            res.reason === "no-provider"
+              ? "当前未连接 AI 服务，这一步的目标判断没有执行；目标和已有进展都还在，本地查看和安全检查不受影响。要继续，可以在「连接设置」里显式连接一个服务，然后点「继续」。"
+              : `${res.message ?? "这一步的目标判断没有完成。"}目标还在，可以点「继续」再试一次。`,
+        });
+        return;
+      }
+      const parked = res.state.parked;
+      nextOutcome = await executeStewardDecision(res.decision, res.state);
+      if (parked) nextOutcome = null;
+    }
+  }
+  /** Executes one steward decision. Returns the observation outcome only for
+   * moves whose result should feed the next steward round. */
+  async function executeStewardDecision(
+    d: StewardDecision,
+    g: GoalPublicState,
+  ): Promise<GoalMoveOutcome | null> {
+    const bridge = window.prompterNext;
+    if (!bridge) return null;
+    switch (d.move) {
       case "answer":
-      case "explain_boundary":
-        appendTurn({ role: "prompter", kind: "answer", text: move.response });
-        return;
+      case "complete":
+        appendTurn({ role: "prompter", kind: "answer", text: d.response });
+        return null;
+      case "blocked":
+        appendTurn({ role: "prompter", kind: "note", text: d.response });
+        return null;
       case "ask_human":
+        appendTurn({
+          role: "prompter",
+          kind: "move",
+          move: {
+            understoodGoal: g.workingUnderstanding,
+            response: d.response,
+            move: "ask_human",
+            humanQuestion: d.humanQuestion?.question,
+          },
+        });
+        return null;
       case "request_material":
-        if (move.move === "request_material")
-          setPendingRequest(
-            move.materialRequest?.reason ?? "往下做需要看材料",
-          );
-        appendTurn({ role: "prompter", kind: "move", move });
-        return;
+        setPendingRequest(
+          d.materialRequest?.reason ?? "往下做需要看材料",
+        );
+        appendTurn({
+          role: "prompter",
+          kind: "move",
+          move: {
+            understoodGoal: g.workingUnderstanding,
+            response: d.response,
+            move: "request_material",
+            materialRequest: d.materialRequest,
+          },
+        });
+        return null;
       case "inspect_material": {
         const target = stateRef.current.scope;
         appendTurn({
           role: "prompter",
           kind: "note",
-          text: `${move.response}\n我先只读看一遍这批材料。`,
+          text: `${d.response}\n我直接只读看一遍。`,
         });
-        if (target) {
-          setBusy("只读查看中 · 尚未修改任何文件");
-          await inspectChosen(
-            target,
-            move.understoodGoal || stateRef.current.goal,
-          );
-        }
-        return;
+        if (!target) return null;
+        setBusy("只读查看中 · 尚未修改任何文件");
+        const insp = await inspectChosen(
+          target,
+          g.workingUnderstanding || stateRef.current.goal,
+        );
+        return materialOutcome(insp);
       }
       case "inspect_system": {
         appendTurn({
           role: "prompter",
           kind: "note",
-          text: `${move.response}\n我开始只读检查这台电脑（不安装、不修改、不执行用户脚本）。`,
+          text: `${d.response}\n我开始只读检查这台电脑（不安装、不修改、不执行用户脚本）。`,
         });
-        const results = await window.prompterNext!.probe(
-          move.systemProbe!.tools,
-        );
+        const results = await bridge.probe(d.systemProbe!.tools);
         appendTurn({ role: "prompter", kind: "probe", results });
-        return;
+        return {
+          kind: "inspect_system",
+          results: results.map((r) => ({
+            tool: r.tool,
+            status: r.status,
+            version: r.status === "found" ? r.version : undefined,
+          })),
+        };
       }
       case "delegate_agent": {
-        appendTurn({ role: "prompter", kind: "move", move });
-        if (!window.prompterNext) {
-          appendTurn({
-            role: "prompter",
-            kind: "note",
-            text: "这个执行步骤需要本机入口。在仓库运行 npm run next:desktop 即可打开完整产品。",
-          });
-          return;
-        }
+        appendTurn({
+          role: "prompter",
+          kind: "move",
+          move: {
+            understoodGoal: g.workingUnderstanding,
+            response: d.response,
+            move: "delegate_agent",
+          },
+        });
         const delegateGoal =
-          move.understoodGoal || stateRef.current.goal || "";
-        if (delegateGoal) setGoal(delegateGoal);
-        // The move turn is already appended by now; the Owner's verbatim
-        // words are the last USER turn, not the last turn.
-        const userTurns = stateRef.current.turns.filter(
-          (t) => t.role === "user",
-        );
-        const ownerWording = userTurns.length
-          ? userTurns[userTurns.length - 1].text
-          : delegateGoal;
-        const state = await window.prompterNext.delegateStart(
+          g.workingUnderstanding || stateRef.current.goal || "";
+        setGoal(delegateGoal);
+        const state = await bridge.delegateStart(
           delegateGoal,
-          settings,
-          ownerWording,
+          settingsRef.current,
+          g.originalGoal || delegateGoal,
         );
+        awaitingDelegation.current = ![
+          "done",
+          "stopped",
+          "failed",
+          "blocked",
+          "idle",
+        ].includes(state.stage);
         if (state.stage === "idle" && state.error) {
           setNotice(state.error);
           setDelegation(null);
-          return;
+          return null;
         }
         setDelegation(state);
-        return;
-      }
-      case "prepare_handoff": {
-        const insp = stateRef.current.inspection;
-        setArtifact(
-          handoff(insp!, stateRef.current.goal || move.understoodGoal),
-        );
-        appendTurn({
-          role: "prompter",
-          kind: "answer",
-          text: `${move.response}\n交接清单已经备好在下方：里面是从材料里能核实的内容和明确的未完成项。这里没有运行、修改或提交任何东西。`,
-        });
-        return;
+        return null;
       }
     }
   }
   async function submitText(text: string) {
-    if (!text || busy) return;
+    if (!text || busyRef.current) return;
     setError("");
     setNotice("");
     appendTurn({ role: "user", text });
@@ -843,15 +1243,37 @@ export function NextApp() {
         });
         return;
       }
+      // GS-0: while a goal is active, everything the Owner says is steering
+      // that goal — it goes to the steward with the full goal state (§23),
+      // never to a fresh unrelated decision.
+      const g = stateRef.current.goalInfo;
+      const goalActive =
+        g !== null &&
+        g.status !== "complete" &&
+        g.status !== "blocked";
+      if (goalActive) {
+        await stewardChain({ kind: "human_reply", text }, { newEpisode: true });
+        return;
+      }
       const res = await window.prompterNext.firstMove(
         buildContext(text),
-        settings,
+        settingsRef.current,
       );
       if (res.status !== "ok") {
         decisionNote(res, text);
         return;
       }
-      await applyMove(repairMove(res.move));
+      const move = repairMove(res.move);
+      await beginGoalIfNeeded(text, move);
+      const outcome = await applyMove(move);
+      if (!outcome) {
+        // GS-0: an answer that did NOT settle the goal hands straight back
+        // to stewardship — what was said changes the goal state (§15).
+        if (move.move === "answer" && move.settlesGoal === false && stateRef.current.goalInfo)
+          await stewardChain({ kind: "continuation" }, { newEpisode: true });
+        return;
+      }
+      await stewardChain(outcome, { newEpisode: true });
     });
   }
   async function submit(event: FormEvent) {
@@ -862,7 +1284,23 @@ export function NextApp() {
     setDelegation(await window.prompterNext!.delegateStop());
   }
   async function delegateAnswer(choice: "A" | "B") {
-    setDelegation(await window.prompterNext!.delegateAnswer(choice));
+    const st = await window.prompterNext!.delegateAnswer(choice);
+    setDelegation(st);
+    awaitingDelegation.current = false;
+    // GS-0: the gate answer is a goal fact, not the end of the goal —
+    // stewardship decides what the choice changes (§15).
+    if (stateRef.current.goalInfo) {
+      await run("继续这件事", () =>
+        stewardChain(
+          {
+            kind: "gate_answer",
+            question: st.gate?.question ?? "",
+            choice: st.gateAnswer ?? (choice === "A" ? "A" : "B"),
+          },
+          { newEpisode: false },
+        ),
+      );
+    }
   }
   async function delegateDismiss() {
     setDelegation(await window.prompterNext!.delegateDismiss());
@@ -872,12 +1310,12 @@ export function NextApp() {
     setSuggestion("");
     setArtifact("");
     setShare(false);
-    await run("只读查看中 · 尚未修改任何文件", async () =>
-      inspectChosen(scope, goal),
-    );
+    await run("只读查看中 · 尚未修改任何文件", async () => {
+      await inspectChosen(scope, goal);
+    });
   }
   async function reset() {
-    if (busy) return;
+    if (busyRef.current) return;
     if (scope) await window.prompterNext?.revoke(scope.id);
     setGoal("");
     setTurns([]);
@@ -892,7 +1330,19 @@ export function NextApp() {
     setArtifact("");
     setShare(false);
     setPendingRequest(null);
+    setGoalInfo(null);
+    awaitingDelegation.current = false;
+    prevDelegationStage.current = null;
+    void window.prompterNext?.goalClear().catch(() => {});
     inputRef.current?.focus();
+  }
+  /** GS-0 §21: the explicit continuation mechanism — a parked goal resumes
+   * only through this button or the next thing the Owner says. */
+  async function continueGoal() {
+    if (busyRef.current) return;
+    await run("继续这件事", () =>
+      stewardChain({ kind: "continuation" }, { newEpisode: true }),
+    );
   }
   /** P0.6.1: the in-app connection is the only authority. Saving applies it
    * immediately; an incomplete explicit connection fails loudly instead of
@@ -1072,7 +1522,7 @@ export function NextApp() {
           aria-label="Prompter · 开始另一件事"
         >
           <span className={s.mark}>p</span>prompter{" "}
-          <span className={s.version}>NEXT · ED-1</span>
+          <span className={s.version}>NEXT · GS-0</span>
         </button>
         <nav aria-label="应用">
           <button
@@ -1155,6 +1605,13 @@ export function NextApp() {
             </h1>
             <p>我来判断怎么开始，先走第一步；方向偏了，你随时纠正。</p>
           </section>
+        ) : goalInfo ? (
+          <GoalPanel
+            g={goalInfo}
+            busy={busy}
+            onContinue={() => void continueGoal()}
+            onReset={() => void reset()}
+          />
         ) : active ? (
           <section className={s.goal}>
             <div className={s.eyebrow}>正在处理的这件事</div>
@@ -1541,9 +1998,11 @@ export function NextApp() {
             onChange={(e) => setInput(e.target.value)}
             maxLength={8000}
             placeholder={
-              active
-                ? "接着说；理解偏了就直接纠正我…"
-                : "说说你想做成的事，哪怕还不知道从哪开始…"
+              goalInfo?.status === "needs_human"
+                ? "直接回答上面的问题就行…"
+                : active
+                  ? "接着说；理解偏了就直接纠正我…"
+                  : "说说你想做成的事，哪怕还不知道从哪开始…"
             }
             rows={active ? 2 : 3}
             disabled={!!busy}

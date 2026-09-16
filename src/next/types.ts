@@ -1,3 +1,15 @@
+import type {
+  GoalBeginMove,
+  GoalMoveOutcome,
+  GoalPublicState,
+  StewardOutcomeResult,
+} from "./steward/types";
+export type {
+  GoalBeginMove,
+  GoalMoveOutcome,
+  GoalPublicState,
+  StewardOutcomeResult,
+} from "./steward/types";
 import type { DelegationPublicState } from "./delegation/types";
 
 export type Provenance = "observed" | "inferred" | "unknown";
@@ -79,6 +91,11 @@ export type FirstMove = {
   understoodGoal: string;
   response: string;
   move: FirstMoveKind;
+  /** GS-0: set by the brain on `answer` — did this reply settle the goal
+   * itself? True/absent: no stewardship follows (simple Q&A stays
+   * lightweight, §33). False: the goal stays open and the steward decides
+   * what is next after the answer is delivered. */
+  settlesGoal?: boolean;
   materialRequest?: {
     kind: "files" | "folder" | "either";
     reason: string;
@@ -195,6 +212,16 @@ export type NextBridge = {
   delegateStop: () => Promise<DelegationPublicState>;
   delegateAnswer: (choice: "A" | "B") => Promise<DelegationPublicState>;
   delegateDismiss: () => Promise<DelegationPublicState>;
+  /** GS-0 goal stewardship: the persistent goal record (original wording
+   * immutable), and the steward decision taken after every move outcome. */
+  goalState: () => Promise<GoalPublicState | null>;
+  goalBegin: (text: string, firstMove?: GoalBeginMove) => Promise<GoalPublicState>;
+  goalClear: () => Promise<void>;
+  stewardOutcome: (
+    settings: ProviderSettings,
+    outcome: GoalMoveOutcome,
+    opts: { newEpisode: boolean; materialAttached: boolean },
+  ) => Promise<StewardOutcomeResult>;
 };
 declare global {
   interface Window {
