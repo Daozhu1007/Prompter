@@ -10,7 +10,8 @@ export type {
   GoalPublicState,
   StewardOutcomeResult,
 } from "./steward/types";
-import type { DelegationPublicState } from "./delegation/types";
+import type { DelegationAuthority, DelegationPublicState } from "./delegation/types";
+export type { DelegationAuthority } from "./delegation/types";
 
 export type Provenance = "observed" | "inferred" | "unknown";
 export type Evidence = {
@@ -96,6 +97,11 @@ export type FirstMove = {
    * lightweight, §33). False: the goal stays open and the steward decides
    * what is next after the answer is delivered. */
   settlesGoal?: boolean;
+  /** AR-0: delegation intent when move is delegate_agent. "build" asks for
+   * the write-capable run (recorded reversible baseline + mechanical
+   * reality checks); absent/other = the proven read-only delegation. The
+   * product, not the model, decides what the authority actually is. */
+  delegateAuthority?: "read-only" | "build";
   materialRequest?: {
     kind: "files" | "folder" | "either";
     reason: string;
@@ -201,17 +207,22 @@ export type NextBridge = {
   probe: (tools: string[]) => Promise<ProbeResult[]>;
   intelligenceStatus: (settings: ProviderSettings) => Promise<IntelligenceStatus>;
   /** ED-1 executive loop: start (asks the folder permission boundary),
-   * poll, stop, answer the human gate, dismiss a finished card. */
+   * poll, stop, answer the human gate, dismiss a finished card. AR-0:
+   * authority picks the permission level ("workspace-write" = the recorded,
+   * revertible write run with mechanical reality checks). */
   delegateStart: (
     goal: string,
     settings: ProviderSettings,
     /** The Owner's verbatim words, kept for provenance (§17). */
     ownerWording?: string,
+    authority?: DelegationAuthority,
   ) => Promise<DelegationPublicState>;
   delegateState: () => Promise<DelegationPublicState>;
   delegateStop: () => Promise<DelegationPublicState>;
   delegateAnswer: (choice: "A" | "B") => Promise<DelegationPublicState>;
   delegateDismiss: () => Promise<DelegationPublicState>;
+  /** AR-0: restore the authorized folder to the recorded baseline. */
+  delegateRevert: () => Promise<DelegationPublicState>;
   /** GS-0 goal stewardship: the persistent goal record (original wording
    * immutable), and the steward decision taken after every move outcome. */
   goalState: () => Promise<GoalPublicState | null>;

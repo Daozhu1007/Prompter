@@ -119,8 +119,15 @@ export function requestedWorkerModel(config: LlmConfig): string {
 }
 
 /** Builds the per-run scoped config. Returns its path. The key is never
- * written into this file — only the {env:…} placeholder is. */
-export function writeScopedConfig(runDir: string, config: LlmConfig): string {
+ * written into this file — only the {env:…} placeholder is. AR-0: in
+ * workspace-write mode the edit tool is allowed (files inside the authorized
+ * folder); bash stays on the closed read-only allowlist either way, so the
+ * worker can never shell out to write, network, or alter git state. */
+export function writeScopedConfig(
+  runDir: string,
+  config: LlmConfig,
+  authority: "read-only" | "workspace-write" = "read-only",
+): string {
   mkdirSync(runDir, { recursive: true });
   const scoped = {
     $schema: "https://opencode.ai/config.json",
@@ -128,7 +135,7 @@ export function writeScopedConfig(runDir: string, config: LlmConfig): string {
     autoshare: false,
     snapshot: false,
     permission: {
-      edit: "deny",
+      edit: authority === "workspace-write" ? "allow" : "deny",
       webfetch: "deny",
       bash: {
         "git status*": "allow",

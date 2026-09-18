@@ -29,13 +29,25 @@ const bridge: NextBridge = {
   probe: (tools: string[]) => ipcRenderer.invoke("next:probe", tools),
   intelligenceStatus: (settings: ProviderSettings) =>
     ipcRenderer.invoke("next:intelligence-status", settings),
-  delegateStart: (goal: string, settings: ProviderSettings, ownerWording?: string) =>
-    ipcRenderer.invoke("next:delegate-start", goal, settings, ownerWording),
+  delegateStart: (
+    goal: string,
+    settings: ProviderSettings,
+    ownerWording?: string,
+    authority?: "read-only" | "workspace-write",
+  ) =>
+    ipcRenderer.invoke(
+      "next:delegate-start",
+      goal,
+      settings,
+      ownerWording,
+      authority,
+    ),
   delegateState: () => ipcRenderer.invoke("next:delegate-state"),
   delegateStop: () => ipcRenderer.invoke("next:delegate-stop"),
   delegateAnswer: (choice: "A" | "B") =>
     ipcRenderer.invoke("next:delegate-answer", choice),
   delegateDismiss: () => ipcRenderer.invoke("next:delegate-dismiss"),
+  delegateRevert: () => ipcRenderer.invoke("next:delegate-revert"),
   goalState: () => ipcRenderer.invoke("next:goal-state"),
   goalBegin: (text: string, firstMove?: GoalBeginMove) =>
     ipcRenderer.invoke("next:goal-begin", text, firstMove),

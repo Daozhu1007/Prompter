@@ -650,6 +650,79 @@ try {
   ).toBeVisible({ timeout: 30_000 });
 
   // -----------------------------------------------------------------------
+  // AR-0: the first verified reality. One greenfield sentence → the
+  // write-capable delegation (write authority in ONE owner-picked folder,
+  // recorded reversible baseline) → the artifact REALLY exists on disk →
+  // a product-owned mechanical probe answers "can it actually open" →
+  // the steward completes with a grounded note (not because the worker
+  // returned) → 恢复 puts the folder back to empty, verified by the
+  // harness against the real filesystem, not against the UI.
+  // -----------------------------------------------------------------------
+  const greenfield = path.join(runRoot, "greenfield");
+  await fs.mkdir(greenfield, { recursive: true });
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: paths,
+    });
+  }, [greenfield]);
+  await page
+    .getByRole("button", { name: "Prompter · 开始另一件事", exact: true })
+    .click();
+  await page
+    .getByLabel("你想把什么事情办成？", { exact: true })
+    .fill("帮我做一个最小的示例页。");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await expect(
+    page.locator('[data-move="delegate_agent"]'),
+  ).toBeVisible();
+  await expect(page.getByLabel("执行进度", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/已授权文件夹：greenfield（写入授权/),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-stage="done"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  // reality actually observed: the file exists on disk BEFORE the UI claims it
+  assert.ok(
+    (await fs.readdir(greenfield)).includes("index.html"),
+    "artifact must really exist on disk",
+  );
+  await expect(page.getByText(/现实核验/)).toBeVisible();
+  await expect(page.getByText(/✓ 产物结构核验/)).toBeVisible();
+  await expect(page.getByText(/改动 1 个文件/)).toBeVisible();
+  // worker-done ≠ goal-done still holds: completion is the steward's judged,
+  // grounded decision (probe evidence + original goal), never the worker's.
+  await expect(
+    page.locator('[data-goal-status="complete"]'),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByLabel("对话").getByText(/机械核验也过了/),
+  ).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({
+    path: path.join(shots, "24-ar0-built.png"),
+    fullPage: true,
+  });
+  // reversibility, verified against the real filesystem
+  await page
+    .getByRole("button", { name: /恢复到开始前的状态/ })
+    .click();
+  await expect(
+    page.getByText(/已恢复到执行开始前的状态/),
+  ).toBeVisible({ timeout: 30_000 });
+  const leftovers = (await fs.readdir(greenfield)).filter(
+    (n) => n !== ".git",
+  );
+  assert.deepEqual(leftovers, [], "revert must restore the empty folder");
+  await page.screenshot({
+    path: path.join(shots, "25-ar0-reverted.png"),
+    fullPage: true,
+  });
+  await page
+    .getByRole("button", { name: "收起这份记录", exact: true })
+    .click();
+
+  // -----------------------------------------------------------------------
   // P0.6.1 §5/§13B: the Connection Settings form is the authority. An
   // incomplete explicit connection fails loudly; a complete one is applied
   // immediately (resolved state visible in dev info); 清除连接 then removes
@@ -817,6 +890,7 @@ try {
     "GS-0 goal stewardship: worker done ≠ goal done — steward parks with next step, original wording shown, honest read-only capability boundary",
     "GS-0 explicit continuation (继续) resumes a parked goal; owner steering inside a goal routes to the steward (world fact probed, never asked)",
     "GS-0 goal completes with grounded note; restart restores the parked goal honestly (original wording, no auto-resume) and 继续 still works",
+    "AR-0 greenfield build: one sentence → write delegation (recorded baseline) → artifact really written → mechanical probe passes → steward completes with grounded note → 恢复 restores the empty folder (harness-verified on disk)",
       "P0.6.1 settings form: incomplete save fails loudly, complete save applies immediately",
       "P0.6.1 清除连接 → storage empty, banner shown, model requests stop, direct answers still work",
       "forged scope denied / consent enforced / subframe denied",

@@ -550,3 +550,133 @@ describe("GS-0 goal stewardship kernel", () => {
     expect(STEWARD_SYSTEM).toContain("不要让用户替你诊断");
   });
 });
+
+describe("AR-0 stewardship of verified reality", () => {
+  it("the outcome sanitizer bounds probes, authority and changed-file counts", () => {
+    const raw = {
+      kind: "delegation",
+      stage: "done",
+      outcome: "accepted",
+      authority: "workspace-write",
+      reviewSummary: "x".repeat(5000),
+      counts: { strong: 1, weak: 0, speculative: 0 },
+      missedAreas: [],
+      workerMisunderstood: false,
+      probes: Array.from({ length: 20 }, (_, i) => ({
+        name: `probe-${i}`,
+        ok: i < 3,
+      })),
+      changedFiles: 7,
+      error: null,
+    };
+    const clean = sanitizeOutcome(raw);
+    expect(clean).not.toBeNull();
+    if (clean?.kind === "delegation") {
+      expect(clean.authority).toBe("workspace-write");
+      expect(clean.probes).toHaveLength(6);
+      expect(clean.probes!.filter((p) => p.ok)).toHaveLength(3);
+      expect(clean.changedFiles).toBe(7);
+      expect(clean.reviewSummary!.length).toBeLessThanOrEqual(1200);
+    }
+    // unknown authority strings are clamped away, not passed through
+    const weird = sanitizeOutcome({
+      ...raw,
+      authority: "root-everything; rm -rf",
+    });
+    if (weird?.kind === "delegation")
+      expect(weird.authority).not.toContain("rm -rf");
+  });
+
+  it("mock brain: verified build outcome completes the goal with a grounded note; unverified never does", () => {
+    const dir = path.join(os.tmpdir(), "ar0-steward-guard");
+    const s = new GoalStore(dir);
+    s.begin("帮我做一个最小的示例页。");
+    const verified = mockStewardDecision(
+      s.current()!,
+      {
+        kind: "delegation",
+        stage: "done",
+        outcome: "accepted",
+        authority: "workspace-write",
+        reviewSummary: "产物已写入并通过核验。",
+        counts: { strong: 1, weak: 0, speculative: 0 },
+        missedAreas: [],
+        workerMisunderstood: false,
+        probes: [{ name: "产物结构核验", ok: true }],
+        changedFiles: 1,
+        error: null,
+      },
+      false,
+    );
+    // completion is a JUDGED decision with grounded evidence — worker-done
+    // alone would never produce it (read-only case above still parks).
+    expect(verified.move).toBe("complete");
+    expect(verified.completionNote).toContain("产物结构核验");
+    expect(verified.completionNote!.length).toBeGreaterThan(10);
+
+    const s2 = new GoalStore(dir);
+    s2.begin("帮我做一个最小的示例页。");
+    const unverified = mockStewardDecision(
+      s2.current()!,
+      {
+        kind: "delegation",
+        stage: "done",
+        outcome: "unverified",
+        authority: "workspace-write",
+        reviewSummary: "核验没有通过。",
+        counts: null,
+        missedAreas: [],
+        workerMisunderstood: false,
+        probes: [{ name: "构建", ok: false }],
+        changedFiles: 3,
+        error: null,
+      },
+      false,
+    );
+    expect(unverified.move).toBe("answer");
+    expect(unverified.response).toContain("不会把这说成完成");
+  });
+
+  it("mock brain: a decided build direction continues as a build delegation", () => {
+    const dir = path.join(os.tmpdir(), "ar0-steward-build2");
+    const s = new GoalStore(dir);
+    s.begin("帮我做一个贪吃蛇。");
+    const d = mockStewardDecision(
+      s.current()!,
+      { kind: "human_reply", text: "做一个网页版就行" },
+      false,
+    );
+    expect(d.move).toBe("delegate_agent");
+    expect(d.delegateAuthority).toBe("build");
+    // an ordinary steer keeps its proven shape
+    const s2 = new GoalStore(dir);
+    s2.begin("把 FluentMai 做得更好。");
+    const plain = mockStewardDecision(
+      s2.current()!,
+      { kind: "human_reply", text: "先把登录页面做好" },
+      false,
+    );
+    expect(plain.move).toBe("answer");
+  });
+
+  it("the outcome summary and capability inventory carry write authority + mechanical verification", () => {
+    const summary = summarizeOutcome({
+      kind: "delegation",
+      stage: "done",
+      outcome: "accepted",
+      authority: "workspace-write",
+      reviewSummary: "产物已写入并通过核验。",
+      counts: null,
+      missedAreas: [],
+      workerMisunderstood: false,
+      probes: [{ name: "产物结构核验", ok: true }],
+      changedFiles: 1,
+      error: null,
+    });
+    expect(summary).toContain("写入");
+    expect(summary).toContain("产物结构核验通过");
+    // the kernel prompt teaches the build delegation and its honesty rule
+    expect(STEWARD_SYSTEM).toContain("delegateAuthority");
+    expect(STEWARD_SYSTEM).toContain("核验没过就如实说");
+  });
+});

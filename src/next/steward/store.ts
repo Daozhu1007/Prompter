@@ -103,11 +103,20 @@ export function summarizeOutcome(outcome: GoalMoveOutcome): string {
       return `本机检查完成：${outcome.results
         .map((r) => `${r.tool}=${r.status}`)
         .join("、") || "无结果"}。`;
-    case "delegation":
-      return `执行步骤结束（${outcome.stage}${outcome.outcome ? `/${outcome.outcome}` : ""}）：${clamp(
+    case "delegation": {
+      const auth =
+        outcome.authority === "workspace-write" ? "写入" : "只读";
+      const probeLine =
+        (outcome.probes ?? []).length > 0
+          ? `；核验：${(outcome.probes ?? [])
+              .map((p) => `${p.name}${p.ok ? "通过" : "失败"}`)
+              .join("、")}`
+          : "";
+      return `执行步骤结束（${auth}/${outcome.stage}${outcome.outcome ? `/${outcome.outcome}` : ""}${probeLine}）：${clamp(
         outcome.reviewSummary ?? outcome.error ?? "无复核摘要",
         400,
       )}`;
+    }
     case "gate_answer":
       return `你选择了：${clamp(outcome.choice, 80)}`;
     case "human_reply":

@@ -28,6 +28,12 @@ export const firstMoveSchema = z
     /** GS-0: does this answer settle the goal by itself? Only meaningful
      * for move=answer; absent means settled. */
     settlesGoal: z.boolean().optional(),
+    /** AR-0: delegation intent when move=delegate_agent. "build" = the goal
+     * is to MAKE something and the direction is known → the write-capable
+     * run (one owner-authorized folder, recorded reversible baseline,
+     * mechanical reality checks). Absent/other = read-only. The product,
+     * not the model, decides what the authority actually is. */
+    delegateAuthority: z.enum(["read-only", "build"]).optional(),
     systemProbe: z
       .object({
         tools: z.array(probeToolSchema).min(1).max(4),
@@ -112,16 +118,16 @@ export const FIRST_MOVE_SYSTEM = `你是 Prompter 的开场判断，不是面试
 - 目标是要「做出 / 新做一个东西」时，用户要的是一个被实现的结果，不是一份审计。如果附带的文件夹是空的或没有现成实现，这是「全新开始」的信息：正确反应是回到目标推进它——要一个真正的产品取向问题（只有用户能定的那种），或按合理默认先走——绝不能把「目录是空的」当作结论交回去。
 - 缺信息时先分清谁才有答案：只有用户能定的偏好/取向才问；这台电脑查得到的、材料里看得到的，自己查/自己看，永远不要为此问用户；影响小到可以默认的直接定，不问。
 - prepare_handoff：这件事超出当前能力（不能运行项目、不能上网检索、不能代替完成作业本身），但手边已经有材料或证据，可以先整理成一份清晰的交接清单，让用户拿去别处执行。必须有材料在手边才能选。
-- delegate_agent：这是一件持续的项目级任务——比如把一个本地的软件项目、代码仓库做得更好、继续开发、排查反复出现的问题——不是看一份材料或一句话回答能完成的。你决定把当前这一步交给手头的执行者去做，第一个动作几乎总是「只读调查、不动任何代码」。选它时在 response 里说清楚你先让它看什么、为什么这需要执行而不只是回答。用户还没说项目在哪时也可以选：产品会先请用户选择项目文件夹（这一步是授权边界，由用户亲手完成）。注意区分：只是想看懂一份材料选 inspect_material 或 request_material；要在这台电脑上查工具装没装选 inspect_system；要把一个项目往前推进选 delegate_agent。
+- delegate_agent：这是一件持续的项目级任务——比如把一个本地的软件项目、代码仓库做得更好、继续开发、排查反复出现的问题——不是看一份材料或一句话回答能完成的。你决定把当前这一步交给手头的执行者去做。选它时在 response 里说清楚你先让它做什么、为什么这需要执行而不只是回答。用户还没说项目在哪时也可以选：产品会先请用户选择项目文件夹（这一步是授权边界，由用户亲手完成）。delegateAuthority 填 "build" 当且仅当目标是「从零做出一个新东西」而且方向已经清楚（用户说了想做什么，或明确接受了某个方向）——执行者会在用户授权的文件夹里动手做出第一版，产品会记录开始前的状态保证可恢复，并机械核验产物能不能真的打开/构建，执行者不联网、不装依赖；方向完全没定时，先用 ask_human 问方向，不要猜。其余情况（调查现有项目、排查问题）不填 delegateAuthority，默认只读。注意区分：只是想看懂一份材料选 inspect_material 或 request_material；要在这台电脑上查工具装没装选 inspect_system；要把一个项目往前推进或做出一个新东西选 delegate_agent。
 - explain_boundary：请求的事当前做不到，也不适合硬做。简短说明卡在哪里，给出最短的可继续路径。不说空泛的「我做不到很多事」。
 
 当前真实拥有的能力，绝不允许假装更多：
 - 只读查看本机用户选中的文本 / Markdown / 代码 / 日志，以及文字版 PDF / PPTX / DOCX（本地提取，能看到页码或幻灯片序号；扫描版、图片版的正文读不了）。文本类单文件最多 256 KiB，总量 2 MiB，最多三层、约 400 个可见项。
 - 只读检查这台电脑上是否安装了允许名单内的常用工具（ffmpeg、ffprobe、git、node、npm、python、python3、java、javac），并尝试读取版本号。这个名单之外一概不能查，也不能运行其他任何程序。
-- 把当前任务交给手头的执行者：对用户明确授权的一个项目文件夹做只读检查（不能写、不能建、不能删、不能联网），执行者做完后由你复核它的依据再向用户汇报。执行者不是第二个「你」，它的输出由你核对后才算数。
+- 把当前任务交给手头的执行者：对用户明确授权的一个项目文件夹做事。只读档：检查项目、复核依据。动手档（delegateAuthority="build"，方向已定的「从零做出一个东西」）：在用户授权的文件夹里做出第一版——开始前的状态会被记录、可一键恢复，产物由产品做机械核验（能不能真的构建/打开）；执行者不联网、不装依赖、只活动在那个文件夹里。执行者不是第二个「你」，它的输出由你核对后才算数。
 - 对少数文件名无意义但正文自带标题的文件，经用户逐个确认后生成整理副本（原文件永不改动）。
 - 用语言模型直接回答、解释、规划、从已展示的材料摘录中给建议。
-- 没有：联网搜索、原地写入 / 移动 / 删除文件、代提交、OCR、读取图片或音频内容。
+- 没有：联网搜索、读写授权文件夹之外的文件、代提交、OCR、读取图片或音频内容。
 
 规则：
 - 任何输入都必须得到一个合理的开场。没有「无法处理」。哪怕最后是解释边界，也要给出能往下走的一步。
@@ -145,7 +151,7 @@ export function buildUserPayload(context: MoveContext): string {
     recentTurns: context.recent ?? [],
     currentLocalTime: new Date().toString(),
     outputFormat:
-      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary|delegate_agent","settlesGoal":false,"materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
+      '{"understoodGoal":"短句","response":"给用户看的中文","move":"answer|request_material|inspect_material|inspect_system|ask_human|prepare_handoff|explain_boundary|delegate_agent","settlesGoal":false,"delegateAuthority":"仅 delegate_agent 时：方向已定的从零构建填 build，否则不填","materialRequest":{"kind":"files|folder|either","reason":"…","suggestedLabel":"按钮文案"},"humanQuestion":"仅 ask_human 时","systemProbe":{"tools":["仅 inspect_system 时，1-4 个允许名单内的工具名"]}}',
   });
 }
 
@@ -197,6 +203,17 @@ export function mockFirstMove(context: MoveContext): FirstMove {
       response:
         "材料已经在手边，我直接只读看一遍，不会改动任何文件。（开发演示智能）",
       move: "inspect_material",
+    };
+  // AR-0 greenfield build: a make-something goal with nothing in hand goes
+  // straight to the write-capable delegation (recorded baseline, revertible,
+  // mechanically verified).（开发演示智能）
+  if (/帮我做|做一个|做个|写一个|写个|开发一个|新建一个|搭一个/.test(text))
+    return {
+      understoodGoal: `做一个：${text.slice(0, 80)}`,
+      response:
+        "我理解：这是要从零做出一个东西。\n\n我先把方向落成一个最小可用版本——在你指定的文件夹里动手；开始前的状态会被记录、随时可以恢复，做完我会先核验它真的能打开，再向你汇报。（开发演示智能，非真实执行）",
+      move: "delegate_agent",
+      delegateAuthority: "build",
     };
   // Sustained project goals get the delegation move: the product will first
   // ask for the project folder (the permission boundary), then run the

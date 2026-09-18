@@ -80,7 +80,8 @@ function Icon({
     | "check"
     | "close"
     | "sun"
-    | "settings";
+    | "settings"
+    | "history";
   size?: number;
 }) {
   const paths = {
@@ -92,6 +93,7 @@ function Icon({
     close: "m6 6 12 12M6 18 18 6",
     sun: "M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
     settings: "M4 7h16M4 17h16M8 4v6m8 4v6",
+    history: "M3 8V3m0 5h5M3 8a9 9 0 1 1-.5 4M12 7v5l3 3",
   };
   return (
     <svg
@@ -299,11 +301,13 @@ function DelegationCard({
   onStop,
   onAnswer,
   onDismiss,
+  onRevert,
 }: {
   state: DelegationPublicState;
   onStop: () => void;
   onAnswer: (choice: "A" | "B") => void;
   onDismiss: () => void;
+  onRevert: () => void;
 }) {
   const active = ACTIVE_DELEGATION.has(state.stage);
   const terminal =
@@ -311,16 +315,26 @@ function DelegationCard({
     state.stage === "stopped" ||
     state.stage === "failed" ||
     state.stage === "blocked";
+  const write = state.authority === "workspace-write";
   return (
     <section className={s.delegationCard} data-stage={state.stage} aria-label="执行进度">
       <div className={s.eyebrow}>
         <Icon name="shield" size={17} />
-        {active ? "执行中 · 只读" : "已结束 · 只读"}
+        {active
+          ? write
+            ? "执行中 · 写入（可恢复）"
+            : "执行中 · 只读"
+          : write
+            ? "已结束 · 写入"
+            : "已结束 · 只读"}
       </div>
       <h2>{state.goal}</h2>
       {state.workspaceName && (
         <p className={s.muted}>
-          已授权文件夹：{state.workspaceName}（只读，未改动）
+          已授权文件夹：{state.workspaceName}
+          {write
+            ? "（写入授权；开始前的状态已记录，可恢复）"
+            : "（只读，未改动）"}
         </p>
       )}
       {state.ownerVisibleExplanation &&
@@ -370,8 +384,67 @@ function DelegationCard({
 
       {state.gateAnswer && (
         <p className={s.gateAnswerLine}>
-          你的选择已记录：{state.gateAnswer}。这件事先到这里，项目没有被改动；下一次从这里继续。
+          你的选择已记录：{state.gateAnswer}。这件事先到这里，
+          {write
+            ? "改动保留在工作区，可随时恢复"
+            : "项目没有被改动"}
+          ；下一次从这里继续。
         </p>
+      )}
+
+      {write && (state.probes.length > 0 || state.stage === "verifying") && (
+        <div className={s.delegationReview}>
+          <p className={s.muted}>现实核验（产物能不能真的构建/打开）：</p>
+          {state.probes.length > 0 ? (
+            <ul className={s.facts}>
+              {state.probes.map((p, i) => (
+                <li className={s.fact} key={i}>
+                  <p>
+                    {p.ok ? "✓" : "✗"} {p.name}
+                    {p.timedOut ? "（超时）" : ""}
+                    {" "}
+                    <code>{p.command}</code>
+                  </p>
+                  {!p.ok && p.outputTail && (
+                    <p className={s.muted}>输出末尾：{p.outputTail.slice(-400)}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={s.muted}>正在计划核验…</p>
+          )}
+        </div>
+      )}
+
+      {write && state.changes && state.changes.files.length > 0 && (
+        <p className={s.muted}>
+          改动 {state.changes.files.length} 个文件
+          {state.changes.diffstat ? `：${state.changes.diffstat.split("\n").at(-1)}` : ""}
+          <details>
+            <summary>改动清单</summary>
+            {state.changes.files.map((f) => (
+              <p key={f} className={s.muted}>
+                {f}
+              </p>
+            ))}
+          </details>
+        </p>
+      )}
+
+      {state.outcome === "unverified" && (
+        <div role="alert" className={s.delegationError}>
+          核验没有通过（或这次没有适用的机械核验）。按照我的原则，这件事不会被记成「完成」——产物和核验结果都在上面；你可以让我再试一次，或先恢复到开始前的状态。
+        </div>
+      )}
+
+      {state.revertedAt && (
+        <p className={s.muted}>
+          已恢复到执行开始前的状态（{new Date(state.revertedAt).toLocaleString()}）。
+        </p>
+      )}
+      {!state.revertedAt && state.revertNote && (
+        <p className={s.muted}>{state.revertNote}</p>
       )}
 
       {state.review && (state.stage === "done" || state.stage === "stopped") && (
@@ -433,6 +506,11 @@ function DelegationCard({
         {active && state.stage !== "awaiting-authority" && (
           <button className={s.secondary} onClick={onStop}>
             停止 <Icon name="close" size={16} />
+          </button>
+        )}
+        {terminal && state.revertAvailable && (
+          <button className={s.secondary} onClick={onRevert}>
+            恢复到开始前的状态 <Icon name="history" size={16} />
           </button>
         )}
         {terminal && (
@@ -739,10 +817,13 @@ export function NextApp() {
                   kind: "delegation",
                   stage: next.stage,
                   outcome: next.outcome,
+                  authority: next.authority,
                   reviewSummary: next.review?.summaryForOwner ?? null,
                   counts: next.review?.counts ?? null,
                   missedAreas: next.review?.missedAreas ?? [],
                   workerMisunderstood: next.review?.workerMisunderstood ?? false,
+                  probes: next.probes.map((p) => ({ name: p.name, ok: p.ok })),
+                  changedFiles: next.changes?.files.length ?? null,
                   error: next.error,
                 },
                 { newEpisode: false },
@@ -987,6 +1068,7 @@ export function NextApp() {
           delegateGoal,
           settingsRef.current,
           ownerWording,
+          move.delegateAuthority === "build" ? "workspace-write" : "read-only",
         );
         awaitingDelegation.current = ![
           "done",
@@ -1196,10 +1278,13 @@ export function NextApp() {
         const delegateGoal =
           g.workingUnderstanding || stateRef.current.goal || "";
         setGoal(delegateGoal);
+        // AR-0: the steward picks the authority intent ("build" = the
+        // recorded, revertible write run); the product enforces what it is.
         const state = await bridge.delegateStart(
           delegateGoal,
           settingsRef.current,
           g.originalGoal || delegateGoal,
+          d.delegateAuthority === "build" ? "workspace-write" : "read-only",
         );
         awaitingDelegation.current = ![
           "done",
@@ -1304,6 +1389,9 @@ export function NextApp() {
   }
   async function delegateDismiss() {
     setDelegation(await window.prompterNext!.delegateDismiss());
+  }
+  async function delegateRevert() {
+    setDelegation(await window.prompterNext!.delegateRevert());
   }
   async function inspectButton() {
     if (!scope || !goal) return;
@@ -1643,6 +1731,7 @@ export function NextApp() {
               void run("记录你的选择", () => delegateAnswer(choice))
             }
             onDismiss={() => void run("收起记录", delegateDismiss)}
+            onRevert={() => void run("正在恢复到开始前的状态", delegateRevert)}
           />
         )}
 

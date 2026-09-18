@@ -79,10 +79,16 @@ export type GoalMoveOutcome =
       kind: "delegation";
       stage: string;
       outcome: string | null;
+      /** AR-0: which authority the run ran under ("read-only" |
+       * "workspace-write"); absent/null for pre-AR-0 records. */
+      authority?: string | null;
       reviewSummary: string | null;
       counts: { strong: number; weak: number; speculative: number } | null;
       missedAreas: string[];
       workerMisunderstood: boolean;
+      /** AR-0: mechanical reality-check results, bounded. */
+      probes?: { name: string; ok: boolean }[];
+      changedFiles?: number | null;
       error: string | null;
     }
   | { kind: "gate_answer"; question: string; choice: string }
@@ -114,6 +120,11 @@ export type StewardDecision = {
     suggestedLabel?: string;
   };
   systemProbe?: { tools: string[] };
+  /** AR-0: delegation intent. "build" asks for the write-capable run
+   * (workspace-write with recorded reversible baseline + mechanical reality
+   * checks); absent/other = the proven read-only delegation. The product,
+   * not the model, decides what the authority actually is. */
+  delegateAuthority?: "read-only" | "build";
   /** Required for complete (§20): why the OWNER GOAL is at a justified
    * endpoint — grounded, qualitative, no percentage. */
   completionNote?: string;

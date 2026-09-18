@@ -6,12 +6,15 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type {
+  Authority,
   ContractDraft,
   ExecutiveReview,
   ExecutionContract,
   PersistedTask,
+  RealityProbe,
   RefCheck,
   WorkerRunRecord,
+  WorkspaceChanges,
   WorkspaceIntegrity,
   DelegationStage,
   DelegationOutcome,
@@ -49,12 +52,22 @@ export type ProvenanceRecord = {
     modelMismatchNote: string | null;
   };
   backend: { name: string; version: string | null; binary: string | null };
-  workspace: { canonicalPath: string; authority: "read-only" };
+  workspace: {
+    canonicalPath: string;
+    authority: Authority;
+    /** True when the product itself ran `git init` to create a reversible
+     * baseline in an empty folder (recorded, owner-visible). */
+    initializedRepo: boolean;
+  };
   contract: (ExecutionContract | ContractDraft) | null;
   stages: StageTransition[];
   workerRuns: WorkerRunRecord[];
   reviews: { pass: number; review: ExecutiveReview }[];
   refChecks: { pass: number; checks: RefCheck[] }[];
+  /** AR-0: mechanical reality checks and the captured change set. */
+  probes: RealityProbe[];
+  changes: WorkspaceChanges | null;
+  revert: { available: boolean; performedAt: string | null };
   redelegations: number;
   gate: { question: string; answer: string | null } | null;
   integrity: WorkspaceIntegrity | null;
@@ -88,12 +101,15 @@ export function emptyProvenance(runId: string, now = new Date()): ProvenanceReco
       modelMismatchNote: null,
     },
     backend: { name: "opencode", version: null, binary: null },
-    workspace: { canonicalPath: "", authority: "read-only" },
+    workspace: { canonicalPath: "", authority: "read-only", initializedRepo: false },
     contract: null,
     stages: [],
     workerRuns: [],
     reviews: [],
     refChecks: [],
+    probes: [],
+    changes: null,
+    revert: { available: false, performedAt: null },
     redelegations: 0,
     gate: null,
     integrity: null,

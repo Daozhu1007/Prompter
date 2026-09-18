@@ -58,7 +58,7 @@ async function intelligenceStatus(
     ...STATUS,
   };
 }
-app.setName("Prompter Next GS-0");
+app.setName("Prompter Next AR-0");
 const dataPath = process.env.PROMPTER_NEXT_DATA_DIR
   ? path.resolve(process.env.PROMPTER_NEXT_DATA_DIR)
   : path.join(app.getPath("appData"), "Prompter Next P0");
@@ -69,12 +69,20 @@ const local = new LocalMaterials(
 );
 // ED-1 executive loop: one manager per app, its task state and provenance
 // under userData/delegation/. Restored at boot (§19) — shown, never resumed.
+// AR-0: the native folder dialog is the permission boundary for BOTH
+// authority levels; the write level changes the copy, not the mechanism.
 const delegation = new DelegationManager({
   delegationDir: path.join(app.getPath("userData"), "delegation"),
-  pickWorkspace: async () => {
+  pickWorkspace: async (authority: "read-only" | "workspace-write") => {
     const result = await dialog.showOpenDialog(window!, {
-      title: "授权查看项目文件夹 · 只读，不改动任何文件",
-      message: "Prompter 要派执行者只读检查这个项目；选择文件夹即授权。",
+      title:
+        authority === "workspace-write"
+          ? "授权写入项目文件夹 · 开始前的状态会被记录，可一键恢复"
+          : "授权查看项目文件夹 · 只读，不改动任何文件",
+      message:
+        authority === "workspace-write"
+          ? "Prompter 要派执行者在这个文件夹里动手做出/修改东西；执行者不能联网、不能装依赖、只能活动在这个文件夹里。选择文件夹即授权。"
+          : "Prompter 要派执行者只读检查这个项目；选择文件夹即授权。",
       properties: ["openDirectory"],
     });
     return result.canceled || !result.filePaths[0]
@@ -179,16 +187,28 @@ function register(): void {
   // max, model-propagation STOP, honest stop/provenance.
   handle(
     "next:delegate-start",
-    (goal: string, settings: ProviderSettings, ownerWording?: string) => {
+    (
+      goal: string,
+      settings: ProviderSettings,
+      ownerWording?: string,
+      authority?: string,
+    ) => {
       if (typeof goal !== "string" || goal.length > 8000)
         throw new Error("目标文字过长，请缩短后重试。");
+      if (authority !== undefined && authority !== "read-only" && authority !== "workspace-write")
+        throw new Error("未知的执行权限。");
       try {
         fs.appendFileSync(
           path.join(ROOT, ".p0-local", "ed1-debug-ipc.log"),
-          JSON.stringify({ goal, ownerWording }) + "\n",
+          JSON.stringify({ goal, ownerWording, authority }) + "\n",
         );
       } catch {}
-      return delegation.start(goal, settings, ownerWording);
+      return delegation.start(
+        goal,
+        settings,
+        ownerWording,
+        authority === "workspace-write" ? "workspace-write" : "read-only",
+      );
     },
   );
   handle("next:delegate-state", () => delegation.publicState());
@@ -198,6 +218,10 @@ function register(): void {
     return delegation.answerGate(choice);
   });
   handle("next:delegate-dismiss", () => delegation.dismiss());
+  // AR-0: restore the authorized folder to the recorded baseline. The
+  // manager refuses anything that is not a finished write-mode run with a
+  // verified reversible baseline.
+  handle("next:delegate-revert", () => delegation.revert());
   // GS-0 goal stewardship. The goal record lives here, not in the renderer:
   // the original Owner wording is written once (§22), decisions and outcomes
   // are recorded with their guard notes, and restore never resumes work.
@@ -340,7 +364,7 @@ else {
         height: 850,
         minWidth: 600,
         minHeight: 620,
-        title: "Prompter Next GS-0",
+        title: "Prompter Next AR-0",
         backgroundColor: "#f7f6f2",
         webPreferences: {
           preload: path.join(__dirname, "next-preload.js"),
