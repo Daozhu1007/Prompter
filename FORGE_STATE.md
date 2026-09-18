@@ -12,11 +12,11 @@
 
 ## 下一阶段候选（按杠杆排序；动手前重跑愿景 §26 漂移检查）
 
-1. **AR-1：核验阶梯的真实升级**——对真实 npm 项目跑 install/build/test 探针；真实失败构建走 `unverified` → 补派 → 仍失败的完整链路（目前只有 fs 探针和离线假 runner 验证过）。
-2. **AR-1：产物可见**——写入完成后 UI 直接打开/预览产物（index.html 一键在浏览器打开），「接受」从 Owner 心里的一句评价变成一个可记录的动作（produced → checked → accepted 的第三步落地）。
-3. **GS-0 Owner 测试补课提醒**——GS-0 §27 与 AR-0 的 Owner 体验判定都欠着，只有 Owner 能做；在合适的时机整理成一个十分钟试用脚本。
+1. **AR-1a：核验阶梯补全**——install 分支与真实失败构建 → `unverified` → 补派 → 仍失败的完整真实链路（test 分支已被 `PROMPTER_AR0_NPM_REAL=1` 真实验证：真实 worker 产出 package.json+测试，产品真实 `npm test` 1.3s 9 断言全过，outcome 诚实映射）。
+2. **AR-1b：产物可见 + 接受动作**——完成后一键打开/预览产物；把 Owner 的「接受」变成可记录动作（produced → checked → accepted 的第三步落地）。
+3. **GS-0/AR-0 Owner 测试**——整理十分钟试用脚本交 Owner；这是唯一能给出 §28 式判定的事。
 4. **假设账本产品化**（愿景 §10）：「这些是你说的 / 这些是我替你定的 / 这些后来被你改过」的可见层。
-5. Pi worker runtime bakeoff（注意点已存 `PI-WORKER-RUNTIME-CANDIDATE.md`）——仍是「不能修复任何已证瓶颈」的判断，除非瓶颈变化。
+5. Pi worker runtime bakeoff——维持「不解决已证瓶颈」判断，除非瓶颈变化。
 
 ## 边界（不因高效而越界）
 

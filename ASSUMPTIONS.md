@@ -32,7 +32,8 @@
 
 ## 已验证（从「Worker/模型猜的」晋升，2026-09-18 真实运行）
 
-- F3（部分→主链路已证）：OpenCode 1.18.11 `permission.edit: "allow"` 生效且表现为文件工具门；bash 封闭允许清单在写模式下保持封闭（两次真实运行：`read/write` 组合，零 bash、零越界）；worker 遵守不改 git 状态（HEAD 零移动）。剩余开放：npm/python 探针阶梯未对真实包项目跑过。
+- F3（部分→主链路已证）：OpenCode 1.18.11 `permission.edit: "allow"` 生效且表现为文件工具门；bash 封闭允许清单在写模式下保持封闭（两次真实运行：`read/write` 组合，零 bash、零越界）；worker 遵守不改 git 状态（HEAD 零移动）。
 - F6：产物全部留在工作树，`reset --hard 基线 + clean -fd` 恢复语义在真实初始化仓库上成立（恢复后目录为空，harness 断言磁盘）。
+- F4（主分支已证）：npm 探针阶梯对真实 npm 成立——真实 worker 产出 package.json+测试，产品跑了真实 `npm test`（1.3s、9 断言全过），outcome 诚实映射探针结果（`PROMPTER_AR0_NPM_REAL=1` gated 测试，已入库）。仍开放：install 分支（该次 worker 用了零依赖方案，阶梯如实只跑了 test）与真实失败构建 → unverified 链路。
 - 新增记录 F9（Prompter 替 Owner 定）：写入前置=干净仓库或空文件夹（产品 git init）；脏仓库/非空非仓库诚实拒绝。可证伪条件：Owner 高频要求「直接在脏项目上动手」→ 做按文件快照的增量回退。
 - 新增记录 F10：探针阶梯当前覆盖 node/py/静态页；「无适用探针 → unverified」是诚实性要求，不是缺陷。可证伪条件：真实运行中大量合法产物落不进任何阶梯 → 扩阶梯。
