@@ -30,3 +30,11 @@ dist-electron/
 
 # Prompter Next local verification runs (generated fixtures, app data, traces)
 .p0-local/
+
+# Python bytecode caches from local experiment runs
+__pycache__/
+
+# RE:BIRTH experiment local runtime data (session provenance, generated
+# artifacts, smoke shots) — same contract as .p0-local/.rf3-local/: stays
+# out of git, the durable record is the report in docs/.
+rebirth/.local/
