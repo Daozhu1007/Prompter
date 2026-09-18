@@ -48,6 +48,9 @@ const bridge: NextBridge = {
     ipcRenderer.invoke("next:delegate-answer", choice),
   delegateDismiss: () => ipcRenderer.invoke("next:delegate-dismiss"),
   delegateRevert: () => ipcRenderer.invoke("next:delegate-revert"),
+  delegateOpen: (target: "folder" | "artifact") =>
+    ipcRenderer.invoke("next:delegate-open", target),
+  delegateAccept: () => ipcRenderer.invoke("next:delegate-accept"),
   goalState: () => ipcRenderer.invoke("next:goal-state"),
   goalBegin: (text: string, firstMove?: GoalBeginMove) =>
     ipcRenderer.invoke("next:goal-begin", text, firstMove),

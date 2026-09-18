@@ -231,7 +231,7 @@ describe("AR-0 full mock write loop (mock executive + mock worker)", () => {
     expect(existsSync(path.join(ws, "index.html"))).toBe(true);
     expect(final.probes).toHaveLength(1);
     expect(final.probes[0].ok).toBe(true);
-    expect(final.outcome).toBe("accepted");
+    expect(final.outcome).toBe("checked");
     expect(final.changes?.files).toContain("index.html");
     expect(final.revertAvailable).toBe(true);
     expect(final.stageLine).toContain("恢复");
@@ -286,7 +286,7 @@ describe("AR-0 full mock write loop (mock executive + mock worker)", () => {
       goal: "做一个东西",
       stage: "done",
       stageLine: "",
-      outcome: "accepted",
+      outcome: "checked",
       updatedAt: new Date().toISOString(),
       workerRunning: false,
       authority: "workspace-write",
@@ -323,5 +323,150 @@ describe("AR-0 full mock write loop (mock executive + mock worker)", () => {
     const after = await mgr.revert();
     expect(after.revertedAt).toBeTruthy();
     expect(existsSync(path.join(ws, "index.html"))).toBe(false);
+  });
+});
+
+describe("AR-1b open artifact + owner acceptance (§14 produced → checked → accepted)", () => {
+  it("pickArtifactName chooses mechanically from the captured change set", async () => {
+    const { pickArtifactName } = await import(
+      "../../src/next/delegation/executive"
+    );
+    expect(pickArtifactName([])).toBeNull();
+    expect(pickArtifactName(["index.html"])).toBe("index.html");
+    expect(pickArtifactName(["src/app.ts", "index.html"])).toBe("index.html");
+    expect(pickArtifactName(["deep/nested.html", "a.ts"])).toBe(
+      "deep/nested.html",
+    );
+    expect(pickArtifactName(["src/app.ts", "tool.py"])).toBe("tool.py");
+    expect(pickArtifactName(["only-file.txt"])).toBe("only-file.txt");
+    // a package.json alone is not an openable artifact — open the folder
+    expect(pickArtifactName(["package.json"])).toBeNull();
+  });
+
+  it("greenfield run: artifact is openable, Owner accepts once, acceptance is recorded and survives restart", async () => {
+    const dir = tmpDir("ar1-mgr1-");
+    const ws = tmpDir("ar1-ws1-");
+    const mgr = new DelegationManager({
+      delegationDir: dir,
+      pickWorkspace: async () => ws,
+    });
+    const started = await mgr.start(
+      "做一个最小的示例页",
+      mockConnection,
+      "帮我做一个最小的示例页。",
+      "workspace-write",
+    );
+    const final = await untilSettled(mgr, started);
+    expect(final.stage).toBe("done");
+    expect(final.outcome).toBe("checked");
+    // checked, NOT accepted — only the Owner can do that
+    expect(final.ownerAccepted).toBe(false);
+    expect(final.artifactName).toBe("index.html");
+
+    // open targets resolve to existing paths, manager owns them
+    const artifact = mgr.openTarget("artifact");
+    expect(artifact.ok).toBe(true);
+    if (artifact.ok)
+      expect(existsSync(artifact.path)).toBe(true);
+    const folder = mgr.openTarget("folder");
+    expect(folder.ok).toBe(true);
+
+    // the Owner accepts; the product records it exactly once
+    const accepted = mgr.accept();
+    expect(accepted.ownerAccepted).toBe(true);
+    expect(accepted.ownerAcceptedAt).toBeTruthy();
+    const again = mgr.accept();
+    expect(again.ownerAccepted).toBe(true);
+    expect(again.ownerAcceptedAt).toBe(accepted.ownerAcceptedAt);
+
+    // provenance + persisted record carry the acceptance
+    const task = JSON.parse(readFileSync(path.join(dir, "current.json"), "utf8"));
+    expect(task.ownerAccepted).toBe(true);
+    expect(task.artifactName).toBe("index.html");
+    const provRaw = readFileSync(task.provenancePath, "utf8");
+    expect(provRaw).toContain('"acceptance"');
+
+    // acceptance survives an app restart, and 恢复 stays available
+    const mgr2 = new DelegationManager({
+      delegationDir: dir,
+      pickWorkspace: async () => null,
+    });
+    mgr2.restore();
+    const restored = mgr2.publicState();
+    expect(restored.ownerAccepted).toBe(true);
+    expect(restored.artifactName).toBe("index.html");
+    expect(restored.revertAvailable).toBe(true);
+    expect(mgr2.openTarget("artifact").ok).toBe(true);
+  }, 30_000);
+
+  it("after a revert the artifact is gone: open refuses honestly and accept is unavailable", async () => {
+    const dir = tmpDir("ar1-mgr2-");
+    const ws = tmpDir("ar1-ws2-");
+    const mgr = new DelegationManager({
+      delegationDir: dir,
+      pickWorkspace: async () => ws,
+    });
+    const started = await mgr.start(
+      "做一个最小的示例页",
+      mockConnection,
+      "帮我做一个最小的示例页。",
+      "workspace-write",
+    );
+    const final = await untilSettled(mgr, started);
+    expect(final.stage).toBe("done");
+    const after = await mgr.revert();
+    expect(after.revertedAt).toBeTruthy();
+    expect(after.ownerAccepted).toBe(false);
+    const artifact = mgr.openTarget("artifact");
+    expect(artifact.ok).toBe(false);
+    if (!artifact.ok) expect(artifact.reason).toContain("恢复");
+    // accept is a no-op on a reverted run — nothing is there to accept
+    expect(mgr.accept().ownerAccepted).toBe(false);
+  }, 30_000);
+
+  it("a legacy AR-0 record with outcome 'accepted' is restored honestly as 'checked'", async () => {
+    const dir = tmpDir("ar1-mgr3-");
+    const ws = tmpDir("ar1-ws3-");
+    initRepoWithCommit(ws);
+    mockWorkerRun(ws, "做一个东西", "seed3", "workspace-write");
+    persistTask(dir, {
+      runId: "ar1-legacy",
+      goal: "做一个东西",
+      stage: "done",
+      stageLine: "",
+      outcome: "accepted" as never,
+      updatedAt: new Date().toISOString(),
+      workerRunning: false,
+      authority: "workspace-write",
+      probes: [
+        {
+          name: "产物结构核验",
+          command: "（文件检查：index.html）",
+          ok: true,
+          exitCode: 0,
+          durationMs: 0,
+          outputTail: "index.html 存在。",
+          timedOut: false,
+        },
+      ],
+      changes: { files: ["index.html"], diffstat: null },
+      revertBaseline: { workspacePath: ws, head: null, initializedRepo: true },
+      review: null,
+      gate: null,
+      gateAnswer: null,
+      modelVerified: true,
+      workspaceName: path.basename(ws),
+      dev: null,
+      provenancePath: null,
+    });
+    const mgr = new DelegationManager({
+      delegationDir: dir,
+      pickWorkspace: async () => null,
+    });
+    mgr.restore();
+    const state = mgr.publicState();
+    // the mechanical pass was never the Owner's acceptance
+    expect(state.outcome).toBe("checked");
+    expect(state.ownerAccepted).toBe(false);
   });
 });

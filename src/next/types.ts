@@ -223,6 +223,12 @@ export type NextBridge = {
   delegateDismiss: () => Promise<DelegationPublicState>;
   /** AR-0: restore the authorized folder to the recorded baseline. */
   delegateRevert: () => Promise<DelegationPublicState>;
+  /** AR-1b: open the authorized folder (or the produced artifact) in the
+   * system shell; the main process owns the path and validates the request. */
+  delegateOpen: (target: "folder" | "artifact") => Promise<void>;
+  /** AR-1b: record the Owner's acceptance of the produced result — the only
+   * "accepted" the product ever keeps (§14). */
+  delegateAccept: () => Promise<DelegationPublicState>;
   /** GS-0 goal stewardship: the persistent goal record (original wording
    * immutable), and the steward decision taken after every move outcome. */
   goalState: () => Promise<GoalPublicState | null>;

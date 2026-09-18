@@ -112,7 +112,7 @@ it.runIf(available)(
     const r = await stewardRound("我想把 FluentMai 做得更好。", {
       kind: "delegation",
       stage: "done",
-      outcome: "accepted",
+      outcome: "checked",
       reviewSummary:
         "项目现状已摸清：核心功能可用，最硬的证据指向发布合规（缺少 LICENSE 与签名配置）与测试安全网两处改进方向。",
       counts: { strong: 4, weak: 2, speculative: 1 },

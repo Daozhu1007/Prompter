@@ -1104,6 +1104,12 @@
   margin-top: 14px;
   font-size: 14px;
 }
+.acceptedLine {
+  border-left: 3px solid #2e7d32;
+  padding: 6px 0 6px 14px;
+  margin-top: 14px;
+  font-size: 14px;
+}
 .delegationReview {
   margin-top: 14px;
   border-top: 1px solid var(--line);

@@ -121,6 +121,8 @@ export function summarizeOutcome(outcome: GoalMoveOutcome): string {
       return `你选择了：${clamp(outcome.choice, 80)}`;
     case "human_reply":
       return `你说：${clamp(outcome.text, 400)}`;
+    case "owner_acceptance":
+      return "你已看过产物并明确接受这个结果。";
     case "continuation":
       return "继续推进这件事。";
   }
@@ -137,6 +139,9 @@ export class GoalStore {
 
   private flush(): void {
     if (!this.state) return;
+    // every mutation advances the record's own timestamp (§19: an honest
+    // restart story needs to know when the goal last actually changed)
+    this.state.updatedAt = new Date().toISOString();
     try {
       mkdirSync(this.dir, { recursive: true });
       writeFileSync(this.file, JSON.stringify(this.state, null, 2));

@@ -65,7 +65,13 @@ const result = {
   authority: null,
   probes: null,
   changes: null,
+  artifactName: null,
   goalStatusAfterDelegation: null,
+  ownerAccepted: null,
+  goalStatusAfterAcceptance: null,
+  stewardMoveAfterAcceptance: null,
+  stewardNextStepAfterAcceptance: null,
+  acceptanceRecorded: null,
   reverted: false,
   filesAfterRevert: null,
   dev: null,
@@ -256,6 +262,55 @@ try {
     .first()
     .getAttribute("data-goal-status");
   result.goalStatusAfterDelegation = goalStatus;
+
+  // ---- AR-1b §14: checked is NOT accepted. The card offers the artifact;
+  // the OWNER (the harness, like a patient user) accepts it, and the
+  // acceptance — not the probe pass — is what stewardship completes on.
+  result.artifactName = state.artifactName;
+  const acceptButton = page.getByRole("button", {
+    name: /我看过产物，就用这个/,
+  });
+  if ((await acceptButton.count()) === 0) {
+    failures.push("accept button not offered for a finished write run");
+  } else {
+    await expect(async () => {
+      if ((await page.getByText(/你已接受这个结果/).count()) === 0)
+        await acceptButton.click();
+      await expect(page.getByText(/你已接受这个结果/)).toBeVisible();
+    }).toPass({ timeout: 120_000 });
+    const stateAfter = await page.evaluate(() =>
+      window.prompterNext.delegateState(),
+    );
+    result.ownerAccepted = stateAfter.ownerAccepted;
+    assert.equal(stateAfter.ownerAccepted, true, "acceptance not recorded");
+    // stewardship settles the acceptance in its own time (a real model
+    // call): wait until the goal record shows a move ruled AFTER the
+    // acceptance (decisions advance moveLog.at, not the record's updatedAt).
+    const acceptedAt = new Date(stateAfter.ownerAcceptedAt).getTime();
+    await expect(async () => {
+      const g = await page.evaluate(() => window.prompterNext.goalState());
+      assert.ok(g, "goal record missing");
+      const last = g.moveLog?.[g.moveLog.length - 1];
+      assert.ok(
+        last && new Date(last.at).getTime() > acceptedAt + 500,
+        "steward has not ruled on the acceptance yet",
+      );
+    }).toPass({ timeout: 120_000 });
+    const goal = await page.evaluate(() => window.prompterNext.goalState());
+    result.goalStatusAfterAcceptance = goal.status;
+    result.stewardMoveAfterAcceptance =
+      goal.moveLog?.[goal.moveLog.length - 1]?.move ?? null;
+    result.stewardNextStepAfterAcceptance = goal.nextStep;
+    await page.screenshot({
+      path: path.join(shots, "28-ar0-real-accepted.png"),
+      fullPage: true,
+    });
+    result.screenshots.push("28-ar0-real-accepted.png");
+  }
+  const provAfter = JSON.parse(
+    await fs.readFile(state.dev.provenancePath, "utf8"),
+  );
+  result.acceptanceRecorded = provAfter.acceptance ?? null;
 
   // ---- 恢复: the folder goes back to empty, verified on disk.
   // The revert click can land while the steward chain still holds the busy

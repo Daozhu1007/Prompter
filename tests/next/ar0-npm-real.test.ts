@@ -89,7 +89,7 @@ describe.skipIf(!gated)("AR-0 real npm probe ladder", () => {
       const allOk =
         final.probes.length > 0 && final.probes.every((p) => p.ok);
       if (allOk) {
-        expect(["accepted", "redeployed-once", "asked-human"]).toContain(
+        expect(["checked", "redeployed-once", "asked-human"]).toContain(
           final.outcome,
         );
       } else {

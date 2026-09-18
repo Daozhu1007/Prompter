@@ -69,7 +69,7 @@ function scriptModel(decision: unknown) {
 const delegationDone: GoalMoveOutcome = {
   kind: "delegation",
   stage: "done",
-  outcome: "accepted",
+  outcome: "checked",
   reviewSummary: "项目现状已经摸清，最硬的证据指向发布合规缺口。",
   counts: { strong: 4, weak: 2, speculative: 1 },
   missedAreas: ["依赖目录"],
@@ -443,7 +443,7 @@ describe("GS-0 goal stewardship kernel", () => {
     const sanitized = sanitizeOutcome({
       kind: "delegation",
       stage: "done",
-      outcome: "accepted",
+      outcome: "checked",
       reviewSummary: rawWorkerReport,
       counts: { strong: 1, weak: 0, speculative: 0 },
       missedAreas: [],
@@ -556,7 +556,7 @@ describe("AR-0 stewardship of verified reality", () => {
     const raw = {
       kind: "delegation",
       stage: "done",
-      outcome: "accepted",
+      outcome: "checked",
       authority: "workspace-write",
       reviewSummary: "x".repeat(5000),
       counts: { strong: 1, weak: 0, speculative: 0 },
@@ -587,7 +587,7 @@ describe("AR-0 stewardship of verified reality", () => {
       expect(weird.authority).not.toContain("rm -rf");
   });
 
-  it("mock brain: verified build outcome completes the goal with a grounded note; unverified never does", () => {
+  it("mock brain: verified build outcome parks for the OWNER — checked is not accepted; owner_acceptance completes; unverified never completes", () => {
     const dir = path.join(os.tmpdir(), "ar0-steward-guard");
     const s = new GoalStore(dir);
     s.begin("帮我做一个最小的示例页。");
@@ -596,7 +596,7 @@ describe("AR-0 stewardship of verified reality", () => {
       {
         kind: "delegation",
         stage: "done",
-        outcome: "accepted",
+        outcome: "checked",
         authority: "workspace-write",
         reviewSummary: "产物已写入并通过核验。",
         counts: { strong: 1, weak: 0, speculative: 0 },
@@ -608,11 +608,20 @@ describe("AR-0 stewardship of verified reality", () => {
       },
       false,
     );
-    // completion is a JUDGED decision with grounded evidence — worker-done
-    // alone would never produce it (read-only case above still parks).
-    expect(verified.move).toBe("complete");
-    expect(verified.completionNote).toContain("产物结构核验");
-    expect(verified.completionNote!.length).toBeGreaterThan(10);
+    // §14: the mechanical verdict is the PRODUCT's, not the Owner's. The
+    // steward parks and hands the artifact over — it does not complete.
+    expect(verified.move).toBe("answer");
+    expect(verified.response).toContain("接受");
+
+    // The Owner's recorded acceptance IS the grounding a complete needs.
+    const accepted = mockStewardDecision(
+      s.current()!,
+      { kind: "owner_acceptance" },
+      false,
+    );
+    expect(accepted.move).toBe("complete");
+    expect(accepted.completionNote).toContain("用户");
+    expect(accepted.completionNote!.length).toBeGreaterThan(10);
 
     const s2 = new GoalStore(dir);
     s2.begin("帮我做一个最小的示例页。");
@@ -663,7 +672,7 @@ describe("AR-0 stewardship of verified reality", () => {
     const summary = summarizeOutcome({
       kind: "delegation",
       stage: "done",
-      outcome: "accepted",
+      outcome: "checked",
       authority: "workspace-write",
       reviewSummary: "产物已写入并通过核验。",
       counts: null,

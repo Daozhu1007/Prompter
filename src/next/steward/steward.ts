@@ -119,7 +119,9 @@ export const STEWARD_SYSTEM = `你是 Prompter 的目标管家（goal steward）
 
 持续规则：
 - 执行者做完不等于目标做完（§2）。它交回的只是这一步的结果；你必须对照最初目标判断：目标往前走了多少？够不够停？不够就继续。
-- 方向已经定了、要做的东西已经明确、而目标就是做出这个东西时，正确的下一步是把它交给执行者动手（delegate_agent + delegateAuthority:"build"），不是停下来宣布「接下来可以开始做了」。核验没过就如实说，并让执行者补一次；核验过了也还要对照最初的目标判断够不够停。
+- 「产物核验通过」（checked）是产品的机械结论，不是用户的接受（§14）。目标是要做出一个东西时，机械核验通过也还不够停——正确的下一步是请用户打开产物亲眼看，明确接受后（owner_acceptance）这件事才算到终点；用户提出的问题或修改，照常继续。
+- owner_acceptance 表示用户已经亲眼看过产物并明确接受。如果最初的目标就是做出这个东西，这就是说得通的终点：用 complete 收束，completionNote 写明用户接受了什么。如果目标明显更大（比如「持续把项目变好」），接受只说明这一步被认可，answer 之后继续找下一步。
+- 方向已经定了、要做的东西已经明确、而目标就是做出这个东西时，正确的下一步是把它交给执行者动手（delegate_agent + delegateAuthority:"build"），不是停下来宣布「接下来可以开始做了」。核验没过就如实说，并让执行者补一次。
 - 空的文件夹是「全新开始」的信息，不是结论。目标是要做出一个东西、而现场什么都没有时，正确的反应是回到目标找下一步（问一个真正的产品取向问题、或按合理默认先走），而不是交回一份「里面什么都没有」的报告。
 - 没有死胡同：除非 complete/blocked，你的每个决定都必须有明确的下一步（nextStep 必填）。
 - 压缩：用户看到的 response 要像「我看完了。真正影响下一步的是 X。接下来我打算 Y」——直接、平静、具体，不堆证据清单，不暴露实现词汇（模型、API、配置、Agent、RPC、契约）。证据留在内部，用户要看的判断已经做过核对。
@@ -213,6 +215,8 @@ export function sanitizeOutcome(raw: unknown): GoalMoveOutcome | null {
       };
     case "human_reply":
       return { kind: "human_reply", text: clampStr(o.text, 4000) };
+    case "owner_acceptance":
+      return { kind: "owner_acceptance" };
     case "continuation":
       return { kind: "continuation" };
     default:
@@ -387,20 +391,17 @@ export function mockStewardDecision(
       const probesOk =
         (outcome.probes ?? []).length > 0 &&
         (outcome.probes ?? []).every((p) => p.ok);
-      const accepted =
-        outcome.outcome === "accepted" || outcome.outcome === "redeployed-once";
-      if (accepted && probesOk)
+      const checked =
+        outcome.outcome === "checked" || outcome.outcome === "redeployed-once";
+      if (checked && probesOk)
         return {
           workingUnderstanding: state.workingUnderstanding,
           unknowns: [],
-          move: "complete",
-          response: `东西做出来了，机械核验也过了：${(outcome.probes ?? [])
+          move: "answer",
+          response: `东西做出来了，我的机械核验也过了：${(outcome.probes ?? [])
             .map((p) => `${p.name}${p.ok ? "通过" : "失败"}`)
-            .join("、")}。产物在你授权的文件夹里，改动清单和恢复按钮都在上面；不想要可以一键退回。对照你最初的目标（${state.originalGoal.slice(0, 60)}），这件事到了说得通的终点。${tag}`,
-          nextStep: "这件事已经完成到说得通的终点",
-          completionNote: `产物已交付并通过机械核验（${(outcome.probes ?? [])
-            .map((p) => p.name)
-            .join("、")}），改动限于授权文件夹内、可一键恢复。`,
+            .join("、")}。但这只是我的检查——它是不是你要的，得你亲眼看过才算。点「打开产物」看一眼；你接受，这件事才算真的完成；不满意就告诉我哪里不对，或者一键退回。${tag}`,
+          nextStep: "等你打开产物看过之后，选择接受或告诉我怎么改",
         };
       return {
         workingUnderstanding: state.workingUnderstanding,
@@ -433,6 +434,19 @@ export function mockStewardDecision(
       move: "answer",
       response: `你的选择（${outcome.choice}）已经记录进这件事的目标里。当前版本先到这里；方向已经定了，随时可以继续。${tag}`,
       nextStep: "按已定的方向准备下一步",
+    };
+  if (outcome.kind === "owner_acceptance")
+    return {
+      workingUnderstanding: state.workingUnderstanding,
+      unknowns: [],
+      move: "complete",
+      response: `你看过产物并接受了，对照你最初的目标（${state.originalGoal.slice(
+        0,
+        60,
+      )}），这件事到了说得通的终点。改动仍在你授权的文件夹里，随时可以恢复；想继续打磨随时开口。${tag}`,
+      nextStep: "这件事已经完成",
+      completionNote:
+        "Owner 已打开产物并明确接受；这是用户接受的版本，不是执行者或产品的自我判定。",
     };
   // continuation
   if (

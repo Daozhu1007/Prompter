@@ -691,16 +691,63 @@ try {
   await expect(page.getByText(/现实核验/)).toBeVisible();
   await expect(page.getByText(/✓ 产物结构核验/)).toBeVisible();
   await expect(page.getByText(/改动 1 个文件/)).toBeVisible();
-  // worker-done ≠ goal-done still holds: completion is the steward's judged,
-  // grounded decision (probe evidence + original goal), never the worker's.
+  // AR-1b §14: checked is NOT accepted. The mechanical pass is the
+  // product's verdict; the steward parks and hands the artifact to the
+  // Owner — the goal does not complete on a probe passing.
+  await expect(
+    page.locator('[data-goal-status="progressing"]'),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByLabel("对话").getByText(/这只是我的检查/),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByRole("button", { name: /打开产物（index\.html）/ }),
+  ).toBeVisible();
+  // the open action really travels UI → IPC → shell: stub the platform call
+  // (no real window) and assert the manager resolved the artifact path.
+  await app.evaluate(({ shell }, workspace) => {
+    globalThis.__openCalls = [];
+    shell.openPath = async (p) => {
+      globalThis.__openCalls.push(p);
+      return "";
+    };
+  }, greenfield);
+  await page
+    .getByRole("button", { name: /打开产物（index\.html）/ })
+    .click();
+  await expect
+    .poll(() => app.evaluate(() => globalThis.__openCalls ?? []), {
+      timeout: 30_000,
+    })
+    .toEqual([path.join(greenfield, "index.html")]);
+  await page.getByRole("button", { name: "打开文件夹", exact: true }).click();
+  await expect
+    .poll(() => app.evaluate(() => globalThis.__openCalls ?? []), {
+      timeout: 30_000,
+    })
+    .toEqual([
+      path.join(greenfield, "index.html"),
+      greenfield,
+    ]);
+  await page.screenshot({
+    path: path.join(shots, "24-ar0-built.png"),
+    fullPage: true,
+  });
+  // the Owner opens, looks, accepts — the ONLY "accepted" there is
+  await page
+    .getByRole("button", { name: /我看过产物，就用这个/ })
+    .click();
+  await expect(page.getByText(/你已接受这个结果/)).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(
     page.locator('[data-goal-status="complete"]'),
   ).toBeVisible({ timeout: 30_000 });
   await expect(
-    page.getByLabel("对话").getByText(/机械核验也过了/),
-  ).toBeVisible({ timeout: 30_000 });
+    page.getByLabel("对话").getByText(/你看过产物并接受了/),
+  ).toBeVisible();
   await page.screenshot({
-    path: path.join(shots, "24-ar0-built.png"),
+    path: path.join(shots, "25-ar0-accepted.png"),
     fullPage: true,
   });
   // reversibility, verified against the real filesystem
@@ -715,7 +762,7 @@ try {
   );
   assert.deepEqual(leftovers, [], "revert must restore the empty folder");
   await page.screenshot({
-    path: path.join(shots, "25-ar0-reverted.png"),
+    path: path.join(shots, "26-ar0-reverted.png"),
     fullPage: true,
   });
   await page
@@ -890,7 +937,7 @@ try {
     "GS-0 goal stewardship: worker done ≠ goal done — steward parks with next step, original wording shown, honest read-only capability boundary",
     "GS-0 explicit continuation (继续) resumes a parked goal; owner steering inside a goal routes to the steward (world fact probed, never asked)",
     "GS-0 goal completes with grounded note; restart restores the parked goal honestly (original wording, no auto-resume) and 继续 still works",
-    "AR-0 greenfield build: one sentence → write delegation (recorded baseline) → artifact really written → mechanical probe passes → steward completes with grounded note → 恢复 restores the empty folder (harness-verified on disk)",
+    "AR-0 greenfield build: one sentence → write delegation (recorded baseline) → artifact really written → mechanical probe passes → steward parks (checked ≠ accepted) → Owner opens + accepts → goal completes on the Owner's acceptance → 恢复 restores the empty folder (harness-verified on disk)",
       "P0.6.1 settings form: incomplete save fails loudly, complete save applies immediately",
       "P0.6.1 清除连接 → storage empty, banner shown, model requests stop, direct answers still work",
       "forged scope denied / consent enforced / subframe denied",

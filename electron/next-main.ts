@@ -222,6 +222,20 @@ function register(): void {
   // manager refuses anything that is not a finished write-mode run with a
   // verified reversible baseline.
   handle("next:delegate-revert", () => delegation.revert());
+  // AR-1b: open the authorized folder / the produced artifact. The manager
+  // resolves and validates the path; the shell call never receives a
+  // renderer-supplied path.
+  handle("next:delegate-open", async (target: string) => {
+    if (target !== "folder" && target !== "artifact")
+      throw new Error("未知的打开目标。");
+    const resolved = delegation.openTarget(target);
+    if (!resolved.ok) throw new Error(resolved.reason);
+    const error = await shell.openPath(resolved.path);
+    if (error) throw new Error("系统未能打开这个位置。");
+  });
+  // AR-1b: record the Owner's acceptance of the produced result. This is
+  // the only "accepted" the product ever records (§14).
+  handle("next:delegate-accept", () => delegation.accept());
   // GS-0 goal stewardship. The goal record lives here, not in the renderer:
   // the original Owner wording is written once (§22), decisions and outcomes
   // are recorded with their guard notes, and restore never resumes work.

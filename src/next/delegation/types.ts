@@ -159,8 +159,12 @@ export type DelegationStage =
   | "blocked"
   | "failed";
 
+/** AR-1b honesty fix (§14): "checked" is the PRODUCT's mechanical verdict
+ * (reality probes ran and passed) — never the Owner's acceptance. Only the
+ * Owner accepting the artifact makes something accepted; that is a separate
+ * recorded event (ownerAccepted), not a loop outcome. */
 export type DelegationOutcome =
-  | "accepted"
+  | "checked"
   | "redeployed-once"
   | "asked-human"
   | "unverified"
@@ -190,6 +194,17 @@ export type DelegationPublicState = {
   revertedAt: string | null;
   /** Owner-facing note from the last revert attempt (success or refusal). */
   revertNote: string | null;
+  /** AR-1b: the mechanically identified openable artifact (relative to the
+   * authorized folder), when the change set contains one. Null = open the
+   * folder instead. */
+  artifactName: string | null;
+  /** AR-1b: the folder/artifact can be opened from this card (the main
+   * process still holds the path — e.g. false for a restored read-only run). */
+  openAvailable: boolean;
+  /** AR-1b: the Owner has seen and accepted this result. This is the only
+   * "accepted" the product ever records. */
+  ownerAccepted: boolean;
+  ownerAcceptedAt: string | null;
   review: {
     summaryForOwner: string;
     uncertaintyForOwner: string;
@@ -253,6 +268,9 @@ export type PersistedTask = {
     head: string | null;
     initializedRepo: boolean;
   } | null;
+  /** AR-1b: Owner acceptance survives restarts (shown, never re-asked). */
+  ownerAccepted?: boolean;
+  artifactName?: string | null;
   review: DelegationPublicState["review"];
   gate: OwnerGate | null;
   gateAnswer: string | null;

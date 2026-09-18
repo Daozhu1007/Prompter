@@ -222,7 +222,7 @@ describe("ED-1 provenance and restart persistence", () => {
       goal: "g",
       stage: "done",
       stageLine: "",
-      outcome: "accepted",
+      outcome: "checked",
       updatedAt: new Date().toISOString(),
       workerRunning: false,
       review: null,
@@ -394,7 +394,7 @@ describe("ED-1 DelegationManager offline loop (mock brain)", () => {
     expect(final.stage).toBe("done");
     expect(final.modelVerified).toBe(true);
     expect(final.review?.summaryForOwner).toContain("开发演示");
-    expect(final.outcome).toBe("accepted");
+    expect(final.outcome).toBe("checked");
     expect(final.workspaceName).toBeTruthy();
     expect(final.dev?.requestedModel).toContain("mock");
 

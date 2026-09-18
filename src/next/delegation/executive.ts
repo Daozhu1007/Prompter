@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import type { LlmConfig } from "../../lib/schemas";
 import { resolveConnection } from "../connection";
 import type { ProviderSettings } from "../types";
@@ -166,6 +167,9 @@ export class DelegationManager {
   private changes: WorkspaceChanges | null = null;
   private revertedAt: string | null = null;
   private revertNote: string | null = null;
+  // AR-1b state: the Owner's acceptance and the openable artifact.
+  private ownerAcceptedAt: string | null = null;
+  private artifactName: string | null = null;
 
   constructor(private readonly deps: DelegationDeps) {}
 
@@ -183,6 +187,14 @@ export class DelegationManager {
     this.probes = restored.probes ?? [];
     this.changes = restored.changes ?? null;
     this.revertedAt = restored.revertedAt ?? null;
+    // AR-1b: legacy AR-0 records said "accepted" for what was only the
+    // mechanical verdict; the honest name is "checked".
+    this.outcome =
+      (restored.outcome as string) === "accepted" ? "checked" : restored.outcome;
+    this.ownerAcceptedAt = restored.ownerAccepted
+      ? (restored.updatedAt ?? null)
+      : null;
+    this.artifactName = restored.artifactName ?? null;
     this.writeBaseline = restored.revertBaseline
       ? {
           head: restored.revertBaseline.head,
@@ -267,6 +279,54 @@ export class DelegationManager {
     return this.publicState();
   }
 
+  /** AR-1b (§14): accept is THE OWNER's recorded verdict after seeing the
+   * artifact — never the product's. Available for a finished write-mode run
+   * whose changes still exist (not reverted). */
+  acceptAvailable(): boolean {
+    return (
+      this.stage === "done" &&
+      this.authority === "workspace-write" &&
+      this.ownerAcceptedAt === null &&
+      this.revertedAt === null
+    );
+  }
+
+  accept(): DelegationPublicState {
+    if (!this.acceptAvailable()) return this.publicState();
+    this.ownerAcceptedAt = new Date().toISOString();
+    this.store?.mutate((r) => {
+      r.acceptance = { at: this.ownerAcceptedAt! };
+    });
+    this.snapshotTask();
+    return this.publicState();
+  }
+
+  /** AR-1b: resolve what the Owner's open action should open. The manager
+   * owns the paths; the shell call stays in the electron layer. */
+  openTarget(
+    target: "folder" | "artifact",
+  ): { ok: true; path: string } | { ok: false; reason: string } {
+    if (!this.workspace)
+      return {
+        ok: false,
+        reason: "这份记录里没有可打开的文件夹（执行者没有保留路径）。",
+      };
+    if (target === "folder") {
+      if (!existsSync(this.workspace))
+        return { ok: false, reason: "这个文件夹现在不存在了。" };
+      return { ok: true, path: this.workspace };
+    }
+    if (!this.artifactName)
+      return { ok: false, reason: "这次改动里没有可打开的产物文件。" };
+    const file = path.join(this.workspace, this.artifactName);
+    if (!existsSync(file))
+      return {
+        ok: false,
+        reason: "产物已不在（可能已被恢复到开始前的状态）。",
+      };
+    return { ok: true, path: file };
+  }
+
   private stageLine(): string {
     return this.authority === "workspace-write"
       ? (WRITE_STAGE_LINES[this.stage] ?? STAGE_LINES[this.stage])
@@ -292,6 +352,10 @@ export class DelegationManager {
       revertAvailable: this.revertAvailable(),
       revertedAt: this.revertedAt,
       revertNote: this.revertNote,
+      artifactName: this.artifactName,
+      openAvailable: this.workspace !== null,
+      ownerAccepted: this.ownerAcceptedAt !== null,
+      ownerAcceptedAt: this.ownerAcceptedAt,
       elapsedMs: this.startedAt ? Date.now() - this.startedAt : 0,
       review: review
         ? {
@@ -506,6 +570,8 @@ export class DelegationManager {
     this.changes = null;
     this.revertedAt = null;
     this.revertNote = null;
+    this.ownerAcceptedAt = null;
+    this.artifactName = null;
   }
 
   private enter(stage: DelegationStage): void {
@@ -746,13 +812,19 @@ export class DelegationManager {
 
       // ---- AR-0: capture what actually changed (mechanically, from git).
       if (this.authority === "workspace-write") {
-        this.changes = await captureChanges(this.workspace!);
-        this.store?.mutate((r) => {
-          r.changes = this.changes;
-        });
+        const captured = await captureChanges(this.workspace!);
+        if (captured) {
+          this.changes = captured;
+          this.artifactName = pickArtifactName(captured.files);
+          this.store?.mutate((r) => {
+            r.changes = this.changes;
+            r.artifactName = this.artifactName;
+          });
+        }
       }
-      // §14 honesty: in write mode, "accepted" requires the reality checks
-      // to have run AND passed; anything less is recorded unverified.
+      // ---- §14 honesty: in write mode, "checked" requires the reality
+      // checks to have run AND passed; anything less is recorded unverified.
+      // Neither is ever "accepted" — that word belongs to the Owner alone.
       const unverified =
         this.authority === "workspace-write" && (!probesRan || probesFailed);
 
@@ -769,7 +841,7 @@ export class DelegationManager {
         ? "unverified"
         : (this.store?.data.redelegations ?? 0) > 0
           ? "redeployed-once"
-          : "accepted";
+          : "checked";
       this.captureIntegrity();
       this.snapshotTask();
       this.busy = false;
@@ -984,11 +1056,33 @@ export class DelegationManager {
       gateAnswer: this.gateAnswer,
       modelVerified: this.modelVerified,
       workspaceName: this.workspace ? workspaceName(this.workspace) : this.workspaceLabel,
+      ownerAccepted: this.ownerAcceptedAt !== null,
+      artifactName: this.artifactName,
       dev: this.dev,
       provenancePath: this.store?.provenancePath ?? null,
     };
     persistTask(this.deps.delegationDir, task);
   }
+}
+
+/** AR-1b: mechanically pick the one file the Owner most plausibly wants to
+ * open, from the captured change set only. No model, no worker input. */
+export function pickArtifactName(files: string[]): string | null {
+  if (files.length === 0) return null;
+  const normalized = files.map((f) => f.replace(/\\/g, "/"));
+  const index = normalized.find((f) => f === "index.html");
+  if (index) return index;
+  const rootHtml = normalized.find(
+    (f) => f.endsWith(".html") && !f.includes("/"),
+  );
+  if (rootHtml) return rootHtml;
+  const anyHtml = normalized.find((f) => f.endsWith(".html"));
+  if (anyHtml) return anyHtml;
+  const py = normalized.find((f) => f.endsWith(".py") && !f.includes("/"));
+  if (py) return py;
+  if (normalized.length === 1 && !normalized[0].endsWith(".json"))
+    return normalized[0];
+  return null;
 }
 
 function summarizeTools(run: WorkerRunRecord): string[] {

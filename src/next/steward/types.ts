@@ -93,6 +93,10 @@ export type GoalMoveOutcome =
     }
   | { kind: "gate_answer"; question: string; choice: string }
   | { kind: "human_reply"; text: string }
+  /** AR-1b (§14): the Owner looked at the produced artifact and accepted
+   * it. The strongest grounding a complete move can have when the goal is
+   * to make that thing. */
+  | { kind: "owner_acceptance" }
   /** Nothing new observed (explicit 继续, or an unsettled answer was just
    * delivered): decide the next move from the goal state itself. */
   | { kind: "continuation" };

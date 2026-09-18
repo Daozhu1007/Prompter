@@ -302,12 +302,16 @@ function DelegationCard({
   onAnswer,
   onDismiss,
   onRevert,
+  onOpen,
+  onAccept,
 }: {
   state: DelegationPublicState;
   onStop: () => void;
   onAnswer: (choice: "A" | "B") => void;
   onDismiss: () => void;
   onRevert: () => void;
+  onOpen: (target: "folder" | "artifact") => void;
+  onAccept: () => void;
 }) {
   const active = ACTIVE_DELEGATION.has(state.stage);
   const terminal =
@@ -316,6 +320,14 @@ function DelegationCard({
     state.stage === "failed" ||
     state.stage === "blocked";
   const write = state.authority === "workspace-write";
+  // AR-1b: the Owner's accept action — only a finished write run whose
+  // changes still exist (not reverted) can be accepted; the manager
+  // enforces the same rule.
+  const acceptAvailable =
+    state.stage === "done" &&
+    write &&
+    !state.ownerAccepted &&
+    !state.revertedAt;
   return (
     <section className={s.delegationCard} data-stage={state.stage} aria-label="执行进度">
       <div className={s.eyebrow}>
@@ -438,6 +450,17 @@ function DelegationCard({
         </div>
       )}
 
+      {state.ownerAccepted && (
+        <p className={s.acceptedLine}>
+          你已接受这个结果（{new Date(state.ownerAcceptedAt ?? Date.now()).toLocaleString()}）——以你接受的这一版为准。
+        </p>
+      )}
+      {state.stage === "done" && write && !state.ownerAccepted && !state.revertedAt && (
+        <p className={s.muted}>
+          核验通过只是我的检查；它是不是你要的，得你亲眼看过才算。
+        </p>
+      )}
+
       {state.revertedAt && (
         <p className={s.muted}>
           已恢复到执行开始前的状态（{new Date(state.revertedAt).toLocaleString()}）。
@@ -503,6 +526,21 @@ function DelegationCard({
       )}
 
       <div className={s.delegationActions}>
+        {terminal && !state.revertedAt && state.openAvailable && state.artifactName && (
+          <button className={s.primary} onClick={() => onOpen("artifact")}>
+            打开产物（{state.artifactName}） <Icon name="arrow" size={16} />
+          </button>
+        )}
+        {terminal && !state.revertedAt && state.openAvailable && (
+          <button className={s.secondary} onClick={() => onOpen("folder")}>
+            打开文件夹 <Icon name="arrow" size={16} />
+          </button>
+        )}
+        {acceptAvailable && (
+          <button className={s.primary} onClick={onAccept}>
+            我看过产物，就用这个 <Icon name="check" size={16} />
+          </button>
+        )}
         {active && state.stage !== "awaiting-authority" && (
           <button className={s.secondary} onClick={onStop}>
             停止 <Icon name="close" size={16} />
@@ -861,7 +899,7 @@ export function NextApp() {
     turnId.current += 1;
     setTurns((prev) => [...prev, { ...turn, id: turnId.current } as Turn]);
   }
-  async function run(label: string, work: () => Promise<void>) {
+  async function run(label: string, work: () => Promise<unknown>) {
     if (busyRef.current) return;
     setError("");
     setNotice("");
@@ -1150,15 +1188,18 @@ export function NextApp() {
   /** GS-0 §15: one steward decision per round; the chain continues only
    * through observation moves (inspection, probes) while the episode budget
    * (main-enforced, §21) allows. Everything else — a spoken update, a
-   * question, delegation, a terminal state — ends the chain here. */
+   * question, delegation, a terminal state — ends the chain here.
+   * Returns whether a decision was reached (callers may redeliver the same
+   * outcome once — §15: a trigger is never silently dropped). */
   async function stewardChain(
     outcome: GoalMoveOutcome,
-    opts: { newEpisode: boolean },
-  ): Promise<void> {
+    opts: { newEpisode: boolean; silentFailure?: boolean },
+  ): Promise<boolean> {
     const bridge = window.prompterNext;
-    if (!bridge) return;
+    if (!bridge) return false;
     let nextOutcome: GoalMoveOutcome | null = outcome;
     let newEpisode = opts.newEpisode;
+    let reached = false;
     for (let guard = 0; guard < 4 && nextOutcome; guard++) {
       const res = await bridge.stewardOutcome(
         settingsRef.current,
@@ -1175,20 +1216,23 @@ export function NextApp() {
         setGoal(res.state.workingUnderstanding);
       }
       if (!res.ok) {
-        appendTurn({
-          role: "prompter",
-          kind: "note",
-          text:
-            res.reason === "no-provider"
-              ? "当前未连接 AI 服务，这一步的目标判断没有执行；目标和已有进展都还在，本地查看和安全检查不受影响。要继续，可以在「连接设置」里显式连接一个服务，然后点「继续」。"
-              : `${res.message ?? "这一步的目标判断没有完成。"}目标还在，可以点「继续」再试一次。`,
-        });
-        return;
+        if (!opts.silentFailure)
+          appendTurn({
+            role: "prompter",
+            kind: "note",
+            text:
+              res.reason === "no-provider"
+                ? "当前未连接 AI 服务，这一步的目标判断没有执行；目标和已有进展都还在，本地查看和安全检查不受影响。要继续，可以在「连接设置」里显式连接一个服务，然后点「继续」。"
+                : `${res.message ?? "这一步的目标判断没有完成。"}目标还在，可以点「继续」再试一次。`,
+          });
+        return reached;
       }
+      reached = true;
       const parked = res.state.parked;
       nextOutcome = await executeStewardDecision(res.decision, res.state);
       if (parked) nextOutcome = null;
     }
+    return reached;
   }
   /** Executes one steward decision. Returns the observation outcome only for
    * moves whose result should feed the next steward round. */
@@ -1392,6 +1436,33 @@ export function NextApp() {
   }
   async function delegateRevert() {
     setDelegation(await window.prompterNext!.delegateRevert());
+  }
+  async function delegateOpen(target: "folder" | "artifact") {
+    if (!window.prompterNext) return;
+    await run(target === "artifact" ? "正在打开产物" : "正在打开文件夹", async () => {
+      await window.prompterNext!.delegateOpen(target);
+    });
+  }
+  /** AR-1b §14: the Owner's acceptance is a goal fact. The product records
+   * it mechanically, then stewardship closes the loop around it. A transient
+   * steward failure never silently drops the acceptance: the same outcome is
+   * redelivered once (§15) before the honest failure note appears. */
+  async function delegateAccept() {
+    if (!window.prompterNext) return;
+    await run("记录你的接受", async () => {
+      const st = await window.prompterNext!.delegateAccept();
+      setDelegation(st);
+      if (!stateRef.current.goalInfo) return;
+      const ok = await stewardChain(
+        { kind: "owner_acceptance" },
+        { newEpisode: true, silentFailure: true },
+      );
+      if (!ok)
+        await stewardChain(
+          { kind: "owner_acceptance" },
+          { newEpisode: true },
+        );
+    });
   }
   async function inspectButton() {
     if (!scope || !goal) return;
@@ -1732,6 +1803,8 @@ export function NextApp() {
             }
             onDismiss={() => void run("收起记录", delegateDismiss)}
             onRevert={() => void run("正在恢复到开始前的状态", delegateRevert)}
+            onOpen={(target) => void delegateOpen(target)}
+            onAccept={() => void delegateAccept()}
           />
         )}
 

@@ -68,6 +68,11 @@ export type ProvenanceRecord = {
   probes: RealityProbe[];
   changes: WorkspaceChanges | null;
   revert: { available: boolean; performedAt: string | null };
+  /** AR-1b: the mechanically identified openable artifact (relative path). */
+  artifactName: string | null;
+  /** AR-1b (§14): the Owner looked at the artifact and accepted it. Only
+   * this makes the run "accepted" — never the mechanical probe verdict. */
+  acceptance: { at: string } | null;
   redelegations: number;
   gate: { question: string; answer: string | null } | null;
   integrity: WorkspaceIntegrity | null;
@@ -110,6 +115,8 @@ export function emptyProvenance(runId: string, now = new Date()): ProvenanceReco
     probes: [],
     changes: null,
     revert: { available: false, performedAt: null },
+    artifactName: null,
+    acceptance: null,
     redelegations: 0,
     gate: null,
     integrity: null,

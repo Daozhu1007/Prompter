@@ -1,5 +1,26 @@
 # FORGE_LOG — 逐段记录
 
+## 会话 2（2026-09-19）：AR-1b 产物可见 + 接受动作
+
+### 勘察结论
+
+- 交接状态 = AR-0 完成态（`735fac2`）：写入委托 + 机械探针 + 一键恢复已真实贯通；离线全绿。
+- 对照交付责任逐段核对真实使用过程，发现的缺口：产物做完后 Owner 在产品里**打不开它**（要自己翻文件夹）；产品把探针通过记成 `accepted`——**产品的检查冒用了 Owner 的接受**（§14 三分的中断）。这两个缺口正好是北极星箭头缺的最后一环。
+
+### 本会话决策记录
+
+- 决策：AR-1b = 产物打开 + Owner 接受动作 + checked/accepted 诚实拆分 + 管家 owner_acceptance 接线。被否选项：「先做 AR-1a 核验阶梯补全」——install 分支与真实失败链是诚实性深化，但 Owner 连产物都打不开、产品又在冒用「接受」一词，这不是下一个最大缺口。
+- 设计要点：接受 = stage done + 写入模式 + 未恢复 + 未接受过；打开 = 主进程解析路径（渲染端永远不传路径），产物选择器纯机械（根 index.html → 根 html → 任意 html → 根 py → 单一非 json 文件）；接受不改变恢复权（Owner 想反悔随时恢复，两条记录都保留）。
+
+### 本会话执行记录
+
+- 实现：types（DelegationOutcome `accepted`→`checked`、artifactName/openAvailable/ownerAccepted(+At)、PersistedTask 扩展）、provenance（acceptance + artifactName）、executive（accept/openTarget/pickArtifactName/restore 的 legacy 记录诚实改写）、steward（owner_acceptance 结果 + 提示词规则「checked 是产品的判定不是用户的接受」+ mock 决策改为 park 交产物）、IPC（delegate-open/accept）、preload、NextApp（打开产物/文件夹按钮、接受按钮、已接受行、接受结果一次自动重投）、store（summarizeOutcome + flush 推进 updatedAt）。
+- 实现中发现并修复的缺陷（全部有测试或真实运行记录，无静默）：
+  1. 只读模式的 outcome 被我误改成 unverified——首跑测试抓到，恢复原判定逻辑。
+  2. 首次真实运行：接受后真实管家调用瞬时失败，目标悬在 progressing——接受结果自动重投一次（§15）；仍失败才显示诚实重试提示。
+  3. 第二次真实运行失败暴露 harness 谓词错误（等 updatedAt，但 store 从不推进它）——顺带修复 store 缺陷：updatedAt 现在每次 flush 真实推进。
+- 验证：离线 830 pass / 14 skip / 0 fail（+4）；smoke 20 场景组零渲染错误（打开动作 stub shell 断言精确路径：`<workspace>/index.html` 与 workspace 本身）；**gated 真实运行零失败**（第三次：真实大脑 delegate_agent 一轮直达；真实 worker read:1 write:1 产出 index.html；探针通过 outcome=checked；管家 park「能不能玩只有你亲眼试才算数」；接受后真实管家 complete「你看过也玩过了，明确说可以——那就成了」；接受落 provenance；恢复归零；key 无泄漏）。真实运行暴露的待办：管家想看刚产出的源码但工作区不在材料通道（已记入 FORGE_STATE 候选 3）。
+
 ## 会话 1（2026-09-18）
 
 ### 勘察结论
