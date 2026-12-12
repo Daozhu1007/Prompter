@@ -1,0 +1,17 @@
+{
+  "name": "dev-prompter",
+  "plugins": [
+    {
+      "name": "prompter",
+      "source": "./prompter",
+      "version": "2.0.0",
+      "description": "Review a compiled Prompter work order as the plan draft in ZCode plan mode",
+      "displayName": "Prompter",
+      "displayName_i18n": { "zh-CN": "Prompter 计划评审" },
+      "description_i18n": {
+        "zh-CN": "把 Prompter 编译好的工单作为计划初稿，在计划模式里用只读探索、提问和完善它"
+      },
+      "category": "productivity"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "prompter",
+  "version": "2.0.0",
+  "description": "Review a compiled Prompter work order as the plan draft in ZCode plan mode",
+  "author": { "name": "Daozhu" },
+  "commands": "./commands",
+  "skills": "./skills"
+}

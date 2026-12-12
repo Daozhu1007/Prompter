@@ -1,0 +1,19 @@
+tui/node_modules/
+logs/
+runs/
+build/
+.prompter/
+agent/auth.json
+agent/models.json
+agent/models-store.json
+agent/sessions/
+*.log
+
+# Lab and pre-v2 artifacts stay local; the published tree is the product.
+experiments/
+_legacy/
+patches/
+run-kean/
+workorders/
+requests/
+prompter-legacy.*

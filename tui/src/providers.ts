@@ -1,0 +1,153 @@
+import type { ModelsFile, PiModel, PiProvider, Protocol } from "./config.ts";
+
+export interface ModelEntry {
+  providerId: string;
+  providerName: string;
+  model: PiModel;
+  key: string;
+}
+
+export const PROTOCOLS: Array<{ value: Protocol; label: string; hint: string }> = [
+  { value: "chat-completions", label: "Chat Completions", hint: "OpenAI-compatible /chat/completions" },
+  { value: "responses", label: "Responses", hint: "OpenAI Responses API" },
+  { value: "anthropic", label: "Anthropic Messages", hint: "Claude /v1/messages" },
+];
+
+export const DEFAULT_CONTEXT_WINDOW = 128000;
+export const DEFAULT_MAX_TOKENS = 16384;
+
+export function apiForProtocol(protocol: Protocol): string {
+  if (protocol === "responses") return "openai-responses";
+  if (protocol === "anthropic") return "anthropic-messages";
+  return "openai-completions";
+}
+
+export function protocolForApi(api: string): Protocol | null {
+  if (api === "openai-responses") return "responses";
+  if (api === "anthropic-messages") return "anthropic";
+  if (api === "openai-completions") return "chat-completions";
+  return null;
+}
+
+export function presetName(protocol: Protocol): string {
+  if (protocol === "anthropic") return "Anthropic";
+  if (protocol === "responses") return "OpenAI (Responses)";
+  return "OpenAI-compatible";
+}
+
+export function presetBaseUrl(protocol: Protocol): string {
+  if (protocol === "anthropic") return "https://api.anthropic.com";
+  if (protocol === "responses") return "https://api.openai.com/v1";
+  return "https://api.openai.com/v1";
+}
+
+export function normalizeModel(model: PiModel): PiModel {
+  return {
+    ...model,
+    name: model.name?.trim() || model.id,
+    reasoning: model.reasoning ?? false,
+    input: Array.isArray(model.input) && model.input.length > 0 ? model.input : ["text"],
+    contextWindow: model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+    maxTokens: model.maxTokens ?? DEFAULT_MAX_TOKENS,
+  };
+}
+
+export function providerIdFor(baseUrl: string, models: ModelsFile): string {
+  let host = "";
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    host = baseUrl.toLowerCase();
+  }
+  if (host.includes("openkodo")) return "openkodo";
+  if (host === "api.openai.com") return "openai";
+  if (host === "api.anthropic.com") return "anthropic";
+
+  const base = "custom";
+  if (!models.providers[base]) return base;
+  if (models.providers[base]?.baseUrl === baseUrl) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base}-${i}`;
+    if (!models.providers[candidate] || models.providers[candidate]?.baseUrl === baseUrl) {
+      return candidate;
+    }
+  }
+  return `${base}-${Date.now()}`;
+}
+
+export interface AddModelInput {
+  protocol: Protocol;
+  baseUrl: string;
+  apiKey: string;
+  modelId: string;
+  modelName?: string;
+}
+
+export interface AddModelResult {
+  models: ModelsFile;
+  providerId: string;
+  modelId: string;
+  provider: PiProvider;
+}
+
+export function addOrUpdateModel(models: ModelsFile, input: AddModelInput): AddModelResult {
+  const baseUrl = input.baseUrl.trim().replace(/\/+$/, "");
+  const modelId = input.modelId.trim();
+  if (!baseUrl) throw new Error("baseUrl is required");
+  if (!modelId) throw new Error("model id is required");
+
+  const providerId = providerIdFor(baseUrl, models);
+  const existing = models.providers[providerId];
+  const api = apiForProtocol(input.protocol);
+  const provider: PiProvider = {
+    ...(existing ?? {}),
+    name: existing?.name ?? presetName(input.protocol),
+    baseUrl,
+    api,
+    models: [...(existing?.models ?? [])],
+  };
+  if (input.apiKey.trim()) provider.apiKey = input.apiKey.trim();
+
+  const index = provider.models.findIndex((model) => model.id === modelId);
+  const model = normalizeModel({
+    ...(index >= 0 ? provider.models[index] : { id: modelId }),
+    id: modelId,
+    name: input.modelName?.trim() || (index >= 0 ? provider.models[index]?.name : undefined) || modelId,
+  });
+  if (index >= 0) provider.models[index] = model;
+  else provider.models.push(model);
+
+  return {
+    models: { ...models, providers: { ...models.providers, [providerId]: provider } },
+    providerId,
+    modelId,
+    provider,
+  };
+}
+
+export function listModelEntries(models: ModelsFile): ModelEntry[] {
+  const entries: ModelEntry[] = [];
+  for (const [providerId, provider] of Object.entries(models.providers)) {
+    for (const model of provider.models ?? []) {
+      entries.push({
+        providerId,
+        providerName: provider.name ?? providerId,
+        model,
+        key: `${providerId}/${model.id}`,
+      });
+    }
+  }
+  return entries;
+}
+
+export function findModel(models: ModelsFile, key: string): ModelEntry | null {
+  return listModelEntries(models).find((entry) => entry.key === key) ?? null;
+}
+
+export function selectedModel(models: ModelsFile, providerId: string, modelId: string): ModelEntry | null {
+  return findModel(models, `${providerId}/${modelId}`);
+}
+
+export function hasAnyModel(models: ModelsFile): boolean {
+  return listModelEntries(models).length > 0;
+}
