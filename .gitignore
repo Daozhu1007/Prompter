@@ -17,3 +17,8 @@ run-kean/
 workorders/
 requests/
 prompter-legacy.*
+docs/PLAN-MODE-CARRIER.md
+docs/PLAN-MODE-CONTRACT.md
+docs/PLAN-v2.md
+docs/TUI-WIREFRAME.md
+docs/research/
