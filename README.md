@@ -294,3 +294,7 @@ Prompter stands on [Pi](https://pi.dev) and `pi-tui` for the terminal runtime,
 and on ZCode plan mode for the review-and-execute half of the loop. The
 work-order format follows the plan-mode contract that shaped the compiler
 prompts.
+
+## License
+
+MIT © 2026 Limitime. See [LICENSE](LICENSE).

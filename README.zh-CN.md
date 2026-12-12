@@ -249,3 +249,7 @@ PowerShell 先设置变量：
 ## 致谢
 
 Prompter 的终端运行时建立在 [Pi](https://pi.dev) 与 `pi-tui` 之上，闭环的评审执行半边来自 ZCode 计划模式。工单格式的约束方式来自塑造编译器提示词的那份计划模式契约。
+
+## 许可证
+
+MIT © 2026 Limitime。见 [LICENSE](LICENSE)。
