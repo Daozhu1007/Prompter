@@ -8,7 +8,7 @@ import {
   TuiAltScreen, getTerminalColorMode, parseColor, stripTerminalSequences, styleText, visibleWidth,
 } from "@earendil-works/pi-tui";
 import { PrompterApp } from "../src/app.ts";
-import type { Language } from "../src/config.ts";
+import { loadConfig, type Language } from "../src/config.ts";
 import { loadDraft } from "../src/drafts.ts";
 import { PiEngine, type RunEvent } from "../src/engine.ts";
 import { createRun, listRuns } from "../src/plan.ts";
@@ -128,6 +128,8 @@ test("the model wizard keeps its input focused and masks long keys", (ctx) => {
   submit("/model");
   assert.match(screen(), /选择 API 协议/);
   terminal.send("\r");
+  assert.match(screen(), /Provider ID/);
+  terminal.send("\r");
   assert.match(screen(), /Base URL/);
   terminal.send("\r");
   terminal.send("\x1b[200~" + "private".repeat(12) + "\x1b[201~");
@@ -244,4 +246,26 @@ test("language changes update the open view and the editor without discarding th
   terminal.send("\x1b");
   assert.match(screen(), /Turn requests into reviewable plans/);
   assert.doesNotMatch(screen(), /输入请求/);
+});
+
+test("custom provider survives paste, validation and config reload", (ctx) => {
+  const { submit, screen, workspace } = session(ctx, "en", "");
+  submit("/model");
+  submit("");
+  submit("bad/id");
+  assert.match(screen(), /Provider ID/);
+  submit("OpenKodo");
+  submit("oops");
+  assert.match(screen(), /Base URL/);
+  submit("\x1b[200~https://proxy.example/v1/\x1b[201~");
+  submit("fake-key");
+  submit("org/model");
+  submit("");
+  const saved = loadConfig(workspace);
+  assert.equal(saved.prefs.providerId, "openkodo");
+  assert.equal(saved.prefs.modelId, "org/model");
+  const provider = saved.models.providers.openkodo;
+  assert.equal(provider.name, "OpenKodo");
+  assert.equal(provider.baseUrl, "https://proxy.example/v1");
+  assert.equal(provider.apiKey, "fake-key");
 });

@@ -31,7 +31,7 @@ import {
   type LoadedConfig,
   type Protocol,
 } from "./config.ts";
-import { addOrUpdateModel, listModelEntries, hasAnyModel } from "./providers.ts";
+import { addOrUpdateModel, listModelEntries, hasAnyModel, presetBaseUrl, validProviderId, validBaseUrl, providerConflict, providerIdFor, type AddModelInput } from "./providers.ts";
 import { createRun, readRun, setState, writeMeta, type RunRecord } from "./plan.ts";
 import { buildCompilePrompt, prepareRequest } from "./prompt.ts";
 import { t } from "./i18n.ts";
@@ -1082,7 +1082,7 @@ export class PrompterApp {
       this.options.tui.terminal,
       (protocol) => {
         this.closeOverlay();
-        this.askBaseUrl(protocol as Protocol, after);
+        this.askProvider(protocol as Protocol, after);
       },
       () => {
         this.pendingRequest = null;
@@ -1093,75 +1093,70 @@ export class PrompterApp {
     this.showOverlay(overlay);
   }
 
-  private askBaseUrl(protocol: Protocol, after?: () => void): void {
-    const initial =
-      protocol === "anthropic"
-        ? "https://api.anthropic.com"
-        : protocol === "responses"
-          ? "https://api.openai.com/v1"
-          : "https://api.openai.com/v1";
-    this.askInput(t(this.language, "wizard.baseUrl"), initial, (baseUrl) => {
-      this.askKey(protocol, baseUrl, after);
-    });
-  }
-
-  private askKey(protocol: Protocol, baseUrl: string, after?: () => void): void {
-    this.askInput(
-      t(this.language, "wizard.apiKey"),
-      "",
-      (apiKey) => this.askModelId(protocol, baseUrl, apiKey, after),
-      { mask: true },
-    );
-  }
-
-  private askModelId(protocol: Protocol, baseUrl: string, apiKey: string, after?: () => void): void {
-    this.askInput(t(this.language, "wizard.modelId"), "", (modelId) => {
-      if (!modelId.trim()) {
-        this.statusbar.toast(t(this.language, "wizard.cancel"), "warning");
-        return;
+  private askProvider(protocol: Protocol, after?: () => void): void {
+    this.askInput(t(this.language, "wizard.provider"), "", (value) => {
+      const id = value.trim().toLowerCase();
+      if (id && !validProviderId(id)) {
+        this.statusbar.toast(t(this.language, "wizard.invalidProvider"), "warning");
+        return this.askProvider(protocol, after);
       }
-      this.askModelName(protocol, baseUrl, apiKey, modelId, after);
+      const providers = this.config.models.providers;
+      const providerId = Object.keys(providers).find((key) => key.toLowerCase() === id) ?? id;
+      const fallback = providers[providerId]?.baseUrl || (!id ? presetBaseUrl(protocol) : "");
+      const askUrl = () => {
+        const title = fallback ? `Base URL (${fallback})` : t(this.language, "wizard.baseUrl");
+        this.askInput(title, "", (input) => {
+          const baseUrl = (input.trim() || fallback).replace(/\/+$/, "");
+          if (!validBaseUrl(baseUrl)) {
+            this.statusbar.toast(t(this.language, "wizard.invalidUrl"), "warning");
+            return askUrl();
+          }
+          const existing = providers[providerId || providerIdFor(baseUrl, this.config.models)];
+          if (providerConflict(existing, baseUrl, protocol)) {
+            this.statusbar.toast(t(this.language, "wizard.conflict"), "warning");
+            return this.askProvider(protocol, after);
+          }
+          this.askInput(t(this.language, "wizard.apiKey"), "", (apiKey) => {
+            this.askModel({ providerId, protocol, baseUrl, apiKey }, after);
+          }, { mask: true });
+        });
+      };
+      askUrl();
     });
   }
 
-  private askModelName(
-    protocol: Protocol,
-    baseUrl: string,
-    apiKey: string,
-    modelId: string,
+  private askModel(
+    provider: Omit<AddModelInput, "modelId">,
     after?: () => void,
   ): void {
-    this.askInput(t(this.language, "wizard.modelName"), "", (modelName) => {
-      try {
-        const result = addOrUpdateModel(this.config.models, {
-          protocol,
-          baseUrl,
-          apiKey,
-          modelId,
-          modelName,
-        });
-        saveModels(result.models);
-        savePreferences({ providerId: result.providerId, modelId: result.modelId });
-        this.config.models = result.models;
-        this.model = `${result.providerId}/${result.modelId}`;
-        this.banner.set(this.model, this.language);
-        if (this.page instanceof Welcome) this.refreshWelcome();
-        this.statusbar.toast(
-          t(this.language, "wizard.saved", { model: this.model }),
-          "success",
-          5000,
-        );
-        const pending = this.pendingRequest;
-        this.pendingRequest = null;
-        after?.();
-        if (!after && pending) void this.startRequest(pending);
-      } catch (error) {
-        this.statusbar.toast(
-          error instanceof Error ? error.message : String(error),
-          "error",
-          6000,
-        );
-      }
+    this.askInput(t(this.language, "wizard.modelId"), "", (modelId) => {
+      if (!modelId.trim()) return this.askModel(provider, after);
+      this.askInput(t(this.language, "wizard.modelName"), "", (modelName) => {
+        try {
+          const result = addOrUpdateModel(this.config.models, { ...provider, modelId, modelName });
+          saveModels(result.models);
+          savePreferences({ providerId: result.providerId, modelId: result.modelId });
+          this.config.models = result.models;
+          this.model = `${result.providerId}/${result.modelId}`;
+          this.banner.set(this.model, this.language);
+          if (this.page instanceof Welcome) this.refreshWelcome();
+          this.statusbar.toast(
+            t(this.language, "wizard.saved", { model: this.model }),
+            "success",
+            5000,
+          );
+          const pending = this.pendingRequest;
+          this.pendingRequest = null;
+          after?.();
+          if (!after && pending) void this.startRequest(pending);
+        } catch (error) {
+          this.statusbar.toast(
+            error instanceof Error ? error.message : String(error),
+            "error",
+            6000,
+          );
+        }
+      });
     });
   }
 

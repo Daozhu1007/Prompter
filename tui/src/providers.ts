@@ -59,7 +59,7 @@ export function providerIdFor(baseUrl: string, models: ModelsFile): string {
   } catch {
     host = baseUrl.toLowerCase();
   }
-  if (host.includes("openkodo")) return "openkodo";
+  if (host.split(".").includes("openkodo")) return "openkodo";
   if (host === "api.openai.com") return "openai";
   if (host === "api.anthropic.com") return "anthropic";
 
@@ -75,7 +75,28 @@ export function providerIdFor(baseUrl: string, models: ModelsFile): string {
   return `${base}-${Date.now()}`;
 }
 
+export function validProviderId(id: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(id) && !Object.hasOwn(Object.prototype, id);
+}
+
+export function validBaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password &&
+      !url.hash && !url.search && !/\s/.test(value) && value.split("://").length === 2 &&
+      /^https?:\/\//i.test(value);
+  } catch {
+    return false;
+  }
+}
+
+export function providerConflict(existing: PiProvider | undefined, baseUrl: string, protocol: Protocol): boolean {
+  return !!existing && (existing.baseUrl?.replace(/\/+$/, "") !== baseUrl ||
+    existing.api !== apiForProtocol(protocol));
+}
+
 export interface AddModelInput {
+  providerId?: string;
   protocol: Protocol;
   baseUrl: string;
   apiKey: string;
@@ -93,15 +114,21 @@ export interface AddModelResult {
 export function addOrUpdateModel(models: ModelsFile, input: AddModelInput): AddModelResult {
   const baseUrl = input.baseUrl.trim().replace(/\/+$/, "");
   const modelId = input.modelId.trim();
-  if (!baseUrl) throw new Error("baseUrl is required");
+  if (!validBaseUrl(baseUrl)) throw new Error("Invalid Base URL");
   if (!modelId) throw new Error("model id is required");
 
-  const providerId = providerIdFor(baseUrl, models);
+  const requested = input.providerId?.trim();
+  const providerId = requested || providerIdFor(baseUrl, models);
+  if (!validProviderId(providerId)) throw new Error("Invalid provider ID");
   const existing = models.providers[providerId];
   const api = apiForProtocol(input.protocol);
+  if (providerConflict(existing, baseUrl, input.protocol)) {
+    throw new Error("Provider already uses another URL or protocol. Choose a different provider ID.");
+  }
+  const label = providerId === "openkodo" ? "OpenKodo" : requested || presetName(input.protocol);
   const provider: PiProvider = {
     ...(existing ?? {}),
-    name: existing?.name ?? presetName(input.protocol),
+    name: existing?.name && existing.name !== presetName(input.protocol) ? existing.name : label,
     baseUrl,
     api,
     models: [...(existing?.models ?? [])],

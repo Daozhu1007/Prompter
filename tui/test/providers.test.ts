@@ -65,3 +65,15 @@ test("listModelEntries exposes every provider/model", () => {
   });
   assert.deepEqual(entries.map((entry) => entry.key).sort(), ["a/m1", "a/m2", "b/m3"]);
 });
+
+test("reusing a provider keeps its key and rejects a different endpoint or API", () => {
+  const input = {
+    protocol: "chat-completions" as const, providerId: "office", baseUrl: "https://proxy.example/v1",
+    apiKey: "first", modelId: "one",
+  };
+  const { models } = addOrUpdateModel({ providers: {} }, input);
+  const next = { ...input, apiKey: "", modelId: "two" };
+  assert.equal(addOrUpdateModel(models, next).provider.apiKey, "first");
+  assert.throws(() => addOrUpdateModel(models, { ...next, baseUrl: "https://other.example" }));
+  assert.throws(() => addOrUpdateModel(models, { ...next, protocol: "responses" }));
+});
