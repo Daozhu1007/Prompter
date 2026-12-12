@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 80" width="90" height="80">
+  <title>Prompter</title>
+  <path fill="#006858" fill-rule="evenodd" d="M0 0H80V10H90V50H80V60H20V80H0Z M20 20V40H80V20Z"/>
+  <path stroke="#192B2A" stroke-width="3" fill="none" d="M39 24L47 30L39 36M50 36H62"/>
+</svg>
