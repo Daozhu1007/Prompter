@@ -1,38 +1,49 @@
+import os from "node:os";
+import path from "node:path";
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Language } from "../config.ts";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
+import { apart, pathTail, rule } from "./format.ts";
+import { compactLogo } from "./logo.ts";
 
-/** Header: product · workspace on the left, model on the right. */
 export class Banner implements Component {
-  private workspace: string;
+  private readonly workspace: string;
   private model: string;
   private language: Language;
 
-  constructor(workspace: string, model: string, language: Language = "zh") {
-    this.workspace = workspace;
+  constructor(workspace: string, model: string, language: Language) {
+    const home = os.homedir();
+    this.workspace = workspace === home || workspace.startsWith(home + path.sep)
+      ? "~" + workspace.slice(home.length)
+      : workspace;
     this.model = model;
     this.language = language;
   }
 
-  set(workspace: string, model: string, language: Language = this.language): void {
-    this.workspace = workspace;
+  set(model: string, language: Language): void {
     this.model = model;
     this.language = language;
-  }
-
-  setModel(model: string): void {
-    this.model = model;
   }
 
   invalidate(): void {}
 
+  context(width: number, brand = false): string {
+    const prefix = brand ? compactLogo() + "    " : "";
+    const available = width - visibleWidth(prefix);
+    if (available < 8) return truncateToWidth(prefix || this.workspace, width);
+    const model = this.model || t(this.language, "banner.noModel");
+    const modelWidth = Math.max(
+      Math.floor(available / 2),
+      available - visibleWidth(this.workspace) - 2,
+    );
+    const right = theme.muted(pathTail(model, modelWidth));
+    const workspaceWidth = Math.min(Math.ceil(available * 0.65), available - visibleWidth(right) - 2);
+    const left = theme.muted(pathTail(this.workspace, workspaceWidth));
+    return apart(prefix + left, right, width);
+  }
+
   render(width: number): string[] {
-    const left =
-      theme.accentBold("Prompter") +
-      theme.dim("  ·  " + truncateToWidth(this.workspace, Math.max(8, width - 30)));
-    const right = theme.dim(this.model || t(this.language, "banner.noModel"));
-    const pad = Math.max(1, width - visibleWidth(left) - visibleWidth(right));
-    return [truncateToWidth(left + " ".repeat(pad) + right, width), theme.dim("─".repeat(width))];
+    return [this.context(width, true), rule(width)];
   }
 }

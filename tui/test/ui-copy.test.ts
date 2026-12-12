@@ -10,68 +10,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { TuiAltScreen, stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+import { TuiAltScreen, stripTerminalSequences } from "@earendil-works/pi-tui";
 
 import { PrompterApp } from "../src/app.ts";
-import type { LoadedConfig } from "../src/config.ts";
-
-class FakeTerminal implements Terminal {
-  readonly columns = 100;
-  readonly rows = 30;
-  readonly kittyProtocolActive = false;
-  output = "";
-  private input?: (data: string) => void;
-
-  start(onInput: (data: string) => void): void {
-    this.input = onInput;
-  }
-  stop(): void {}
-  async drainInput(): Promise<void> {}
-  write(data: string): void {
-    this.output += data;
-  }
-  send(data: string): void {
-    this.input?.(data);
-  }
-  moveBy(): void {}
-  hideCursor(): void {}
-  showCursor(): void {}
-  clearLine(): void {}
-  clearFromCursor(): void {}
-  clearScreen(): void {}
-  setTitle(): void {}
-  setProgress(): void {}
-  setProgramStatus(): void {}
-}
+import { FakeTerminal, makeConfig } from "./terminal.ts";
 
 // SGR mouse: 1-based column;row, M = press/motion, m = release.
 const press = (x: number, y: number) => `\x1b[<0;${x};${y}M`;
 const motion = (x: number, y: number) => `\x1b[<32;${x};${y}M`;
 const release = (x: number, y: number) => `\x1b[<0;${x};${y}m`;
-
-function makeConfig(workspace: string): LoadedConfig {
-  return {
-    workspace,
-    appRoot: path.resolve(import.meta.dirname, ".."),
-    home: workspace,
-    configPath: path.join(workspace, "config.json"),
-    workspaceConfigPath: path.join(workspace, "config.json"),
-    agentDir: path.join(workspace, "agent"),
-    modelsPath: path.join(workspace, "models.json"),
-    prefs: {
-      version: 2,
-      providerId: "",
-      modelId: "",
-      language: "en",
-      evidence: "auto",
-      theme: "dark",
-    },
-    models: { providers: {} },
-    model: "",
-    language: "en",
-    evidence: "auto",
-  };
-}
 
 test("selection stays inert until Ctrl+C, and Ctrl+C copies it instead of quitting", async () => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "prompter-ui-copy-"));

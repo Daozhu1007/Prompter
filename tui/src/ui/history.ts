@@ -1,5 +1,5 @@
 import {
-  SelectList,
+  type TuiMouseEvent,
   decodePrintableKey,
   matchesKey,
   Key,
@@ -10,7 +10,9 @@ import {
 import type { Language } from "../config.ts";
 import type { RunEntry } from "../history.ts";
 import { t } from "../i18n.ts";
-import { selectListTheme, theme } from "../theme.ts";
+import { theme } from "../theme.ts";
+import { panelHeader, panelFooter, panelRows, pathTail, type Height } from "./format.ts";
+import { PanelList } from "./panel-list.ts";
 
 export interface HistoryCallbacks {
   onView(entry: RunEntry): void;
@@ -44,10 +46,10 @@ export class HistoryOverlay implements Component {
   private mode: "list" | "detail" = "list";
   private filter = "";
   private selected: RunEntry | null = null;
-  private list: SelectList | null = null;
-  private actions: SelectList | null = null;
+  private list: PanelList | null = null;
+  private actions: PanelList | null = null;
   private readonly entries: RunEntry[];
-  private readonly rows: number;
+  private readonly rows: Height;
   private readonly language: Language;
   private readonly onClose: () => void;
   private readonly callbacks: HistoryCallbacks;
@@ -55,7 +57,7 @@ export class HistoryOverlay implements Component {
 
   constructor(
     entries: RunEntry[],
-    rows: number,
+    rows: Height,
     language: Language,
     onClose: () => void,
     callbacks: HistoryCallbacks,
@@ -85,13 +87,18 @@ export class HistoryOverlay implements Component {
     const visible = this.visibleEntries();
     const items: SelectItem[] = visible.map((entry) => ({
       value: entry.runId,
-      label:
-        `${formatTime(entry, this.language)}  ${statusLabel(entry, this.language).padEnd(4)}  ` +
-        `${entry.requestSha.slice(0, 8) || entry.runId.slice(-8)}`,
-      description: entry.requestFirstLine || entry.woPath || entry.runId,
+      label: entry.requestFirstLine || entry.woPath || entry.runId,
+      description: [
+        formatTime(entry, this.language),
+        statusLabel(entry, this.language),
+        entry.requestSha.slice(0, 8) || entry.runId.slice(-8),
+      ].join(" · "),
     }));
-    const max = Math.max(5, Math.min(Math.max(items.length, 1), this.rows - 8));
-    this.list = new SelectList(items, max, selectListTheme);
+    if (!items.length) {
+      this.list = null;
+      return;
+    }
+    this.list = new PanelList(items);
     this.list.onSelect = (item) => {
       const entry = visible.find((candidate) => candidate.runId === item.value);
       if (!entry) return;
@@ -116,8 +123,7 @@ export class HistoryOverlay implements Component {
       { value: "retry", label: t(lang, "history.retry") },
       { value: "back", label: t(lang, "history.back") },
     ];
-    const max = Math.max(6, Math.min(items.length, this.rows - 10));
-    this.actions = new SelectList(items, max, selectListTheme);
+    this.actions = new PanelList(items);
     this.actions.onSelect = (item) => {
       const entry = this.selected;
       if (!entry) return;
@@ -140,21 +146,22 @@ export class HistoryOverlay implements Component {
           this.callbacks.onRetry(entry);
           break;
         case "back":
-          this.mode = "list";
-          this.actions = null;
-          this.selected = null;
-          this.rebuildList();
-          this.requestRender();
+          this.backToList();
           break;
       }
     };
-    this.actions.onCancel = () => {
-      this.mode = "list";
-      this.actions = null;
-      this.selected = null;
-      this.rebuildList();
-      this.requestRender();
-    };
+    this.actions.onCancel = () => this.backToList();
+  }
+
+  private backToList(): void {
+    this.mode = "list";
+    this.actions = null;
+    this.selected = null;
+    this.requestRender();
+  }
+
+  handleMouse(event: TuiMouseEvent) {
+    return (this.actions ?? this.list)?.handleMouse(event);
   }
 
   handleInput(data: string): void {
@@ -169,18 +176,19 @@ export class HistoryOverlay implements Component {
     }
 
     if (matchesKey(data, Key.backspace)) {
-      this.filter = this.filter.slice(0, -1);
+      this.filter = Array.from(this.filter).slice(0, -1).join("");
       this.rebuildList();
       this.requestRender();
       return;
     }
-    if (matchesKey(data, Key.enter) || matchesKey(data, Key.up) || matchesKey(data, Key.down)) {
+    if ([Key.enter, Key.up, Key.down, Key.pageUp, Key.pageDown].some((key) => matchesKey(data, key))) {
       this.list?.handleInput(data);
       this.requestRender();
       return;
     }
-    const printable = decodePrintableKey(data);
-    if (printable && !/[\u0000-\u001f]/.test(printable)) {
+    // pi-tui decodes enhanced keyboard sequences only. Ordinary IME text arrives as-is.
+    const printable = decodePrintableKey(data) ?? data.replace(/^\x1b\[200~(.*)\x1b\[201~$/s, "$1");
+    if (printable && !/[\u0000-\u001f\u007f-\u009f]/.test(printable)) {
       this.filter += printable;
       this.rebuildList();
       this.requestRender();
@@ -194,24 +202,22 @@ export class HistoryOverlay implements Component {
 
   render(width: number): string[] {
     const lang = this.language;
-    const lines: string[] = [theme.accentBold(t(lang, "history.title")), theme.dim("─".repeat(width))];
+    const rows = panelRows(this.rows);
+    const lines = panelHeader(t(lang, "history.title"), width);
     if (this.mode === "list") {
-      lines.push(theme.dim(t(lang, "history.search") + (this.filter ? `  [${this.filter}]` : "")));
-      const rendered = this.list?.render(width) ?? [];
-      if (rendered.length === 0) lines.push(theme.dim(t(lang, "history.empty")));
-      lines.push(...rendered);
+      lines.push(theme.accent("/ ") + (this.filter || theme.muted(t(lang, "history.search"))));
+      if (this.list) lines.push(...this.list.render(width, rows - 1, lines.length));
+      else lines.push(theme.muted(t(lang, this.filter ? "history.noMatch" : "history.empty")));
     } else if (this.selected) {
-      lines.push(theme.bold(truncateToWidth(this.selected.requestFirstLine || this.selected.runId, width)));
-      lines.push(
-        theme.muted(
-          `${this.selected.requestSha.slice(0, 8)} · ${formatTime(this.selected, lang)} · ${statusLabel(this.selected, lang)}`,
-        ),
-      );
-      lines.push(theme.dim(truncateToWidth(this.selected.woPath ?? this.selected.runId, width)), "");
-      lines.push(...(this.actions?.render(width) ?? []));
+      const entry = this.selected;
+      lines.push(theme.bold(entry.requestFirstLine || entry.runId));
+      if (rows >= 6) {
+        lines.push(theme.muted([entry.requestSha.slice(0, 8), formatTime(entry, lang), statusLabel(entry, lang)].join(" · ")));
+      }
+      if (rows >= 10) lines.push(theme.muted(pathTail(entry.woPath ?? entry.runId, width)), "");
+      lines.push(...(this.actions?.render(width, rows - (lines.length - 2), lines.length) ?? []));
     }
-    lines.push(theme.dim("─".repeat(width)));
-    lines.push(theme.dim(t(lang, "hint.history")));
+    lines.push(...panelFooter(t(lang, this.mode === "list" ? "hint.history" : "hint.list"), width));
     return lines.map((line) => truncateToWidth(line, width));
   }
 }

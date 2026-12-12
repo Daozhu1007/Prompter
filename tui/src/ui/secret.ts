@@ -54,7 +54,7 @@ export class SecretInput implements Component {
   invalidate(): void {}
 
   render(width: number): string[] {
-    const masked = "•".repeat(this.value.length);
-    return [truncateToWidth(theme.muted("> ") + masked + theme.accent("▌"), width)];
+    const masked = "•".repeat(Math.min(this.value.length, Math.max(0, width - 3)));
+    return [truncateToWidth(theme.accent("> ") + masked + (this.focused ? theme.accent("▌") : ""), width)];
   }
 }

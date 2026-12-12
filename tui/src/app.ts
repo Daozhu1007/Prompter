@@ -1,8 +1,8 @@
 import {
   CombinedAutocompleteProvider,
-  Container,
   Key,
   ScrollView,
+  Spacer,
   VStack,
   matchesKey,
   isKeyRelease,
@@ -35,10 +35,9 @@ import { addOrUpdateModel, listModelEntries, hasAnyModel } from "./providers.ts"
 import { createRun, readRun, setState, writeMeta, type RunRecord } from "./plan.ts";
 import { buildCompilePrompt, prepareRequest } from "./prompt.ts";
 import { t } from "./i18n.ts";
-import { theme } from "./theme.ts";
+import { theme, watchTerminalTheme } from "./theme.ts";
 import { ensureWorkspace, workspacePaths } from "./workspace.ts";
 import {
-  countManualItems,
   extractBrief,
   extractSection5,
   findFreshWorkOrder,
@@ -62,11 +61,11 @@ import { InputOverlay } from "./ui/input.ts";
 import { PlanCard, buildPlanView, type PlanView } from "./ui/plancard.ts";
 import { RunBlock } from "./ui/runblock.ts";
 import { languageOverlay, modelOverlay, protocolOverlay } from "./ui/settings.ts";
-import { StatusBar } from "./ui/statusbar.ts";
+import { actions, StatusBar } from "./ui/statusbar.ts";
 import { TextViewer } from "./ui/viewer.ts";
 import { Welcome } from "./ui/welcome.ts";
 
-type View = "welcome" | "plan";
+type Page = Welcome | RunBlock | PlanCard | ErrorCard;
 
 export interface AppOptions {
   workspace: string;
@@ -99,8 +98,8 @@ export class PrompterApp {
   private readonly banner: Banner;
   private readonly statusbar: StatusBar;
   private readonly editor: PrompterEditor;
-  private readonly content = new Container();
-  private readonly scroll: ScrollView;
+  private readonly layout = new VStack();
+  private stopTheme?: () => void;
   private readonly options: AppOptions;
   private readonly workspace: string;
   private readonly appRoot: string;
@@ -111,7 +110,7 @@ export class PrompterApp {
   private model: string;
 
   private run: RunRecord | null = null;
-  private view: View = "welcome";
+  private page: Page;
   private running = false;
   private runStartedAt = 0;
   private runBlock: RunBlock | null = null;
@@ -121,7 +120,6 @@ export class PrompterApp {
   private lastDraft = "";
   private overlay: OverlayHandle | null = null;
   private stopped = false;
-  private savedContent: Component | null = null;
   private activeEngine: PiEngine | null = null;
   private lastElapsed = 0;
   private pendingRequest: string | null = null;
@@ -138,44 +136,27 @@ export class PrompterApp {
 
     const tui = options.tui;
     this.banner = new Banner(this.workspace, this.model, this.language);
-    this.statusbar = new StatusBar(() => tui.requestRender());
-    this.editor = new PrompterEditor(tui, theme.editor, theme.accent, { paddingX: 1 });
+    this.editor = new PrompterEditor(tui, theme.editor, theme.accentBold, {
+      paddingX: 1,
+      autocompleteMaxVisible: 4,
+    });
     this.editor.onSubmit = (text) => {
       void this.handleSubmit(text);
     };
     this.applyLanguage();
 
-    this.content.addChild(new Welcome(null, this.language, Boolean(this.model)));
-    this.scroll = new ScrollView(this.content, {
-      follow: "end",
-      primary: true,
-      overscroll: "chain",
-      // A persistent thumb is the only scrolling affordance the transcript
-      // otherwise lacks: the wheel worked, but nothing said more content
-      // existed or where the viewport sat.
-      scrollbar: "always",
-      scrollbarTrackStyle: theme.border,
-      scrollbarThumbStyle: theme.muted,
+    this.page = this.welcome();
+    this.statusbar = new StatusBar(() => tui.requestRender(), (width) => {
+      if (this.overlay) return [];
+      if (this.page instanceof Welcome) return [this.banner.context(width)];
+      const state = this.page instanceof RunBlock && this.running ? "running"
+        : this.editor.getText() ? "editing"
+        : this.page instanceof PlanCard ? "plan"
+        : this.page instanceof ErrorCard ? "error" : "editing";
+      return actions(width, this.language, state, tui.terminal.rows < 16);
     });
-
-    const dock = new VStack(
-      [
-        { component: this.editor, basis: "auto", shrink: 0, minSize: 3 },
-        { component: this.statusbar, basis: "auto", shrink: 0, minSize: 1 },
-      ],
-      { gap: 0 },
-    );
-
-    const layout = new VStack(
-      [
-        { component: this.banner, basis: "auto", shrink: 0, minSize: 2 },
-        { component: this.scroll, basis: 0, grow: 1, minSize: 1 },
-        { component: dock, basis: "auto", shrink: 0, minSize: 4 },
-      ],
-      { gap: 0 },
-    );
-
-    tui.setLayoutRoot(layout);
+    this.setPage(this.page);
+    tui.setLayoutRoot(this.layout);
     tui.addInputListener((data) => this.onGlobalKey(data));
 
     const draft = loadDraft(this.workspace);
@@ -187,14 +168,11 @@ export class PrompterApp {
   }
 
   start(): void {
-    this.options.tui.start();
-    if (this.options.history) {
-      this.openHistory();
-    } else {
-      this.refreshWelcome();
-    }
-    this.options.tui.setFocus(this.editor);
-    this.options.tui.terminal.setTitle("Prompter");
+    const { tui } = this.options;
+    tui.start();
+    this.stopTheme = watchTerminalTheme(tui);
+    tui.terminal.setTitle(t(this.language, "app.title"));
+    if (this.options.history) this.openHistory();
   }
 
   dispose(): void {
@@ -205,6 +183,7 @@ export class PrompterApp {
     this.timer = null;
     if (this.draftTimer) clearInterval(this.draftTimer);
     this.draftTimer = null;
+    this.stopTheme?.();
     this.statusbar.dispose();
     this.activeEngine?.dispose();
     this.options.tui.stop();
@@ -212,42 +191,44 @@ export class PrompterApp {
 
   // ---------------------------------------------------------------- state
 
-  private setContent(component: Component): void {
-    this.content.clear();
-    this.content.addChild(component);
-    this.options.tui.requestRender();
+  private setPage(page: Page): void {
+    this.page = page;
+    this.layout.clear();
+    if (page instanceof Welcome) {
+      this.layout.addChild(page, { basis: 0, grow: 1 });
+      this.layout.addChild(this.statusbar, { shrink: 0 });
+    } else {
+      // Only live output follows the end. Each newly opened document starts at its title.
+      const scroll = new ScrollView(page, {
+        follow: page instanceof RunBlock ? "end" : "none",
+        primary: true,
+        scrollbar: "always",
+        scrollbarTrackStyle: theme.border,
+        scrollbarThumbStyle: theme.accent,
+      });
+      const visible = () => this.options.tui.terminal.rows >= 16 || !this.editor.capturesViewportInput;
+      this.layout.addChild(this.banner, { shrink: 0, visible });
+      this.layout.addChild(scroll, { basis: 0, grow: 1 });
+      this.layout.addChild(this.statusbar, { minSize: 1, visible });
+      this.layout.addChild(this.editor, { minSize: 3, shrink: 0 });
+    }
+    const { tui } = this.options;
+    if (!this.overlay) tui.setFocus(this.editor);
+    tui.requestRender();
   }
 
-  private updateStatus(hint?: string): void {
-    const id = this.run?.wo?.id ?? this.run?.request.id ?? "";
-    const evidence = this.run?.evidenceChars
-      ? `${this.language === "zh" ? "证据" : "evidence"} ${this.run.evidenceChars}`
-      : "";
-    const info = [
-      this.model || t(this.language, "welcome.unconfigured"),
-      path.basename(this.workspace),
-      id,
-      evidence,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    this.statusbar.setInfo(info);
-    this.statusbar.setHint(hint ?? this.defaultHint());
-  }
-
-  private defaultHint(): string {
-    if (this.running) return t(this.language, "status.compiling");
-    if (this.view === "plan") return t(this.language, "status.plan");
-    return t(this.language, "status.ready");
+  private welcome(): Welcome {
+    return new Welcome(
+      this.options.tui.terminal,
+      this.editor,
+      listRunEntries(this.workspace)[0] ?? null,
+      this.language,
+      Boolean(this.model),
+    );
   }
 
   private refreshWelcome(): void {
-    const latest = listRunEntries(this.workspace)[0] ?? null;
-    this.view = "welcome";
-    this.setContent(new Welcome(latest, this.language, Boolean(this.model)));
-    this.updateStatus();
-    this.options.tui.setFocus(this.editor);
-    this.options.tui.requestRender();
+    this.setPage(this.welcome());
   }
 
   private persistDraft(): void {
@@ -293,10 +274,11 @@ export class PrompterApp {
     }
 
     if (this.overlay) return undefined;
+    if (this.editor.capturesViewportInput && matchesKey(data, Key.escape)) return undefined;
 
     // Plan review is a modal screen: with an empty editor, single letters are
     // actions. Esc returns to the composer, where every letter types normally.
-    if (this.view === "plan" && !this.running && this.editor.getText().length === 0) {
+    if (this.page instanceof PlanCard && !this.running && this.editor.getText().length === 0) {
       if (matchesKey(data, "y")) {
         void this.copyRef();
         return { consume: true };
@@ -337,9 +319,8 @@ export class PrompterApp {
         void this.abortRun();
         return { consume: true };
       }
-      if (this.view === "plan") {
+      if (this.page instanceof PlanCard) {
         this.refreshWelcome();
-        this.statusbar.toast(t(this.language, "history.back"), "muted");
         return { consume: true };
       }
     }
@@ -407,7 +388,7 @@ export class PrompterApp {
     }
     const text = input.trim();
     if (!text) {
-      if (this.view === "plan") void this.copyRef();
+      if (this.page instanceof PlanCard) void this.copyRef();
       return;
     }
     if (text.startsWith("/")) {
@@ -547,7 +528,7 @@ export class PrompterApp {
     const result = repairStoredRequest(this.workspace, run.dir, run.request.raw, run.request.sha);
     if (!result.changed) return;
     for (const action of result.actions) {
-      block?.note(`host repair: ${action}`);
+      block?.note(t(this.language, "toast.repair", { action }));
     }
     if (!block && result.actions.length > 0) {
       this.statusbar.toast(
@@ -586,13 +567,12 @@ export class PrompterApp {
     if (!wanted) return null;
 
     const block = new RunBlock(this.language, "evidence");
-    block.start("read/grep/find/ls");
+    block.start(t(this.language, "run.request"));
     this.runBlock = block;
     setState(run, "EVIDENCE");
-    this.setContent(block);
+    this.setPage(block);
     this.startTimer();
     this.editor.disableSubmit = true;
-    this.statusbar.setHint(t(this.language, "status.evidence"));
 
     try {
       const result = await collectEvidence({
@@ -609,17 +589,22 @@ export class PrompterApp {
         onEvent: (event) => this.onStreamEvent(event, block),
       });
       if (result.aborted) {
-        block.stepError("aborted");
+        block.stepError(t(this.language, "run.aborted"));
+        block.finish(false);
         return null;
       }
-      if (!result.text) return null;
+      if (!result.text) {
+        block.finish(false);
+        return null;
+      }
       run.evidencePath = result.path;
       run.evidenceChars = result.chars;
-      block.note(`${result.chars} chars`);
+      block.note(t(this.language, "plan.evidence", { count: result.chars }));
       block.finish(true);
       return result.text;
     } catch (error) {
       block.stepError(error instanceof Error ? error.message : String(error));
+      block.finish(false);
       return null;
     } finally {
       this.activeEngine = null;
@@ -635,7 +620,6 @@ export class PrompterApp {
     this.running = true;
     this.runStartedAt = Date.now();
     this.streamText = "";
-    this.view = "welcome";
 
     let evidence = options.evidence;
     if (evidence === null) evidence = await this.gatherEvidence(run);
@@ -644,11 +628,10 @@ export class PrompterApp {
     block.start(run.request.raw.split(/\r?\n/)[0] ?? run.request.raw);
     this.runBlock = block;
     setState(run, "COMPILING");
-    this.setContent(block);
+    this.setPage(block);
     this.startTimer();
     this.editor.setText("");
     this.editor.disableSubmit = true;
-    this.updateStatus(t(this.language, "status.compiling"));
 
     let issues: string[] = [];
     let previousKey = "";
@@ -664,7 +647,7 @@ export class PrompterApp {
 
     try {
       for (let attempt = 0; attempt < 3 && !wo; attempt++) {
-        if (attempt > 0) block.note(`retry ${attempt + 1} · ${issues.length} issue(s)`);
+        if (attempt > 0) block.note(t(this.language, "run.retry", { attempt: attempt + 1, count: issues.length }));
         const promptText = buildCompilePrompt(run.request.raw, run.request.sha, {
           runId: run.id,
           outputPath,
@@ -694,11 +677,12 @@ export class PrompterApp {
         }
 
         if (result.aborted) {
-          block.stepError("aborted");
+          block.stepError(t(this.language, "run.aborted"));
           setState(run, "FAILED");
           run.error = "aborted during compile";
           writeMeta(this.workspace, run);
           this.editor.setText(run.request.raw);
+          this.refreshWelcome();
           this.statusbar.toast(t(this.language, "error.aborted"), "warning");
           return;
         }
@@ -713,7 +697,7 @@ export class PrompterApp {
             t(this.language, "error.noFile"),
             engine.recentStderr.slice(-6).length > 0
               ? engine.recentStderr.slice(-6)
-              : [`sent: ${sentFile}`],
+              : [t(this.language, "run.sent", { file: sentFile })],
             (Date.now() - this.runStartedAt) / 1000,
           );
           return;
@@ -730,7 +714,7 @@ export class PrompterApp {
           break;
         }
         issues = checked.issues;
-        block.stepError(`validation: ${checked.issues[0] ?? "unknown"}`);
+        block.stepError(t(this.language, "run.validation", { issue: checked.issues[0] ?? "?" }));
         for (const issue of checked.issues.slice(0, 4)) block.note("  · " + issue);
 
         // Recompiling into the same issue set just burns the model budget.
@@ -762,16 +746,7 @@ export class PrompterApp {
       setState(run, "PLAN_REVIEW");
       writeMeta(this.workspace, run);
 
-      const view = buildPlanView(run, validation, this.lastElapsed);
-      this.view = "plan";
-      this.showPlanCard(view);
-      this.updateStatus();
-      this.statusbar.toast(
-        `${wo.id} · ${wo.anchors.length} anchors` +
-          (countManualItems(rawWo) > 0 ? ` · ${countManualItems(rawWo)} manual` : ""),
-        "success",
-        5000,
-      );
+      this.showPlanCard(buildPlanView(run, validation, this.lastElapsed));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setState(run, "FAILED");
@@ -788,9 +763,7 @@ export class PrompterApp {
   }
 
   private showPlanCard(view: PlanView): void {
-    this.setContent(new PlanCard(view, this.language));
-    this.options.tui.setFocus(this.editor);
-    this.options.tui.requestRender();
+    this.setPage(new PlanCard(view, this.language));
   }
 
   private showPlan(target: RunRecord | null): void {
@@ -812,10 +785,11 @@ export class PrompterApp {
     } else {
       validation = validateWorkOrder(run.woRaw, run.request.raw, run.request.sha, this.workspace);
     }
+    if (run.id !== this.run?.id) {
+      this.lastElapsed = run.finishedAt ? (run.finishedAt - run.startedAt) / 1000 : 0;
+    }
     this.run = run;
-    this.view = "plan";
     this.showPlanCard(buildPlanView(run, validation, this.lastElapsed));
-    this.updateStatus();
   }
 
   // ---------------------------------------------------------------- actions
@@ -844,7 +818,7 @@ export class PrompterApp {
       this.statusbar.toast(t(this.language, "error.noBrief"), "warning");
       return;
     }
-    await this.copy(brief, "brief");
+    await this.copy(brief, t(this.language, "viewer.brief"));
   }
 
   private async copyPath(): Promise<void> {
@@ -950,7 +924,14 @@ export class PrompterApp {
       return;
     }
     if (this.running) return;
-    const text = await this.gatherEvidence(run);
+    this.running = true;
+    let text: string | null;
+    try {
+      text = await this.gatherEvidence(run);
+    } finally {
+      this.running = false;
+      this.runBlock = null;
+    }
     this.statusbar.toast(
       text
         ? t(this.language, "toast.evidence", { count: text.length })
@@ -969,7 +950,7 @@ export class PrompterApp {
     }
     const overlay = new HistoryOverlay(
       entries,
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       this.language,
       () => this.closeOverlay(),
       {
@@ -984,7 +965,7 @@ export class PrompterApp {
             this.statusbar.toast(t(this.language, "error.noBrief"), "warning");
             return;
           }
-          void this.copy(brief, "brief");
+          void this.copy(brief, t(this.language, "viewer.brief"));
         },
         onOpen: (entry) => {
           if (entry.woPath && fs.existsSync(entry.woPath)) {
@@ -1004,7 +985,7 @@ export class PrompterApp {
       },
       () => this.options.tui.requestRender(),
     );
-    this.showOverlay(overlay, Math.max(50, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   private briefOfEntry(entry: RunEntry): string | null {
@@ -1028,22 +1009,22 @@ export class PrompterApp {
 
   private openStream(): void {
     if (!this.streamText.trim()) {
-      this.statusbar.toast("no model output", "warning");
+      this.statusbar.toast(t(this.language, "run.noOutput"), "warning");
       return;
     }
-    this.showText(t(this.language, "app.title"), this.streamText);
+    this.showText(t(this.language, "key.output"), this.streamText);
   }
 
   private showText(title: string, text: string): void {
     const viewer = new TextViewer(
       title,
       text,
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       this.language,
       () => this.closeOverlay(),
-      (value) => void this.copy(value, "text"),
+      (value) => void this.copy(value, t(this.language, "viewer.text")),
     );
-    this.showOverlay(viewer, Math.max(50, this.options.tui.terminal.columns - 2));
+    this.showOverlay(viewer, true);
   }
 
   // ---------------------------------------------------------------- model / language
@@ -1062,7 +1043,7 @@ export class PrompterApp {
     }
     const overlay = modelOverlay(
       this.language,
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       listModelEntries(this.config.models),
       this.model,
       (key) => {
@@ -1079,7 +1060,7 @@ export class PrompterApp {
       },
       () => this.options.tui.requestRender(),
     );
-    this.showOverlay(overlay, Math.max(50, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   private selectModel(key: string): void {
@@ -1087,10 +1068,9 @@ export class PrompterApp {
     if (!split) return;
     savePreferences({ providerId: split.providerId, modelId: split.modelId });
     this.model = key;
-    this.banner.set(this.workspace, this.model, this.language);
-    this.updateStatus();
+    this.banner.set(this.model, this.language);
     this.statusbar.toast(t(this.language, "toast.modelChanged", { model: key }), "success");
-    if (this.view === "welcome") this.refreshWelcome();
+    if (this.page instanceof Welcome) this.refreshWelcome();
     const pending = this.pendingRequest;
     this.pendingRequest = null;
     if (pending) void this.startRequest(pending);
@@ -1099,7 +1079,7 @@ export class PrompterApp {
   private openWizard(after?: () => void): void {
     const overlay = protocolOverlay(
       this.language,
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       (protocol) => {
         this.closeOverlay();
         this.askBaseUrl(protocol as Protocol, after);
@@ -1110,7 +1090,7 @@ export class PrompterApp {
       },
       () => this.options.tui.requestRender(),
     );
-    this.showOverlay(overlay, Math.max(50, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   private askBaseUrl(protocol: Protocol, after?: () => void): void {
@@ -1164,13 +1144,13 @@ export class PrompterApp {
         savePreferences({ providerId: result.providerId, modelId: result.modelId });
         this.config.models = result.models;
         this.model = `${result.providerId}/${result.modelId}`;
-        this.banner.set(this.workspace, this.model, this.language);
+        this.banner.set(this.model, this.language);
+        if (this.page instanceof Welcome) this.refreshWelcome();
         this.statusbar.toast(
           t(this.language, "wizard.saved", { model: this.model }),
           "success",
           5000,
         );
-        this.updateStatus();
         const pending = this.pendingRequest;
         this.pendingRequest = null;
         after?.();
@@ -1206,7 +1186,7 @@ export class PrompterApp {
         this.statusbar.toast(t(this.language, "wizard.cancel"), "muted");
       },
     });
-    this.showOverlay(overlay, Math.max(50, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   private changeLanguage(arg?: string): void {
@@ -1217,7 +1197,7 @@ export class PrompterApp {
     }
     const overlay = languageOverlay(
       this.language,
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       (pref) => {
         this.closeOverlay();
         this.applyLanguagePref(pref);
@@ -1225,7 +1205,7 @@ export class PrompterApp {
       () => this.closeOverlay(),
       () => this.options.tui.requestRender(),
     );
-    this.showOverlay(overlay, Math.max(40, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   private applyLanguagePref(pref: LanguagePref): void {
@@ -1236,8 +1216,8 @@ export class PrompterApp {
       t(this.language, "lang.saved", { lang: pref === "auto" ? t(this.language, "lang.auto") : pref }),
       "success",
     );
-    if (this.view === "welcome") this.refreshWelcome();
-    this.updateStatus();
+    if (this.page instanceof Welcome) this.refreshWelcome();
+    else this.page.setLanguage(this.language);
   }
 
   private applyLanguage(): void {
@@ -1248,7 +1228,7 @@ export class PrompterApp {
     this.editor.setAutocompleteProvider(
       new CombinedAutocompleteProvider(commandsFor(this.language), this.workspace, null),
     );
-    this.banner.set(this.workspace, this.model, this.language);
+    this.banner.set(this.model, this.language);
   }
 
   // ---------------------------------------------------------------- events
@@ -1268,21 +1248,19 @@ export class PrompterApp {
     } else if (event.type === "tool_execution_end") {
       block.stepDone();
     } else if (event.type === "agent_settled") {
-      if (event.aborted) block.stepError("aborted");
+      if (event.aborted) block.stepError(t(this.language, "run.aborted"));
     } else if (event.type === "engine_exit") {
-      block.stepError("engine exit");
+      block.stepError(t(this.language, "run.exit"));
     }
   }
 
   private showError(reason: string, details: string[], elapsedSeconds: number): void {
-    this.setContent(new ErrorCard(reason, details, elapsedSeconds, this.language));
-    this.statusbar.setHint(t(this.language, "status.failed"));
-    this.statusbar.toast(reason, "error", 6000);
+    this.setPage(new ErrorCard(reason, details, elapsedSeconds, this.language));
   }
 
   private async abortRun(): Promise<void> {
     if (!this.running) return;
-    this.statusbar.toast("interrupting…", "warning");
+    this.statusbar.toast(t(this.language, "run.interrupting"), "warning");
     const engine = this.activeEngine;
     if (!engine) return;
     try {
@@ -1297,17 +1275,19 @@ export class PrompterApp {
 
   // ---------------------------------------------------------------- overlays
 
-  private showOverlay(component: Component, width?: number): void {
-    const tui = this.options.tui;
+  private showOverlay(component: Component, wide = false): void {
+    const { tui } = this.options;
     this.closeOverlay();
-    this.savedContent = this.content.children[0] ?? null;
-    this.content.clear();
-    this.content.addChild({ render: () => [], invalidate: () => {} });
+    // Keep the live page and its scroll position intact, even if compilation finishes here.
+    tui.setLayoutRoot(new VStack([
+      { component: new Spacer(0), basis: 0, grow: 1 },
+      this.statusbar,
+    ]));
     this.overlay = tui.showOverlay(component, {
-      width: width ?? Math.max(40, tui.terminal.columns - 2),
-      maxHeight: Math.max(10, tui.terminal.rows - 2),
+      width: wide ? "100%" : 80,
+      maxHeight: "100%",
       anchor: "center",
-      margin: 0,
+      margin: 1,
     });
     tui.requestRender();
   }
@@ -1316,22 +1296,20 @@ export class PrompterApp {
     if (!this.overlay) return;
     this.overlay.hide();
     this.overlay = null;
-    if (this.savedContent) {
-      this.content.clear();
-      this.content.addChild(this.savedContent);
-      this.savedContent = null;
-    }
-    this.options.tui.setFocus(this.editor);
-    this.options.tui.requestRender();
+    const { tui } = this.options;
+    this.layout.invalidate();
+    tui.setLayoutRoot(this.layout);
+    tui.setFocus(this.editor);
+    tui.requestRender();
   }
 
   private openHelp(): void {
     const overlay = new HelpOverlay(
-      this.options.tui.terminal.rows,
+      this.options.tui.terminal,
       this.language,
       () => this.closeOverlay(),
     );
-    this.showOverlay(overlay, Math.max(60, this.options.tui.terminal.columns - 2));
+    this.showOverlay(overlay);
   }
 
   // ---------------------------------------------------------------- quit

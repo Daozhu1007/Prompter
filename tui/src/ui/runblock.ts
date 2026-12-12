@@ -2,6 +2,7 @@ import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import type { Language } from "../config.ts";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
+import { apart } from "./format.ts";
 
 type StepStatus = "running" | "done" | "error";
 
@@ -10,7 +11,7 @@ interface Step {
   status: StepStatus;
 }
 
-const SPINNER = ["-", "\\", "|", "/"];
+const SPINNER = ["▘", "▝", "▗", "▖"];
 
 function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -27,7 +28,7 @@ export class RunBlock implements Component {
   private steps: Step[] = [];
   private outputChars = 0;
   private frame = 0;
-  private readonly language: Language;
+  private language: Language;
   private readonly labelKey: "evidence" | "compile";
 
   constructor(language: Language, labelKey: "evidence" | "compile" = "compile") {
@@ -91,40 +92,32 @@ export class RunBlock implements Component {
 
   invalidate(): void {}
 
+  setLanguage(language: Language): void {
+    this.language = language;
+  }
+
   render(width: number): string[] {
-    const elapsed = formatElapsed(this.elapsedMs());
-    let header: string;
-    if (this.phase === "running") {
-      header =
-        theme.accent(`${SPINNER[this.frame]} ${t(this.language, "run.running", { label: this.label() })}`) +
-        theme.dim(`  ${elapsed}`);
-    } else if (this.phase === "done") {
-      header =
-        theme.success(`✓ ${t(this.language, "run.done", { label: this.label() })}`) +
-        theme.dim(`  ${elapsed}`);
-    } else {
-      header =
-        theme.error(`✗ ${t(this.language, "run.failed", { label: this.label() })}`) +
-        theme.dim(`  ${elapsed}`);
-    }
-
-    const requestLine = theme.dim("  > ") + theme.muted(truncateToWidth(this.request, Math.max(10, width - 4)));
-    const lines = [header, requestLine];
-
+    const vars = { label: this.label() };
+    const header = this.phase === "running"
+      ? theme.accentBold(`${SPINNER[this.frame]} ${t(this.language, "run.running", vars)}`)
+      : this.phase === "done"
+        ? theme.success(`✓ ${t(this.language, "run.done", vars)}`)
+        : theme.error(`✗ ${t(this.language, "run.failed", vars)}`);
+    const lines = [
+      apart(header, theme.muted(formatElapsed(this.elapsedMs())), Math.max(1, width - 4)),
+      theme.accent("> ") + theme.muted(this.request),
+      "",
+    ];
     for (const step of this.steps) {
-      const glyph =
-        step.status === "done" ? theme.success("✓") : step.status === "error" ? theme.error("✗") : theme.accent("●");
-      lines.push("  " + glyph + " " + theme.muted(truncateToWidth(step.label, Math.max(10, width - 6))));
+      const glyph = step.status === "done" ? theme.success("✓")
+        : step.status === "error" ? theme.error("✗") : theme.accent("●");
+      lines.push(glyph + " " + (step.status === "running" ? theme.bold(step.label) : theme.muted(step.label)));
     }
-
     if (this.phase === "running" || this.outputChars > 0) {
-      lines.push(
-        theme.dim(
-          t(this.language, "run.output", { count: this.outputChars.toLocaleString("en-US") }) +
-            (this.phase === "running" ? ` · ${t(this.language, "run.expand")}` : ""),
-        ),
-      );
+      lines.push(theme.muted(t(this.language, "run.output", {
+        count: this.outputChars.toLocaleString(this.language === "zh" ? "zh-CN" : "en-US"),
+      })));
     }
-    return lines.map((line) => truncateToWidth(line, width));
+    return lines.map((line) => truncateToWidth("  " + line, width));
   }
 }

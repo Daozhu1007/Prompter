@@ -1,11 +1,11 @@
 import { Input, truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { theme } from "../theme.ts";
+import { panelFooter, panelHeader } from "./format.ts";
 import { SecretInput } from "./secret.ts";
 
 export interface InputOverlayOptions {
   title: string;
   initial?: string;
-  hint?: string;
+  hint: string;
   mask?: boolean;
   onSubmit: (value: string) => void;
   onCancel: () => void;
@@ -18,21 +18,27 @@ export class InputOverlay implements Component {
 
   constructor(options: InputOverlayOptions) {
     this.title = options.title;
-    this.hint = options.hint ?? "Enter 确认 · Esc 取消";
+    this.hint = options.hint;
     if (options.mask) {
       const secret = new SecretInput(options.initial ?? "");
       secret.onSubmit = options.onSubmit;
       secret.onEscape = options.onCancel;
-      secret.focused = true;
       this.input = secret;
     } else {
       const input = new Input({ prompt: "> " });
       input.setValue(options.initial ?? "");
       input.onSubmit = options.onSubmit;
       input.onEscape = options.onCancel;
-      input.focused = true;
       this.input = input;
     }
+  }
+
+  get focused(): boolean {
+    return this.input.focused;
+  }
+
+  set focused(focused: boolean) {
+    this.input.focused = focused;
   }
 
   handleInput(data: string): void {
@@ -45,11 +51,9 @@ export class InputOverlay implements Component {
 
   render(width: number): string[] {
     return [
-      theme.accentBold(truncateToWidth(this.title, width)),
-      theme.dim("─".repeat(width)),
+      ...panelHeader(this.title, width),
       ...this.input.render(width),
-      "",
-      theme.dim(this.hint),
+      ...panelFooter(this.hint, width),
     ].map((line) => truncateToWidth(line, width));
   }
 }

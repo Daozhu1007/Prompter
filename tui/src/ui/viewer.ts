@@ -11,6 +11,7 @@ import {
 import type { Language } from "../config.ts";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
+import { panelFooter, panelHeader, panelRows, type Height } from "./format.ts";
 
 /** Rows above the text: title + rule. */
 const CONTENT_TOP = 2;
@@ -23,20 +24,20 @@ export class TextViewer implements Component {
   private width = 80;
   private readonly title: string;
   private readonly text: string;
-  private readonly rows: number;
+  private readonly rows: Height;
   private readonly language: Language;
-  private readonly onClose: () => void;
-  private readonly onCopy: (text: string) => void;
+  protected readonly onClose: () => void;
+  private readonly onCopy?: (text: string) => void;
   private draggingBar = false;
   private dragGrab = 0;
 
   constructor(
     title: string,
     text: string,
-    rows: number,
+    rows: Height,
     language: Language,
     onClose: () => void,
-    onCopy: (text: string) => void,
+    onCopy?: (text: string) => void,
   ) {
     this.title = title;
     this.text = text;
@@ -47,10 +48,18 @@ export class TextViewer implements Component {
   }
 
   private layout(width: number): void {
-    if (width === this.width && this.lines.length > 0) return;
-    this.width = width;
+    const height = panelRows(this.rows);
+    if (width !== this.width || !this.lines.length) {
+      this.width = width;
+      this.lines = this.wrap(width);
+    }
+    this.viewportRows = this.onCopy ? height : Math.min(height, this.lines.length);
+    this.clamp();
+  }
+
+  private wrap(width: number): string[] {
     // One column on the right belongs to the scrollbar.
-    const inner = Math.max(10, width - 3);
+    const inner = Math.max(1, width - 3);
     const wrapped: string[] = [];
     for (const line of this.text.split(/\r?\n/)) {
       if (line.trim() === "") {
@@ -59,9 +68,7 @@ export class TextViewer implements Component {
       }
       wrapped.push(...wrapTextWithAnsi(line, inner));
     }
-    this.lines = wrapped;
-    this.viewportRows = Math.max(6, this.rows - 6);
-    this.offset = Math.max(0, Math.min(this.offset, this.lines.length - this.viewportRows));
+    return wrapped;
   }
 
   private clamp(): void {
@@ -87,7 +94,7 @@ export class TextViewer implements Component {
     if (!this.scrollable) return [];
     const { top, height } = this.thumb();
     const track = theme.border("│");
-    const thumb = theme.muted("█");
+    const thumb = theme.accent("█");
     const cells: string[] = [];
     for (let row = 0; row < this.viewportRows; row++) {
       cells.push(row >= top && row < top + height ? thumb : track);
@@ -150,7 +157,7 @@ export class TextViewer implements Component {
       this.onClose();
       return;
     }
-    if (matchesKey(data, "c")) {
+    if (this.onCopy && matchesKey(data, "c")) {
       this.onCopy(this.text);
       return;
     }
@@ -191,8 +198,9 @@ export class TextViewer implements Component {
 
   render(width: number): string[] {
     this.layout(width);
-    const title = truncateToWidth(`${this.title}  (${this.text.length.toLocaleString("en-US")} 字)`, width);
-    const lines: string[] = [theme.accentBold(title), theme.dim("─".repeat(width))];
+    const count = this.text.length.toLocaleString(this.language === "zh" ? "zh-CN" : "en-US");
+    const title = this.onCopy ? this.title + "  ·  " + t(this.language, "viewer.length", { count }) : this.title;
+    const lines = panelHeader(title, width);
     const cells = this.scrollbarCells();
     const visible = this.lines.slice(this.offset, this.offset + this.viewportRows);
     for (let row = 0; row < this.viewportRows; row++) {
@@ -200,14 +208,12 @@ export class TextViewer implements Component {
     }
     while (lines.length < this.viewportRows + 2) lines.push("");
     const position = !this.scrollable
-      ? t(this.language, "viewer.all")
+      ? (this.onCopy ? t(this.language, "viewer.all") : "")
       : `${this.offset + 1}-${Math.min(this.offset + this.viewportRows, this.lines.length)} / ${this.lines.length}`;
-    lines.push(theme.dim("─".repeat(width)));
-    // Keep the position visible on narrow terminals: trim the hint, not the counter.
-    const hintWidth = Math.max(0, width - visibleWidth(position) - 2);
-    const hint = truncateToWidth(t(this.language, "hint.viewer"), hintWidth);
-    const gap = Math.max(1, width - visibleWidth(hint) - visibleWidth(position));
-    lines.push(theme.dim(`${hint}${" ".repeat(gap)}${position}`));
+    const hint = this.onCopy
+      ? t(this.language, width < 64 ? "hint.viewerShort" : "hint.viewer")
+      : t(this.language, "hint.help");
+    lines.push(...panelFooter(hint, width, position));
     return lines.map((line) => truncateToWidth(line, width));
   }
 }

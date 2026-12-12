@@ -110,8 +110,11 @@ test("buildPlanView and PlanCard render a v2 work order", () => {
   assert.ok(view.briefChars > 0);
   const lines = new PlanCard(view).render(100).join("\n");
   assert.match(lines, /hello 文件/);
-  assert.match(lines, /anchors 1/);
-  assert.match(lines, /prompter id|复制/);
+  assert.match(lines, /1 个锚点/);
+  assert.match(lines, /hello\.txt/);
+  assert.match(lines, new RegExp(prepared.id));
+  assert.equal(lines.split("hello 文件").length - 1, 1, "the first heading does not duplicate the title");
+  assert.match(new PlanCard(view, "en").render(100).join("\n"), /Anchors 1/);
 });
 
 test("writeHandoff keeps exec.md byte-identical to the brief", () => {

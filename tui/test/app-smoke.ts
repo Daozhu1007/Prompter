@@ -8,7 +8,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Component, OverlayHandle, TuiAltScreen } from "@earendil-works/pi-tui";
+import { TuiAltScreen, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { FakeTerminal } from "./terminal.ts";
 
 import { PrompterApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -26,51 +27,31 @@ const workspace = explicit
 ensureWorkspace(workspace);
 const config = loadConfig(workspace);
 
-const state: { layout: Component | null; overlay: Component | null } = {
-  layout: null,
-  overlay: null,
-};
-const fake = {
-  terminal: {
-    rows: 40,
-    columns: 120,
-    setTitle: () => undefined,
-  },
-  start: () => undefined,
-  stop: () => undefined,
-  requestRender: () => undefined,
-  setFocus: () => undefined,
-  addInputListener: () => undefined,
-  setLayoutRoot: (component: Component) => {
-    state.layout = component;
-  },
-  showOverlay: (component: Component) => {
-    state.overlay = component;
-    return { hide: () => undefined } as unknown as OverlayHandle;
-  },
-} as unknown as TuiAltScreen;
-
+const tui = new TuiAltScreen(new FakeTerminal(120, 40));
 const app = new PrompterApp({
   workspace,
   appRoot: config.appRoot,
   config,
-  tui: fake,
+  tui,
   history,
 });
-app.start();
+try {
+  app.start();
 
-if (plan) {
-  const entry = listRunEntries(workspace)[0];
-  if (!entry) throw new Error("no run to show");
-  const run = readRun(workspace, entry.runId);
-  if (!run) throw new Error("run metadata could not be read");
-  (app as unknown as { showPlan: (value: typeof run) => void }).showPlan(run);
+  if (plan) {
+    const entry = listRunEntries(workspace)[0];
+    if (!entry) throw new Error("no run to show");
+    const run = readRun(workspace, entry.runId);
+    if (!run) throw new Error("run metadata could not be read");
+    (app as unknown as { showPlan: (value: typeof run) => void }).showPlan(run);
+  }
+
+  tui.renderNow(true);
+  const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line).trimEnd());
+  if (!lines.some(Boolean)) throw new Error("TUI rendered no lines");
+  console.log("rendered lines", lines.length, tui.hasOverlay() ? "(overlay)" : "(layout)");
+  console.log(lines.join("\n"));
+} finally {
+  app.dispose();
+  if (!explicit) fs.rmSync(workspace, { recursive: true, force: true });
 }
-
-const target = state.overlay ?? state.layout;
-const lines = target ? target.render(120) : [];
-if (lines.length === 0) throw new Error("TUI rendered no lines");
-console.log("rendered lines", lines.length, state.overlay ? "(overlay)" : "(layout)");
-console.log(lines.slice(0, 6).join("\n"));
-app.dispose();
-if (!explicit) fs.rmSync(workspace, { recursive: true, force: true });

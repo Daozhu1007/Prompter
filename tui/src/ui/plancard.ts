@@ -1,10 +1,11 @@
-import { Markdown, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { Language } from "../config.ts";
 import { t } from "../i18n.ts";
 import type { RunRecord } from "../plan.ts";
 import { theme } from "../theme.ts";
-import type { WorkOrder, WorkOrderValidation } from "../workorders.ts";
+import { countManualItems, type WorkOrder, type WorkOrderValidation } from "../workorders.ts";
 import { formatElapsed } from "./card.ts";
+import { apart, pathTail } from "./format.ts";
 
 export interface PlanView {
   runId: string;
@@ -47,7 +48,7 @@ export function buildPlanView(
     },
     title: wo?.title || run.request.raw.split(/\r?\n/)[0] || run.id,
     anchors: wo?.anchors.length ?? 0,
-    manual: wo?.manual ? wo.manual.split(/\r?\n/).filter((line) => line.trim()).length : 0,
+    manual: countManualItems(wo?.body ?? run.woRaw ?? ""),
     briefChars: wo?.brief?.length ?? 0,
     evidenceChars: run.evidenceChars,
     warnings: validation.warnings,
@@ -58,12 +59,16 @@ export function buildPlanView(
 export class PlanCard implements Component {
   private readonly view: PlanView;
   private readonly body: Markdown;
-  private readonly language: Language;
+  private language: Language;
 
   constructor(view: PlanView, language: Language = "zh") {
     this.view = view;
     this.language = language;
-    this.body = new Markdown(view.wo.body, 0, 0, theme.markdown);
+    // Work orders often repeat their front-matter title as the first heading.
+    const text = view.wo.body.replace(/^(?:[ \t]*\r?\n)+/, "");
+    const first = /^# +([^\r\n]+)(?:\r?\n|$)(?:[ \t]*\r?\n)*/.exec(text);
+    const content = first?.[1]?.trim() === view.title ? text.slice(first[0].length) : text;
+    this.body = new Markdown(content, 0, 0, theme.markdown);
   }
 
   get plan(): PlanView {
@@ -74,41 +79,33 @@ export class PlanCard implements Component {
     this.body.invalidate();
   }
 
+  setLanguage(language: Language): void {
+    this.language = language;
+  }
+
   render(width: number): string[] {
     const v = this.view;
-    const id = v.wo.id || v.runId.slice(-8);
     const lang = this.language;
-    const lines: string[] = [
-      theme.success(t(lang, "plan.compiled")) + theme.dim(`  ${formatElapsed(v.elapsedSeconds)}  ·  ${v.runId}`),
-      theme.bold(truncateToWidth(v.title, width)),
-      theme.muted(
-        `anchors ${v.anchors}` +
-          (v.manual > 0 ? ` · manual ${v.manual}` : "") +
-          ` · ${t(lang, "plan.brief", { count: v.briefChars })}` +
-          (v.evidenceChars > 0 ? ` · ${t(lang, "plan.evidence", { count: v.evidenceChars })}` : ""),
-      ),
-      theme.dim(truncateToWidth(v.wo.path, width)),
+    const inner = Math.max(1, width - 4);
+    const id = v.wo.id || v.runId.slice(-8);
+    const stats = [
+      t(lang, "plan.anchors", { count: v.anchors }),
+      v.manual > 0 && t(lang, "plan.manual", { count: v.manual }),
+      t(lang, "plan.brief", { count: v.briefChars }),
+      v.evidenceChars > 0 && t(lang, "plan.evidence", { count: v.evidenceChars }),
+    ].filter(Boolean).join(" · ");
+    const duration = v.elapsedSeconds > 0 ? "  ·  " + formatElapsed(v.elapsedSeconds) : "";
+    const lines = [
+      apart(theme.success(t(lang, "plan.compiled")), theme.muted(id + duration), inner),
       "",
-      ...this.body.render(width),
-      "",
+      ...wrapTextWithAnsi(v.title, inner).map(theme.bold),
+      ...wrapTextWithAnsi(stats, inner).map(theme.muted),
     ];
-
-    for (const warning of v.warnings.slice(0, 4)) {
-      lines.push(theme.warning("! " + truncateToWidth(warning, Math.max(10, width - 2))));
+    for (const warning of v.warnings) {
+      lines.push(...wrapTextWithAnsi("! " + warning, inner).map(theme.warning));
     }
-    if (v.warnings.length > 0) lines.push("");
-
-    lines.push(
-      theme.accent("y") +
-        theme.dim(" " + t(lang, "plan.copyRef", { id }) +
-          "   b " + t(lang, "plan.copyBrief") +
-          "   p " + t(lang, "plan.copyPath") +
-          "   o " + t(lang, "plan.open") +
-          "   r " + t(lang, "plan.recompile") +
-          "   h " + t(lang, "plan.history") +
-          "   n " + t(lang, "plan.new")),
-    );
-    lines.push(theme.dim(t(lang, "plan.keys")));
-    return lines.map((line) => truncateToWidth(line, width));
+    lines.push("", ...this.body.render(inner), "", theme.muted(v.runId));
+    if (v.wo.path) lines.push(theme.muted(pathTail(v.wo.path, inner)));
+    return lines.map((line) => truncateToWidth("  " + line, width));
   }
 }

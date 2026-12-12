@@ -2,97 +2,96 @@ import {
   getTerminalColorMode,
   parseColor,
   styleText,
-  type Color,
   type EditorTheme,
   type MarkdownTheme,
   type SelectListTheme,
+  type TerminalColorScheme,
+  type TerminalColors,
   type TextStyle,
+  type TuiAltScreen,
 } from "@earendil-works/pi-tui";
 
-const MODE = getTerminalColorMode();
+const mode = getTerminalColorMode();
+let scheme: TerminalColorScheme = "dark";
 
-const accentColor = parseColor("#d97757");
-const successColor = parseColor("#6fbf73");
-const errorColor = parseColor("#e05f5f");
-const warningColor = parseColor("#d7b45a");
-const mutedColor = parseColor("#909090");
-const dimColor = parseColor("#707070");
-const borderColor = parseColor("#4a4a4a");
-const codeColor = parseColor("#8fb8d8");
-const linkColor = parseColor("#7fa7d9");
-
-export interface Theme {
-  accent: (text: string) => string;
-  accentBold: (text: string) => string;
-  success: (text: string) => string;
-  error: (text: string) => string;
-  warning: (text: string) => string;
-  muted: (text: string) => string;
-  dim: (text: string) => string;
-  border: (text: string) => string;
-  bold: (text: string) => string;
-  code: (text: string) => string;
-  editor: EditorTheme;
-  markdown: MarkdownTheme;
+// Editor, Markdown and SelectList keep these callbacks for their lifetime.
+function ink(dark: string, light: string, attributes: Omit<TextStyle, "fg"> = {}) {
+  const colors = { dark: parseColor(dark), light: parseColor(light) };
+  return (text: string) => styleText(text, { fg: colors[scheme], ...attributes }, mode);
 }
 
-function styled(color: Color, attributes: Omit<TextStyle, "fg"> = {}) {
-  return (text: string) => styleText(text, { ...attributes, fg: color }, MODE);
-}
+const jade = { dark: parseColor("#60DCC0"), light: parseColor("#006858") };
+const accent = (text: string) => styleText(text, { fg: jade[scheme] }, mode);
+const accentBold = (text: string) => styleText(text, { fg: jade[scheme], bold: true }, mode);
+// Fill the cell behind a full block too, to avoid seams from font leading or antialiasing.
+const solid = (text: string) => styleText(text, { fg: jade[scheme], bg: jade[scheme] }, mode);
+const bold = ink("#F4F3EA", "#192B2A", { bold: true });
+const muted = ink("#9CAFAE", "#526564");
+const border = ink("#475569", "#CBD5E1");
+const success = ink("#9DDC88", "#2E6B35");
+const warning = ink("#F1C272", "#815100");
+const error = ink("#FF8D87", "#AB332A");
+const code = ink("#9BC6EA", "#285B86");
 
-const accent = styled(accentColor);
-const success = styled(successColor);
-const error = styled(errorColor);
-const warning = styled(warningColor);
-const muted = styled(mutedColor);
-const dim = styled(dimColor, { dim: true });
-const border = styled(borderColor);
-const code = styled(codeColor);
-const link = styled(linkColor);
-
-const selectList: SelectListTheme = {
-  selectedPrefix: (text) => styleText(text, { fg: accentColor, bold: true }, MODE),
-  selectedText: (text) => styleText(text, { fg: accentColor, bold: true }, MODE),
+export const selectListTheme: SelectListTheme = {
+  selectedPrefix: accentBold,
+  selectedText: accentBold,
   description: muted,
-  scrollInfo: dim,
+  scrollInfo: muted,
   noMatch: warning,
 };
 
-const editorTheme: EditorTheme = {
-  borderColor: border,
-  selectList,
-};
+const editor: EditorTheme = { borderColor: border, selectList: selectListTheme };
 
 const markdown: MarkdownTheme = {
-  heading: (text) => styleText(text, { fg: accentColor, bold: true }, MODE),
-  link,
-  linkUrl: dim,
+  heading: accentBold,
+  link: accent,
+  linkUrl: muted,
   code,
   codeBlock: (text) => text,
   codeBlockBorder: border,
-  quote: (text) => styleText(text, { italic: true }, MODE),
+  quote: (text) => styleText(text, { italic: true }, mode),
   quoteBorder: border,
   hr: border,
   listBullet: accent,
-  bold: (text) => styleText(text, { bold: true }, MODE),
-  italic: (text) => styleText(text, { italic: true }, MODE),
-  strikethrough: (text) => styleText(text, { strikethrough: true }, MODE),
-  underline: (text) => styleText(text, { underline: true }, MODE),
+  bold: (text) => styleText(text, { bold: true }, mode),
+  italic: (text) => styleText(text, { italic: true }, mode),
+  strikethrough: (text) => styleText(text, { strikethrough: true }, mode),
+  underline: (text) => styleText(text, { underline: true }, mode),
 };
 
-export const theme: Theme = {
-  accent,
-  accentBold: (text) => styleText(text, { fg: accentColor, bold: true }, MODE),
-  success,
-  error,
-  warning,
-  muted,
-  dim,
-  border,
-  bold: (text) => styleText(text, { bold: true }, MODE),
-  code,
-  editor: editorTheme,
-  markdown,
+export const theme = {
+  accent, accentBold, solid, bold, muted, border, success, warning, error, code, editor, markdown,
 };
 
-export const selectListTheme: SelectListTheme = selectList;
+export type Theme = typeof theme;
+
+/** Keep the terminal's own background. Missing OSC replies leave the dark default in place. */
+export function watchTerminalTheme(tui: TuiAltScreen): () => void {
+  let active = true;
+  let notified = false;
+  const apply = (next: TerminalColorScheme) => {
+    if (!active || scheme === next) return;
+    scheme = next;
+    tui.invalidate();
+    tui.requestRender(true);
+  };
+  const initial = ({ background }: TerminalColors) => {
+    if (!background || notified) return;
+    const { r, g, b } = background;
+    apply(0.2126 * r + 0.7152 * g + 0.0722 * b >= 128 ? "light" : "dark");
+  };
+  const unsubscribe = tui.onTerminalColorSchemeChange((next) => {
+    // A delayed startup query must never override a newer theme notification.
+    notified = true;
+    apply(next);
+  });
+  tui.setTerminalColorSchemeNotifications(true);
+  void tui.queryTerminalColors({ timeoutMs: 100, onLateReply: initial }).then(initial);
+  return () => {
+    active = false;
+    unsubscribe();
+    tui.setTerminalColorSchemeNotifications(false);
+    scheme = "dark";
+  };
+}

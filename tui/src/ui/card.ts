@@ -1,13 +1,8 @@
-import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { truncateToWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { Language } from "../config.ts";
 import { t } from "../i18n.ts";
 import { theme } from "../theme.ts";
-
-export function padTo(line: string, width: number): string {
-  const truncated = truncateToWidth(line, width);
-  const pad = Math.max(0, width - visibleWidth(truncated));
-  return truncated + " ".repeat(pad);
-}
+import { apart } from "./format.ts";
 
 export function formatElapsed(seconds: number): string {
   if (seconds < 60) return `${seconds.toFixed(1)}s`;
@@ -16,18 +11,12 @@ export function formatElapsed(seconds: number): string {
   return `${minutes}m ${rest}s`;
 }
 
-export function sectionRule(width: number, title = ""): string {
-  if (!title) return theme.dim("─".repeat(Math.max(0, width)));
-  const label = ` ${title} `;
-  return theme.dim(label + "─".repeat(Math.max(0, width - label.length)));
-}
-
 export class ErrorCard implements Component {
   private readonly reason: string;
   private readonly detailLines: string[];
   private readonly elapsedSeconds: number;
   private readonly exitCode: number | null;
-  private readonly language: Language;
+  private language: Language;
 
   constructor(
     reason: string,
@@ -45,20 +34,25 @@ export class ErrorCard implements Component {
 
   invalidate(): void {}
 
+  setLanguage(language: Language): void {
+    this.language = language;
+  }
+
   render(width: number): string[] {
+    const inner = Math.max(1, width - 4);
     const suffix = this.exitCode === null ? "" : `  exit=${this.exitCode}`;
-    const lines: string[] = [
-      theme.error(`✗ ${t(this.language, "errorCard.title")}`) +
-        theme.dim(`  ${formatElapsed(this.elapsedSeconds)}${suffix}`),
-      theme.error(truncateToWidth(this.reason, width)),
+    const lines = [
+      apart(theme.error(`✗ ${t(this.language, "errorCard.title")}`),
+        theme.muted(formatElapsed(this.elapsedSeconds) + suffix), inner),
+      "",
+      ...wrapTextWithAnsi(this.reason, inner).map(theme.bold),
       "",
     ];
     const tail = this.detailLines.slice(-8);
     for (const line of tail) {
-      lines.push(theme.dim(truncateToWidth("  " + line, width)));
+      lines.push(...wrapTextWithAnsi(line, inner).map(theme.muted));
     }
-    if (tail.length === 0) lines.push(theme.dim(t(this.language, "errorCard.noLogs")));
-    lines.push("", theme.dim(t(this.language, "errorCard.hint")));
-    return lines.map((line) => truncateToWidth(line, width));
+    if (tail.length === 0) lines.push(theme.muted(t(this.language, "errorCard.noLogs")));
+    return lines.map((line) => truncateToWidth("  " + line, width));
   }
 }

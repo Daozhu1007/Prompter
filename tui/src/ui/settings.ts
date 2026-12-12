@@ -1,24 +1,25 @@
-import { SelectList, truncateToWidth, type Component, type SelectItem } from "@earendil-works/pi-tui";
+import { truncateToWidth, type Component, type SelectItem } from "@earendil-works/pi-tui";
 import type { Language, LanguagePref } from "../config.ts";
 import type { ModelEntry } from "../providers.ts";
 import { t } from "../i18n.ts";
-import { selectListTheme, theme } from "../theme.ts";
+import { panelHeader, panelFooter, panelRows, type Height } from "./format.ts";
+import { PanelList } from "./panel-list.ts";
 import { PROTOCOLS } from "../providers.ts";
 
 function listOverlay(
   title: string,
   items: SelectItem[],
-  rows: number,
+  rows: Height,
   language: Language,
   onSelect: (value: string) => void,
   onCancel: () => void,
   requestRender: () => void,
 ): Component {
-  const height = Math.max(4, Math.min(Math.max(items.length, 1), rows - 6));
-  const list = new SelectList(items, height, selectListTheme);
+  const list = new PanelList(items);
   list.onSelect = (item) => onSelect(item.value);
   list.onCancel = onCancel;
   return {
+    handleMouse: (event) => list.handleMouse(event),
     handleInput(data: string) {
       list.handleInput(data);
       requestRender();
@@ -28,11 +29,9 @@ function listOverlay(
     },
     render(width: number) {
       return [
-        theme.accentBold(truncateToWidth(title, width)),
-        theme.dim("─".repeat(width)),
-        ...list.render(width),
-        "",
-        theme.dim(t(language, "hint.list")),
+        ...panelHeader(title, width),
+        ...list.render(width, panelRows(rows), 2),
+        ...panelFooter(t(language, "hint.list"), width),
       ].map((line) => truncateToWidth(line, width));
     },
   };
@@ -40,7 +39,7 @@ function listOverlay(
 
 export function protocolOverlay(
   language: Language,
-  rows: number,
+  rows: Height,
   onSelect: (protocol: string) => void,
   onCancel: () => void,
   requestRender: () => void,
@@ -48,14 +47,14 @@ export function protocolOverlay(
   const items: SelectItem[] = PROTOCOLS.map((protocol) => ({
     value: protocol.value,
     label: protocol.label,
-    description: protocol.hint,
+    description: protocol.value === "chat-completions" ? t(language, "wizard.compatible") : protocol.hint,
   }));
   return listOverlay(t(language, "wizard.protocol"), items, rows, language, onSelect, onCancel, requestRender);
 }
 
 export function languageOverlay(
   language: Language,
-  rows: number,
+  rows: Height,
   onSelect: (value: LanguagePref) => void,
   onCancel: () => void,
   requestRender: () => void,
@@ -70,7 +69,7 @@ export function languageOverlay(
 
 export function modelOverlay(
   language: Language,
-  rows: number,
+  rows: Height,
   models: ModelEntry[],
   current: string,
   onSelect: (key: string) => void,
@@ -80,8 +79,8 @@ export function modelOverlay(
 ): Component {
   const items: SelectItem[] = models.map((entry) => ({
     value: entry.key,
-    label: `${entry.providerName} · ${entry.model.name ?? entry.model.id}`,
-    description: entry.key === current ? `${entry.key} · ${t(language, "model.current", { model: current })}` : entry.key,
+    label: `${entry.key === current ? "✓ " : ""}${entry.providerName} · ${entry.model.name ?? entry.model.id}`,
+    description: entry.key,
   }));
   items.push({ value: "__add__", label: t(language, "model.add") });
   return listOverlay(t(language, "model.title"), items, rows, language, (value) => {
