@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased · [Changes since v2.0.0](https://github.com/Daozhu1007/Prompter/compare/v2.0.0...main)
+## [v2.0.1](https://github.com/Daozhu1007/Prompter/releases/tag/v2.0.1) · 2026-12-13
 
 ### Configure a custom provider
 

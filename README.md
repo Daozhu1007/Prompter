@@ -11,7 +11,7 @@
 
 Prompter writes a Markdown work order in your terminal. Check the requirements, revise the approach, and hand the plan to your coding agent.
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Release notes](RELEASES.md)
+[English](README.md) · [简体中文](README.zh-CN.md)
 
 <sub>Developer preview · Windows · Node.js 22.19+ · MIT</sub>
 

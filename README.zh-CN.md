@@ -11,7 +11,7 @@
 
 Prompter 在终端里生成 Markdown 工单。你可以逐条检查需求、修改方案，再把工单交给编码 Agent。
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [发布说明](RELEASES.md)
+[English](README.md) · [简体中文](README.zh-CN.md)
 
 <sub>开发者预览 · Windows · Node.js 22.19+ · MIT</sub>
 

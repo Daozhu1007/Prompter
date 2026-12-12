@@ -2,7 +2,7 @@
   "name": "prompter-tui",
   "private": true,
   "type": "module",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc --noEmit",
