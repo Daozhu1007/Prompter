@@ -11,6 +11,8 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+[![ci](https://github.com/Daozhu1007/Prompter/actions/workflows/ci.yml/badge.svg)](https://github.com/Daozhu1007/Prompter/actions/workflows/ci.yml)
+
 <sub>开发者预览 · Windows · Node.js 22.19+ · MIT</sub>
 
 </div>
