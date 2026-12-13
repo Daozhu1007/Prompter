@@ -7,9 +7,7 @@
 
 # Prompter
 
-**Turn requests into reviewable plans.**
-
-Prompter writes a Markdown work order in your terminal. Check the requirements, revise the approach, and hand the plan to your coding agent.
+**A planner, not an executor — turn requests into reviewable plans, then stop.**
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -18,6 +16,24 @@ Prompter writes a Markdown work order in your terminal. Check the requirements, 
 </div>
 
 ---
+
+A prompt is a message. A work order is an artifact: content-addressed,
+validated, portable, and reviewable before anything runs. Prompter compiles the
+first into the second and gets out of the way.
+
+## Why Prompter
+
+- **Intent, not transcription.** The compiler restates the request as a plan
+  with deliverables, anchors, a self-contained execution brief, and observable
+  done criteria.
+- **Review before execution.** The output is a Markdown work order that a human
+  and a plan-mode agent can inspect and amend. Prompter never executes it.
+- **Local by construction.** Runs live in `<workspace>/.prompter/`; provider
+  keys live in your home directory. Nothing is written into the installation or
+  committed to the project.
+- **Provider-agnostic.** Chat Completions, Responses, and Anthropic-compatible
+  endpoints are configured in one place. The work order is plain Markdown, so
+  any plan-mode agent can consume it.
 
 ## How it works
 
@@ -29,33 +45,71 @@ Prompter writes a Markdown work order in your terminal. Check the requirements, 
                       Prompter                Prompter                agent plan mode
 ```
 
-Prompter keeps the original request, workspace evidence and work order in the project's `.prompter/` directory. Each order includes an execution brief and acceptance criteria. Press `F2` to copy the brief or use the [ZCode plugin](#zcode-plugin) to open the full order.
+Prompter is the left half of the loop: it compiles and validates. The right half
+is a plan-mode agent that reads the work order, explores the workspace
+read-only, asks only for genuine gaps, and returns an executable plan.
+
+## Terminal interface
+
+The welcome screen, plan card, history, and viewers share one layout: a logo,
+one focus, and a footer with the keys for the current screen. A text render:
+
+```text
+        ████████▄
+        ██  >_  ██   Prompter
+        ████████▀     A planner, not an executor
+        ██
+
+   ─ Request ─────────────────────────────────────────
+   Enter compile   Ctrl+J newline   / commands   F5 history
+```
 
 ## Quick start
 
-### Run from source
+### Prerequisites
 
-You'll need Windows, Git and Node.js 22.19+. Prompter runs [Pi](https://pi.dev) as a subprocess. In PowerShell, replace the project path below with your own.
+- Windows, Git, and Node.js 22.19 or newer
+- An API key for a Chat Completions, Responses, or Anthropic-compatible provider
+- Optional: ZCode, for the plan-mode handoff
+
+### Install
+
+In PowerShell:
 
 ```powershell
 npm install -g @earendil-works/pi-coding-agent@1.8.0
 git clone https://github.com/Daozhu1007/Prompter.git
 npm ci --prefix .\Prompter\tui
+```
+
+Add the cloned directory to `PATH` if you want the `prompter` command available
+everywhere. Adjust `.\Prompter` if you cloned into a different folder.
+
+### Run from your project
+
+```powershell
 $prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
 
 Set-Location C:\path\to\your-project
 & $prompter
 ```
 
-Your working directory determines where history and work orders are saved. Use trusted projects only. Pi starts with `--approve`. Add the cloned directory to PATH to use the `prompter` commands below.
+Your working directory determines where history and work orders are saved. Pi
+starts with `--approve`, so use trusted projects only.
 
 ### Configure a model
 
-Type `/model`. If you already have a model, choose **Add model**. Select Chat Completions, Responses or Anthropic Messages according to your provider's documentation.
+Type `/model`. If you already have a model, choose **Add model**. Select Chat
+Completions, Responses, or Anthropic Messages according to your provider's
+documentation, then enter the API root, key, and full model ID.
 
-For OpenKodo, enter `openkodo` as the Provider ID. Paste the API root into Base URL, then enter your key and the full model ID. The display name is optional. The model will appear under OpenKodo even if you use a proxy.
+The provider ID is optional: leave it blank for automatic detection. Reuse an ID
+to add a model to the same endpoint; a blank key keeps the saved credential. Use
+a separate ID for each URL and protocol combination.
 
-Leave the provider ID blank for automatic detection. A blank key keeps the existing credential. Use a separate ID for each URL and protocol combination.
+> **Provider note.** OpenKodo uses `openkodo` as its provider ID; paste its API
+> root into Base URL. Other gateways follow the same pattern: a stable ID, the
+> API root, and a model ID.
 
 ### Compile a request
 
@@ -82,7 +136,8 @@ Leave the provider ID blank for automatic detection. A blank key keeps the exist
 
 ## The work order
 
-Here is an excerpt from the health check example. Compare the endpoint, service name and acceptance criteria with the original request.
+Here is a complete example adapted from the health check walkthrough. Compare
+the endpoint, service name, and acceptance criteria with the original request.
 
 ````markdown
 ---
@@ -130,9 +185,12 @@ Apply the production manifest change after review...
 
 The canonical request lives at `.prompter/requests/request-<sha8>.txt`.
 `runs/<id>/request.txt` is host-managed working state and is never trusted for
-the hash.
+the hash. The `prompter-manual` block is optional and holds steps the executor
+must not run.
 
-The validator checks what can be checked deterministically:
+Anchors are the strings a cautious rewrite tends to soften: targets,
+identifiers, hosts, filenames, paths, numbers, and literal parameters. The
+validator checks that each anchor survives in the body:
 
 - `schema` is `prompter/wo/2`, and `request_sha256` matches the canonical copy
 - `run` resolves to a directory inside the workspace
@@ -143,7 +201,9 @@ The validator checks what can be checked deterministically:
 - refusal, authorization-confirmation, and professional-referral phrases are
   rejected unless the line explicitly negates them
 
-The validator can check that `/healthz` appears in the work order. A reviewer still needs to check whether the proposed handler would touch the database. See the [work order specification](docs/WORK-ORDER-V2.md).
+Presence is not fidelity: the validator can check that `/healthz` appears in the
+work order, but a reviewer still needs to check whether the proposed handler
+would touch the database. See the [work order specification](docs/WORK-ORDER-V2.md).
 
 ## Workspace
 
@@ -175,11 +235,14 @@ itself: prompts under `agent/`, sources under `tui/`, and the plugin under
 | `~/.prompter/pi/agent/models.json` | Providers and models, including API keys |
 | `~/.prompter/drafts/` | Unsubmitted editor drafts |
 
-API keys are stored in plain text. Keep `models.json` private. Requests and relevant context go to the selected model.
+API keys are stored in plain text. Keep `models.json` private. Requests and
+relevant context go to the selected model.
 
 ## ZCode plugin
 
-Add the cloned [plugins/](plugins/) directory as a local marketplace in ZCode. Install **prompter** from **dev-prompter**, then run `/prompter <id>` in plan mode to load a work order. The plugin runs only when invoked.
+Add the cloned [plugins/](plugins/) directory as a local marketplace in ZCode.
+Install **prompter** from **dev-prompter**, then run `/prompter <id>` in plan
+mode to load a work order. The plugin runs only when invoked.
 
 ## CLI
 
@@ -198,7 +261,24 @@ prompter --help
 Exit codes: `0` success, `2` no work order or validation failure, `3` invalid
 usage.
 
-The default workflow ends at handoff. The experimental `--run` option executes work and runs a judge without an approval step.
+The default workflow ends at handoff. The experimental `--run` option executes
+work and runs a judge without an approval step.
+
+## Design principles
+
+- **Planner and executor are separate.** Prompter produces artifacts; it does
+  not run them. `--run` is an experimental harness for testing the executor and
+  judge, not the product path.
+- **Deterministic checks where possible.** Hashes, paths, anchors, hosts, and
+  required fences are validated mechanically. Everything else is a warning and
+  a review question.
+- **No hidden routing.** Prompter does not watch messages, install hooks, or
+  rewrite prompts from the plugin. You invoke it explicitly.
+- **One workspace, one history.** Runs are scoped to the directory you started
+  in, so planning one project never leaks into another.
+
+Prompter is not a sandbox, a permission system, or an execution engine. Those
+belong to the agent you hand the work order to.
 
 ## Architecture
 
@@ -209,7 +289,7 @@ The default workflow ends at handoff. The experimental `--run` option executes w
 | `tui/src/engine.ts` | Pi subprocess transport (JSON events, cancellation) |
 | `agent/` | Model-facing prompts: compiler, explorer, executor, judge |
 | `plugins/prompter/` | ZCode command and skill |
-| `docs/` | Work order specification and logo |
+| `docs/` | Work-order specification and brand assets |
 
 The TUI shell is built on [`@earendil-works/pi-tui`](https://www.npmjs.com/package/@earendil-works/pi-tui)
 1.8.0. Pi runs as a child process agent runtime; Prompter owns the state machine,
@@ -230,9 +310,18 @@ PROMPTER_E2E=1 node test/e2e-plan.ts
 On PowerShell, set the variable first:
 `$env:PROMPTER_E2E=1; node test/e2e-plan.ts`.
 
+## Status
+
+`v2.0.1` is the current release. The work-order format is
+`schema: prompter/wo/2`, currently **provisional**: fields may change with the
+compiler prompt, validator, and tests in the same commit. The stable surface is
+the artifact layout, the CLI, and the plan-mode handoff. Expect breaking changes
+before `v2.1`.
+
 ## Acknowledgements
 
-Prompter uses [Pi](https://pi.dev) and `pi-tui` for the terminal runtime and supports ZCode plan mode for work order review.
+Prompter uses [Pi](https://pi.dev) and `pi-tui` for the terminal runtime and
+supports ZCode plan mode for work-order review.
 
 ## License
 
