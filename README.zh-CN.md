@@ -209,6 +209,12 @@ API Key 以明文保存在用户目录，请勿分享 `models.json`。请求和�
 
 在 ZCode 的插件市场中添加本地目录 [plugins/](plugins/)，从 **dev-prompter** 安装 **prompter**。安装后，在计划模式中运行 `/prompter <id>` 加载工单。插件只在显式调用时运行。
 
+## 复用整套流程
+
+Prompter 是计划层。如果需要计划模式背后的引擎行为，[ZCode Pandora](https://github.com/Daozhu1007/ZCode-Pandora) 会覆盖该引擎文件。它是可选项，和 Prompter 相互独立：两个项目都不依赖对方。
+
+三条安装路径、各自的验收条件和已知缺口见[复用指南](docs/REUSE.zh-CN.md)。
+
 ## CLI
 
 ```text

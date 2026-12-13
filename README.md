@@ -244,6 +244,16 @@ Add the cloned [plugins/](plugins/) directory as a local marketplace in ZCode.
 Install **prompter** from **dev-prompter**, then run `/prompter <id>` in plan
 mode to load a work order. The plugin runs only when invoked.
 
+## Reusing the setup
+
+Prompter is the planning layer. For the ZCode engine behaviour this workflow is
+tuned for, [ZCode Pandora](https://github.com/Daozhu1007/ZCode-Pandora) patches
+the engine behind plan mode. It is optional and independent: neither project
+requires the other.
+
+The three install paths, their acceptance checks and the known gaps are in the
+[reuse guide](docs/REUSE.md).
+
 ## CLI
 
 ```text
