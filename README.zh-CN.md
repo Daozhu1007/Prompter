@@ -65,13 +65,19 @@ Pi 运行时已作为依赖随 Prompter 安装，不需要单独装。
 
 三选一。
 
-**先试一下，不用克隆**（需要 Git；npm 会缓存这个包）：
+**npm：**
 
 ```powershell
-npx -y github:Daozhu1007/Prompter
+npm install -g prompter-tui
 ```
 
-**安装脚本** —— 装到 `%LOCALAPPDATA%\Prompter` 并加入 PATH：
+**不安装，直接运行：**
+
+```powershell
+npx prompter-tui
+```
+
+**安装脚本** —— 自包含地装到 `%LOCALAPPDATA%\Prompter` 并加入 PATH：
 
 ```powershell
 irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex

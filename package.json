@@ -1,14 +1,29 @@
 {
   "name": "prompter-tui",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": false,
   "description": "Compile a raw request into a reviewable work order for agent plan mode.",
   "license": "MIT",
+  "author": {
+    "name": "Limitime"
+  },
+  "keywords": [
+    "agent",
+    "planning",
+    "work-order",
+    "tui",
+    "cli",
+    "zcode",
+    "pi"
+  ],
   "type": "module",
   "homepage": "https://github.com/Daozhu1007/Prompter#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Daozhu1007/Prompter.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "bin": {
     "prompter": "bin/prompter.mjs"

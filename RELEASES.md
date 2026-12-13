@@ -1,5 +1,25 @@
 # Release notes
 
+## v2.1.0 · 2026-12-14
+
+### Install from npm
+
+`npm install -g prompter-tui` is now the primary install. The Pi runtime ships as
+a dependency, so `pi` no longer has to be installed globally.
+
+- `npx prompter-tui` for a one-off run without installing.
+- `install.ps1` still provides a self-contained install under
+  `%LOCALAPPDATA%\Prompter`.
+- `prompter --doctor` prints the runtime, the bundled Pi path and the workspace
+  paths.
+- The package builds `tui/dist` before publishing; the launcher prefers it and
+  falls back to the TypeScript sources in a checkout.
+
+### Upgrading
+
+`npm install -g prompter-tui@latest`. An existing global `pi` install keeps
+working as a fallback when the bundled copy is missing.
+
 ## [v2.0.1](https://github.com/Daozhu1007/Prompter/releases/tag/v2.0.1) · 2026-12-13
 
 ### Configure a custom provider

@@ -26,17 +26,17 @@ Each path is verifiable on its own. Stop at the first failure.
 Windows and Node.js 22.19+. The Pi runtime ships as a dependency.
 
 ```powershell
-irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
+npm install -g prompter-tui
 
 Set-Location C:\path\to\your-project
 prompter
 ```
 
-Without installing, run it from Git:
+Without installing:
 
 ```powershell
 Set-Location C:\path\to\your-project
-npx -y github:Daozhu1007/Prompter
+npx prompter-tui
 ```
 
 From source: clone, then `npm install --prefix .\Prompter` and use `prompter.cmd`.

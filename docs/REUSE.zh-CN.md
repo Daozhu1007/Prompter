@@ -54,17 +54,17 @@ English: [REUSE.md](REUSE.md)
 ### 命令（PowerShell）
 
 ```powershell
-irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
+npm install -g prompter-tui
 
 Set-Location C:\path\to\your-project
 prompter
 ```
 
-或者不安装，直接从 Git 运行：
+或者不安装：
 
 ```powershell
 Set-Location C:\path\to\your-project
-npx -y github:Daozhu1007/Prompter
+npx prompter-tui
 ```
 
 需要源码时：`git clone` 后执行 `npm install --prefix .\Prompter`，再用 `prompter.cmd`。

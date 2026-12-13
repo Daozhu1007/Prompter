@@ -78,13 +78,19 @@ The Pi runtime ships as a dependency, so there is no separate install step.
 
 Pick one.
 
-**Try it without a checkout** (needs Git; npm caches the package):
+**npm:**
 
 ```powershell
-npx -y github:Daozhu1007/Prompter
+npm install -g prompter-tui
 ```
 
-**Installer** — installs to `%LOCALAPPDATA%\Prompter` and adds it to your PATH:
+**Try it without installing:**
+
+```powershell
+npx prompter-tui
+```
+
+**Installer** — self-contained under `%LOCALAPPDATA%\Prompter`, adds it to your PATH:
 
 ```powershell
 irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
