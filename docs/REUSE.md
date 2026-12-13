@@ -72,7 +72,8 @@ The Pandora release asset is an **engine overlay, not a runnable app**. You need
 a ZCode v4.0.0 install whose `resources/glm/zcode.cjs` is
 `0de95ddd65d7712a3beeccc8ee6de53ea0ce96338eb427e52b2717ba2f3afe19`
 (15,849,173 B). Check that hash first; `apply` does not verify the base it
-overwrites.
+overwrites. The Pandora README records where the 4.0.0 build is still served and
+the installer checksum.
 
 ```powershell
 git clone https://github.com/Daozhu1007/ZCode-Pandora.git
@@ -118,5 +119,6 @@ configured.
 
 1. Keep both repositories' `LICENSE` in place; the Pandora grant excludes the
    vendor engine bytes.
-2. State where a ZCode v4.0.0 install comes from; the overlay cannot provide it.
+2. The overlay cannot provide the app; the Pandora README points at the
+   versioned CDN path for 4.0.0 and lists the installer checksum.
 3. Keep the cross-links current; each repository explains the other in one line.
