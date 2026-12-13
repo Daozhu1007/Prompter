@@ -271,7 +271,7 @@ python -I build/emit_chain.py
 
 已补：
 
-1. **ZCode-Pandora 有 LICENSE 了。** MIT，范围覆盖构建链、补丁脚本、清单、文档、提示词和 overlay；`engine/zcode.cjs.official` 是厂商原始引擎，保持厂商条款，不随本仓库重新授权。
+1. **ZCode-Pandora 有 LICENSE 了。** MIT，范围覆盖构建链、补丁脚本、清单、文档、提示词和 overlay；`engine/zcode.cjs.official` 是厂商原始引擎，保持厂商条款，不随本仓库重新授权。细则在仓库的 `NOTICE.md`。
 2. **Pandora README 多了「Before you start」。** 写明 release 资产是引擎 overlay 不是应用，并给出基线哈希 `0de95ddd…`、文件大小和自查命令。
 3. **两个仓库互相有入口。** Prompter 的 README 指向 Pandora（引擎层），Pandora 的 README 指向这份指南。
 
