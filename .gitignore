@@ -22,3 +22,7 @@ docs/PLAN-MODE-CONTRACT.md
 docs/PLAN-v2.md
 docs/TUI-WIREFRAME.md
 docs/research/
+
+/node_modules/
+*.tgz
+tui/dist/

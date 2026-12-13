@@ -40,7 +40,34 @@ interface CommandResponse {
   data?: unknown;
 }
 
+/**
+ * The Pi runtime shipped with Prompter, if npm installed one.
+ * Exported so the CLI can report it without starting a model call.
+ */
+export function bundledPiCli(): string | null {
+  // The package uses an import-only "exports" map, so resolve it by walking up
+  // from this file instead of asking require.resolve for the bare specifier.
+  let dir = import.meta.dirname;
+  while (true) {
+    const cli = path.join(
+      dir,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+      "dist",
+      "bundle",
+      "cli.js",
+    );
+    if (fs.existsSync(cli)) return cli;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
 function resolvePiCli(): { command: string; args: string[] } {
+  const local = bundledPiCli();
+  if (local) return { command: process.execPath, args: [local] };
   try {
     const out = execFileSync("where.exe", ["pi"], { encoding: "utf8", windowsHide: true });
     const line = out

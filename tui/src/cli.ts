@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { PiEngine } from "./engine.ts";
+import { PiEngine, bundledPiCli } from "./engine.ts";
 import { collectEvidence, shouldCollectEvidence } from "./evidence.ts";
 import { runExecutor } from "./executor.ts";
 import { writeHandoff } from "./handoff.ts";
@@ -59,9 +59,27 @@ function usage(): string {
     "  prompter \"请求\"              compile the request into a work order + handoff",
     "  prompter --list              list runs in this workspace",
     "  prompter -r                  open the TUI history",
+    "  prompter --doctor            print the runtime, bundled Pi and workspace paths",
     "  prompter --run \"请求\"        compile, execute with a clean executor, judge (experimental; no trust gate)",
     "  prompter                      (no args) opens the TUI",
   ].join("\n");
+}
+
+function doctor(): void {
+  const pkg = path.join(appRoot(), "tui", "package.json");
+  let version = "0.0.0";
+  try {
+    version = (JSON.parse(fs.readFileSync(pkg, "utf8")) as { version?: string }).version ?? version;
+  } catch {
+    // keep the placeholder
+  }
+  const pi = bundledPiCli();
+  console.log(`prompter     ${version}`);
+  console.log(`node         ${process.versions.node}`);
+  console.log(`app root     ${appRoot()}`);
+  console.log(`pi runtime   ${pi ?? "not bundled; run npm install, or install pi globally"}`);
+  console.log(`workspace    ${workspaceRoot()}`);
+  console.log(`work orders  ${path.join(workspaceRoot(), ".prompter", "workorders")}`);
 }
 
 function parseArgs(argv: string[]): Options | null {
@@ -77,6 +95,10 @@ function parseArgs(argv: string[]): Options | null {
     const arg = argv[i]!;
     if (arg === "--help" || arg === "-h") {
       console.log(usage());
+      return null;
+    }
+    if (arg === "--doctor") {
+      doctor();
       return null;
     }
     if (arg === "--version" || arg === "-v") {

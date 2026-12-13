@@ -68,34 +68,53 @@ one focus, and a footer with the keys for the current screen. A text render:
 
 ### Prerequisites
 
-- Windows, Git, and Node.js 22.19 or newer
+- Windows and Node.js 22.19 or newer
 - An API key for a Chat Completions, Responses, or Anthropic-compatible provider
 - Optional: ZCode, for the plan-mode handoff
 
+The Pi runtime ships as a dependency, so there is no separate install step.
+
 ### Install
 
-In PowerShell:
+Pick one.
+
+**Try it without a checkout** (needs Git; npm caches the package):
 
 ```powershell
-npm install -g @earendil-works/pi-coding-agent@1.8.0
-git clone https://github.com/Daozhu1007/Prompter.git
-npm ci --prefix .\Prompter\tui
+npx -y github:Daozhu1007/Prompter
 ```
 
-Add the cloned directory to `PATH` if you want the `prompter` command available
-everywhere. Adjust `.\Prompter` if you cloned into a different folder.
+**Installer** — installs to `%LOCALAPPDATA%\Prompter` and adds it to your PATH:
+
+```powershell
+irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
+```
+
+Set `PROMPTER_REF` to a tag to pin a version. Re-running the command upgrades in place; your history and keys live in the project and in `~/.prompter`, not in the install directory.
+
+**From source:**
+
+```powershell
+git clone https://github.com/Daozhu1007/Prompter.git
+npm install --prefix .\Prompter
+```
 
 ### Run from your project
 
 ```powershell
-$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
+# installed
+prompter
 
+# from a checkout
+$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
 Set-Location C:\path\to\your-project
 & $prompter
 ```
 
 Your working directory determines where history and work orders are saved. Pi
-starts with `--approve`, so use trusted projects only.
+starts with `--approve`, so use trusted projects only. `prompter --doctor` prints
+the runtime, the bundled Pi path and the workspace paths when something looks
+wrong.
 
 ### Configure a model
 
@@ -260,6 +279,7 @@ The three install paths, their acceptance checks and the known gaps are in the
 prompter "request"              compile → work order + handoff
 prompter --list                 list runs in this workspace
 prompter -r                     open the TUI history
+prompter --doctor               print runtime, bundled Pi and workspace paths
 prompter --run "request"        compile → clean executor → judge (experimental)
 prompter --root <dir> "request" compile into another workspace
 prompter --model <id> "request" override the model
@@ -308,6 +328,7 @@ storage, validation, and interface.
 ## Development
 
 ```bash
+npm install          # runtime dependencies, then builds tui/dist
 cd tui
 npm ci
 npm test

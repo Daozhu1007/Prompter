@@ -55,32 +55,50 @@ Prompter 是闭环的左半边：编译和校验。右半边是计划模式 agen
 
 ### 环境要求
 
-- Windows、Git 和 Node.js 22.19 或更新版本
+- Windows 和 Node.js 22.19 或更新版本
 - 一个 Chat Completions、Responses 或 Anthropic 兼容端点的 API key
 - 可选：ZCode，用于计划模式交接
 
+Pi 运行时已作为依赖随 Prompter 安装，不需要单独装。
+
 ### 安装
 
-在 PowerShell 中执行：
+三选一。
+
+**先试一下，不用克隆**（需要 Git；npm 会缓存这个包）：
 
 ```powershell
-npm install -g @earendil-works/pi-coding-agent@1.8.0
-git clone https://github.com/Daozhu1007/Prompter.git
-npm ci --prefix .\Prompter\tui
+npx -y github:Daozhu1007/Prompter
 ```
 
-把克隆目录加入 `PATH` 后，就能直接使用 `prompter` 命令。如果你克隆到了别的目录，请同步替换下面的 `.\Prompter`。
+**安装脚本** —— 装到 `%LOCALAPPDATA%\Prompter` 并加入 PATH：
+
+```powershell
+irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
+```
+
+设置 `PROMPTER_REF` 可固定到某个 tag。重复执行即原地升级；历史记录和密钥分别在项目和 `~/.prompter` 里，不在安装目录。
+
+**从源码：**
+
+```powershell
+git clone https://github.com/Daozhu1007/Prompter.git
+npm install --prefix .\Prompter
+```
 
 ### 在项目里运行
 
 ```powershell
-$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
+# 已安装
+prompter
 
+# 从克隆目录
+$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
 Set-Location C:\path\to\your-project
 & $prompter
 ```
 
-启动目录决定项目的历史记录和工单位置。Pi 启动时带有 `--approve`，请只在信任的项目里运行。
+启动目录决定项目的历史记录和工单位置。Pi 启动时带有 `--approve`，请只在信任的项目里运行。出问题时用 `prompter --doctor` 查看运行时、内置 Pi 路径和工作区路径。
 
 ### 配置模型
 
@@ -221,6 +239,7 @@ Prompter 是计划层。如果需要计划模式背后的引擎行为，[ZCode P
 prompter "请求"                  编译 → 工单 + 交接包
 prompter --list                  列出本工作区的 run
 prompter -r                      打开 TUI 历史
+prompter --doctor                打印运行时、内置 Pi 和工作区路径
 prompter --run "请求"            编译 → 干净执行器 → judge（实验）
 prompter --root <dir> "请求"     编译到另一个工作区
 prompter --model <id> "请求"     覆盖模型
@@ -259,6 +278,7 @@ TUI 外壳基于 [`@earendil-works/pi-tui`](https://www.npmjs.com/package/@earen
 ## 开发
 
 ```bash
+npm install          # 装运行时依赖，并生成 tui/dist
 cd tui
 npm ci
 npm test

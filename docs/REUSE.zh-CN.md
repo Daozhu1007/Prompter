@@ -47,24 +47,27 @@ English: [REUSE.md](REUSE.md)
 
 ### 前置
 
-- Windows（`prompter.cmd` 是入口；TUI 按 Windows 终端写的）
-- Git
-- Node.js 22.19+：`node -v`
+- Windows
+- Node.js 22.19+：`node -v`（Pi 运行时随 Prompter 一起装，不需要单独装）
 - 一个能用的模型 API（OpenAI 兼容 / Responses / Anthropic Messages 任一）
 
 ### 命令（PowerShell）
 
 ```powershell
-npm install -g @earendil-works/pi-coding-agent@1.8.0
-git clone https://github.com/Daozhu1007/Prompter.git
-npm ci --prefix .\Prompter\tui
-$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
+irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
 
 Set-Location C:\path\to\your-project
-& $prompter
+prompter
 ```
 
-`pi` 是子进程 runtime，Prompter 自己负责状态机、存储、校验和界面。
+或者不安装，直接从 Git 运行：
+
+```powershell
+Set-Location C:\path\to\your-project
+npx -y github:Daozhu1007/Prompter
+```
+
+需要源码时：`git clone` 后执行 `npm install --prefix .\Prompter`，再用 `prompter.cmd`。
 
 ### 配置模型
 

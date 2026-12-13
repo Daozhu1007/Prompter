@@ -23,17 +23,23 @@ Each path is verifiable on its own. Stop at the first failure.
 
 ## A — Prompter only
 
-Windows, Git, Node.js 22.19+.
+Windows and Node.js 22.19+. The Pi runtime ships as a dependency.
 
 ```powershell
-npm install -g @earendil-works/pi-coding-agent@1.8.0
-git clone https://github.com/Daozhu1007/Prompter.git
-npm ci --prefix .\Prompter\tui
-$prompter = (Resolve-Path .\Prompter\prompter.cmd).Path
+irm https://raw.githubusercontent.com/Daozhu1007/Prompter/main/install.ps1 | iex
 
 Set-Location C:\path\to\your-project
-& $prompter
+prompter
 ```
+
+Without installing, run it from Git:
+
+```powershell
+Set-Location C:\path\to\your-project
+npx -y github:Daozhu1007/Prompter
+```
+
+From source: clone, then `npm install --prefix .\Prompter` and use `prompter.cmd`.
 
 Run it from the project you want to plan: the startup directory decides where
 `.prompter/` lives. Configure the model with `/model` (protocol, base URL, key,

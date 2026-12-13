@@ -1,0 +1,51 @@
+{
+  "name": "prompter-tui",
+  "version": "2.0.1",
+  "private": false,
+  "description": "Compile a raw request into a reviewable work order for agent plan mode.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/Daozhu1007/Prompter#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Daozhu1007/Prompter.git"
+  },
+  "bin": {
+    "prompter": "bin/prompter.mjs"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "typescript": "5.7.3"
+  },
+  "files": [
+    "bin/",
+    "tui/dist/",
+    "tui/src/",
+    "tui/package.json",
+    "agent/*.md",
+    "plugins/",
+    "docs/WORK-ORDER-V2.md",
+    "docs/REUSE.md",
+    "docs/REUSE.zh-CN.md",
+    "docs/assets/",
+    "README.md",
+    "README.zh-CN.md",
+    "RELEASES.md",
+    "LICENSE",
+    "prompter.cmd"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepare": "npm run build",
+    "prepack": "npm run build",
+    "test": "npm --prefix tui test",
+    "typecheck": "npm --prefix tui run typecheck"
+  }
+}
